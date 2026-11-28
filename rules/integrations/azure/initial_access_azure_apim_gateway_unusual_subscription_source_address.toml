@@ -1,0 +1,131 @@
+[metadata]
+creation_date = "2026/11/28"
+integration = ["azure"]
+maturity = "production"
+updated_date = "2026/11/28"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies an Azure API Management gateway request authenticated with a subscription key whose combination with the
+source IP address has not been seen for that subscription in the prior 30 days. A stolen subscription key reused from
+infrastructure it has never used before is a sign of credential theft, independent of whether the caller also requests
+diagnostic tracing.
+"""
+false_positives = [
+    """
+    New backend deployment infrastructure, autoscaling to a new region or availability zone, or a CDN/load-balancer IP
+    rotation can all cause a legitimate subscription to present a new source IP for the first time.
+    """,
+    """
+    A subscription key shared across multiple application instances or environments (not a recommended practice, but
+    common) will show multiple source IPs as those instances scale up; each new instance's first call alerts.
+    """,
+]
+from = "now-9m"
+index = ["logs-azure.platformlogs-*"]
+language = "kuery"
+license = "Elastic License v2"
+name = "Azure API Management Gateway Access with Unusual Subscription and Source Address"
+note = """## Triage and analysis
+
+### Investigating Azure API Management Gateway Access with Unusual Subscription and Source Address
+
+### Possible investigation steps
+
+- Identify the subscription and API using `azure.platformlogs.properties.apimSubscriptionId`,
+  `azure.platformlogs.properties.apiId`, and `azure.platformlogs.properties.productId`; confirm this subscription
+  normally calls from a known, stable set of source IPs before treating the new address as suspicious.
+- Review `source.ip`, ASN, and geolocation for hosting/VPS/anonymizing infrastructure inconsistent with the
+  subscription's known callers.
+- Check whether tracing was also requested (`azure.platformlogs.properties.isTraceRequested`); a new source IP
+  combined with a trace request raises priority substantially, since the companion rule "Azure API Management
+  Gateway Request Tracing Requested" may also fire on the same event.
+- Review `azure.platformlogs.properties.operationId`, `backendUrl`, and `responseCode`/`backendResponseCode` to
+  determine what the caller actually reached and whether it succeeded.
+- Check whether this correlates with an APIM control-plane secret listing in the hours before, via the companion
+  rule "Azure API Management Control-Plane Secret Listing", on the resource that stores this subscription's key.
+
+### False positive analysis
+
+- See `false_positives` above. New deployment infrastructure and shared-key autoscaling are the dominant sources;
+  baseline known egress ranges for high-volume subscriptions before excepting.
+
+### Response and remediation
+
+- Regenerate the subscription's primary and secondary keys and distribute the new key only to its legitimate
+  caller(s).
+- Review the product and API this subscription grants access to, and audit recent calls for data exposure.
+- If the key was exposed via the APIM control plane (named value, tenant key, or subscription-key listing), rotate
+  the credential that was listed and review who had access to list it.
+"""
+references = [
+    "https://anderskristiansen.com/post/2026/apim-legacy-access/",
+    "https://learn.microsoft.com/en-us/azure/api-management/api-management-howto-api-inspector",
+]
+risk_score = 47
+rule_id = "613d2e74-f56f-4995-b697-e2a7a35da0d5"
+setup = """#### Required Azure API Management Gateway Logs
+This rule requires the Azure integration with the APIM Gateway Logs diagnostic category enabled and collected.
+"""
+severity = "medium"
+tags = [
+    "Domain: Cloud",
+    "Domain: Identity",
+    "Data Source: Azure",
+    "Data Source: Azure Platform Logs",
+    "Use Case: Threat Detection",
+    "Use Case: Identity and Access Audit",
+    "Tactic: Initial Access",
+    "Resources: Investigation Guide",
+    "Profile: Beta",
+    "Rule Type: New Terms",
+    "Platform: Azure",
+    "Service: Azure API Management",
+]
+timestamp_override = "event.ingested"
+type = "new_terms"
+
+query = '''
+data_stream.dataset:"azure.platformlogs" and azure.resource.provider:"MICROSOFT.APIMANAGEMENT/SERVICE" and
+azure.platformlogs.properties.apimSubscriptionId:* and source.ip:*
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1078"
+name = "Valid Accounts"
+reference = "https://attack.mitre.org/techniques/T1078/"
+[[rule.threat.technique.subtechnique]]
+id = "T1078.004"
+name = "Cloud Accounts"
+reference = "https://attack.mitre.org/techniques/T1078/004/"
+
+
+
+[rule.threat.tactic]
+id = "TA0001"
+name = "Initial Access"
+reference = "https://attack.mitre.org/tactics/TA0001/"
+
+[rule.investigation_fields]
+field_names = [
+    "azure.platformlogs.properties.apimSubscriptionId",
+    "azure.platformlogs.properties.apiId",
+    "azure.platformlogs.properties.productId",
+    "azure.platformlogs.properties.operationId",
+    "azure.platformlogs.properties.isTraceRequested",
+    "source.ip",
+    "azure.resource.name",
+]
+
+[rule.new_terms]
+field = "new_terms_fields"
+value = ["azure.platformlogs.properties.apimSubscriptionId", "source.ip"]
+[[rule.new_terms.history_window_start]]
+field = "history_window_start"
+value = "now-30d"
+
+
