@@ -2,7 +2,7 @@
 creation_date = "2020/02/18"
 integration = ["network_traffic", "panw", "fortinet_fortigate", "pfsense", "zeek", "corelight"]
 maturity = "production"
-updated_date = "2026/09/21"
+updated_date = "2026/11/30"
 
 [rule]
 author = ["Elastic"]
@@ -81,7 +81,11 @@ query = '''
   ) and
   not (
     data_stream.dataset:panw.panos and
-    network.application:("incomplete" or "insufficient-data" or "not-applicable")
+    network.application:("incomplete" or "insufficient-data" or "not-applicable" or "traceroute")
+  ) and
+  not (
+    data_stream.dataset:fortinet_fortigate.log and
+    event.action:("timeout" or "client-rst" or "server-rst")
   )
 '''
 note = """## Triage and analysis
