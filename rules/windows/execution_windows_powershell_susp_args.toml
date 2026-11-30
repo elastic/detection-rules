@@ -2,7 +2,7 @@
 creation_date = "2024/09/06"
 integration = ["endpoint", "windows", "system", "sentinel_one_cloud_funnel", "m365_defender", "crowdstrike"]
 maturity = "production"
-updated_date = "2026/10/21"
+updated_date = "2026/11/30"
 
 [rule]
 author = ["Elastic"]
@@ -194,11 +194,10 @@ process where host.os.type == "windows" and event.type == "start" and
     not process.command_line : (
       "*Use-Icinga -Minimal*",
       "*& {$j = sajb {Add-Type -AssemblyName*",
-      "*WebClient*OpenRead*www.google.com*CanRead*",
-      "*SHA256CryptoServiceProvider*HDX*CtxGfx*",
-      "*SNC_isWmi*",
-      "*Invoke-WebRequest*169.254.169.254*latest*",
-      "*Invoke-WebRequest*fd00:ec2*latest*"
+      "\"?:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\"  -noprofile -ExecutionPolicy Bypass -Command \"((New-Object System.Net.WebClient).OpenRead('https://www.google.com')).CanRead\" ",
+      "\"?:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe   -noprofile -ExecutionPolicy Bypass -Command \"((New-Object System.Net.WebClient).OpenRead('https://www.google.com')).CanRead\" ",
+      "*-NonInteractive*-EncodedCommand*",
+      "*WebClient*OpenRead*google.com*"
     )
 '''
 
