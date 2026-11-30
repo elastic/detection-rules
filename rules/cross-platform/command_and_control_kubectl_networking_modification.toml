@@ -46,7 +46,7 @@ Kubectl is a command-line tool for interacting with Kubernetes clusters, allowin
 
 - Developers or administrators may intentionally bind `kubectl port-forward` or `kubectl proxy` to `0.0.0.0` to share access with other hosts, for example on a jump host or a shared development VM. Validate the user and host, and create exceptions for known jump hosts or user accounts with a documented need.
 - Platform teams may use `kubectl expose --type=NodePort` or `--type=LoadBalancer` during legitimate service provisioning. Prefer exceptions scoped to the specific automation user, host, or command line rather than to the subcommand.
-- Some CI/CD runners and operator containers legitimately run kubectl inside a container. Exclude these by `container.image.name` or `orchestrator.resource.name` rather than by `container.id`, which changes on every run.
+- Some CI/CD runners and operator containers legitimately run kubectl inside a container. The rule already excludes common runner and workflow entrypoints (GitLab Runner, GitHub Actions runners, Buildkite, Argo Workflows, Tekton, Jenkins agents). For other in-house tooling, exclude by `container.image.name`, `orchestrator.resource.name` or `process.entry_leader.executable` rather than by `container.id`, which changes on every run.
 - Executions from `/tmp`, `/dev/shm` or hidden parents are rarely legitimate; investigate these before considering any exception.
 
 ### Response and remediation
@@ -123,8 +123,17 @@ process.args in ("port-forward", "proxy", "expose") and
     "--external-ip*"
   ) or
 
-  /* kubectl tunneling from within a container */
-  event.dataset == "cloud_defend.process" or
+  /* kubectl tunneling from within a container, excluding common CI/CD runner and workflow entrypoints */
+  (
+    event.dataset == "cloud_defend.process" and
+    not process.parent.name in (
+      "gitlab-runner", "gitlab-runner-helper", "Runner.Worker", "Runner.Listener", "buildkite-agent",
+      "argoexec", "entrypoint", "jenkins-agent", "helm", "skaffold", "tilt", "make"
+    ) and
+    not process.parent.executable like (
+      "/tekton/bin/*", "/var/run/argo/*", "/home/runner/bin/*", "/builds/*", "/home/jenkins/agent/*"
+    )
+  ) or
 
   /* executed from staging or hidden locations */
   process.parent.executable like (
