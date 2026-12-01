@@ -2,7 +2,7 @@
 creation_date = "2020/07/07"
 integration = ["endpoint", "windows"]
 maturity = "production"
-updated_date = "2026/02/02"
+updated_date = "2026/11/30"
 
 [rule]
 author = ["Elastic"]
@@ -71,6 +71,13 @@ tags = [
     "Tactic: Impact",
     "Resources: Investigation Guide",
     "Data Source: Elastic Defend",
+    "Noise: High",
+    "Performance: Normal",
+    "Profile: Aggressive",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Windows",
+    "Platform: Linux",
+    "Platform: macOS",
 ]
 timeline_id = "4d4c0b59-ea83-483f-b8c1-8c360ee53c5c"
 timeline_title = "Comprehensive File Timeline"
@@ -104,7 +111,12 @@ any where process.executable != null and
                                "/Applications/Parallels Desktop.app/Contents/MacOS/prl_naptd",
                                "/opt/IBM/InformationServer/Server/DSEngine/bin/uvsh",
                                "/usr/local/demisto/server", 
-                               "/usr/local/bin/defender")
+                               "/usr/local/bin/defender") and
+     not process.Ext.effective_parent.executable : (
+       "/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfDaemon.app/Contents/MacOS/JamfDaemon",
+       "/usr/local/jamf/bin/jamf",
+       "/Library/PrivilegedHelperTools/com.microsoft.autoupdate.helper"
+     )
   )
   or
 
