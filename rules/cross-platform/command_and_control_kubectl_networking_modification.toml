@@ -125,7 +125,10 @@ process.args in ("port-forward", "proxy", "expose") and
 
   /* kubectl tunneling from within a container, excluding common CI/CD runner and workflow entrypoints */
   (
-    event.dataset == "cloud_defend.process" and
+    (
+      event.dataset == "cloud_defend.process" or
+      ?process.entry_leader.entry_meta.type == "container"
+    ) and
     not process.parent.name in (
       "gitlab-runner", "gitlab-runner-helper", "Runner.Worker", "Runner.Listener", "buildkite-agent",
       "argoexec", "entrypoint", "jenkins-agent", "helm", "skaffold", "tilt", "make"
