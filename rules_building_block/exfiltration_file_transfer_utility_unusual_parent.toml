@@ -49,6 +49,7 @@ process where host.os.type == "macos" and event.type == "start" and event.action
     /* remote operand: user@host:path on any utility, user@host on sftp or ftp, or a transfer URL */
     process.args like ("?*@?*:*", "rsync://*", "scp://*", "sftp://*", "ftp://*") or
     (process.name in ("sftp", "ftp") and process.args like "?*@?*") or
+    (process.name in ("scp", "rsync") and process.args like ("?*:/*", "?*:~*", "?*:.*")) or
     /* script-like parent, or untrusted parent in a user-writable path */
     (
       process.parent.name in ("osascript", "node", "perl", "ruby") or
