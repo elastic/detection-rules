@@ -2,7 +2,7 @@
 creation_date = "2020/01/07"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/10/05"
+updated_date = "2026/12/01"
 
 [rule]
 author = ["Elastic"]
@@ -86,11 +86,28 @@ process where event.type in ("start", "process_started") and
   process.args : ("*/dev/tcp/*", "*/dev/udp/*", "*zsh/net/tcp*", "*zsh/net/udp*") and
 
   /* noisy FPs */
-  not (process.parent.name : "timeout" and process.executable : "/var/lib/docker/overlay*") and
+  not process.parent.name : "timeout" and
   not process.command_line : (
     "*/dev/tcp/remoteiot.com/*", "*dev/tcp/kafka/*", "*/dev/tcp/$0/$1*", "*/dev/tcp/127.*",
     "*/dev/udp/127.*", "*/dev/tcp/localhost/*") and
-  not process.parent.command_line : "runc init"
+  not process.parent.command_line : "runc init" and
+
+  /* connectivity checks: echo-based port probes */
+  not process.command_line : ("*echo*>/dev/tcp/*", "*echo > /dev/tcp/*", "*echo*>/dev/udp/*", "*echo > /dev/udp/*") and
+
+  /* connectivity checks: simple input-only redirect without interactive shell markers */
+  not (process.command_line : ("* -c </dev/tcp/*", "* -c '</dev/tcp/*", "* -c \"</dev/tcp/*") and
+       not process.command_line : ("*>&*", "*<&*", "* -i *")) and
+
+  /* connectivity checks: fd-based open without interactive shell markers */
+  not (process.command_line : "*exec 3<>/dev/tcp/*" and
+       not process.command_line : ("* -i *", "*0>&*", "*<&1*")) and
+
+  /* port scanning loops */
+  not process.command_line : "*for *do*dev/tcp*done*" and
+
+  /* connectivity checks: cat-based probes */
+  not process.command_line : "*cat*> /dev/tcp/*"
 '''
 
 
