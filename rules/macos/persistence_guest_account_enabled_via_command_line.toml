@@ -68,8 +68,17 @@ process where host.os.type == "macos" and event.type == "start" and event.action
  (
   (process.name == "sysadminctl" and process.args like~ ("-guestAccount", "-smbGuestAccess", "-afpGuestAccess") and
    process.args like~ "on") or
-  (process.name == "defaults" and process.args like~ "write" and process.args like~ ("GuestEnabled", "AllowGuestAccess") and
-   process.args like~ ("true", "yes", "1"))
+  (process.name == "defaults" and process.args like~ "write" and
+ (
+  (process.args like~ "*com.apple.loginwindow*" and process.args like~ "GuestEnabled" and
+   process.args like~ ("true", "yes", "1", "*<true/>*")) or
+  (process.args like~ ("*com.apple.smb.server*", "*com.apple.AppleFileServer*") and
+   process.args like~ ("AllowGuestAccess", "guestAccess") and
+   process.args like~ ("true", "yes", "1", "*<true/>*")) or
+  (process.args like~ "*com.apple.MCX*" and
+   ((process.args like~ "EnableGuestAccount" and process.args like~ ("true", "yes", "1", "*<true/>*")) or
+    (process.args like~ "DisableGuestAccount" and process.args like~ ("false", "no", "0", "*<false/>*"))))
+ ))
  ) and
  not process.Ext.effective_parent.executable like ("/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfDaemon.app/Contents/MacOS/JamfDaemon",
                                                    "/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfManagementService.app/Contents/MacOS/JamfManagementService",
