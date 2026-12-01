@@ -79,13 +79,25 @@ query = '''
 from logs-endpoint.alerts-* metadata _id
 | where data_stream.dataset == "endpoint.alerts"
 // Lucene RLIKE is a whole-string match and has no lookaround.
-// i + 4-7 digits + at most 16 token characters. Underscore stays inside the token.
+// Arm 1: i + 4-7 digits + at most 16 token characters (e.g. i42693_logon.txt).
+// Arm 2: Wiz-style anchored bare IDs (e.g. probe_i21481, artex-i42463).
+// Arm 3: path-shaped bare IDs (e.g. /tmp/i21481/, Temp\i44184\). Not fully open bare iNNNN.
 // Three or more echo "===section===" banners, each ending in ;. A label followed by && does not match.
 | where process.command_line rlike "(.*[^A-Za-z0-9])?i[0-9]{4,7}[A-Za-z_][A-Za-z0-9_]{0,15}([^A-Za-z0-9_].*)?"
+    or process.command_line rlike ".*(artex|pentest|probe|canary)[-_]?i[0-9]{4,7}([^A-Za-z0-9].*)?"
+    or process.command_line rlike ".*[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
     or process.parent.command_line rlike "(.*[^A-Za-z0-9])?i[0-9]{4,7}[A-Za-z_][A-Za-z0-9_]{0,15}([^A-Za-z0-9_].*)?"
+    or process.parent.command_line rlike ".*(artex|pentest|probe|canary)[-_]?i[0-9]{4,7}([^A-Za-z0-9].*)?"
+    or process.parent.command_line rlike ".*[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
     or process.executable rlike "(.*[^A-Za-z0-9])?i[0-9]{4,7}[A-Za-z_][A-Za-z0-9_]{0,15}([^A-Za-z0-9_].*)?"
+    or process.executable rlike ".*(artex|pentest|probe|canary)[-_]?i[0-9]{4,7}([^A-Za-z0-9].*)?"
+    or process.executable rlike ".*[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
     or process.parent.executable rlike "(.*[^A-Za-z0-9])?i[0-9]{4,7}[A-Za-z_][A-Za-z0-9_]{0,15}([^A-Za-z0-9_].*)?"
+    or process.parent.executable rlike ".*(artex|pentest|probe|canary)[-_]?i[0-9]{4,7}([^A-Za-z0-9].*)?"
+    or process.parent.executable rlike ".*[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
     or file.path rlike "(.*[^A-Za-z0-9])?i[0-9]{4,7}[A-Za-z_][A-Za-z0-9_]{0,15}([^A-Za-z0-9_].*)?"
+    or file.path rlike ".*(artex|pentest|probe|canary)[-_]?i[0-9]{4,7}([^A-Za-z0-9].*)?"
+    or file.path rlike ".*[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
     or process.command_line rlike "((.|\n|\r)*echo[^A-Za-z0-9\n\r]{0,3}={3}[^=\n\r]{1,80}={3}[^A-Za-z0-9\n\r;]{0,3};(.|\n|\r)*){3}"
 | stats Esql.alert_count = count(*),
         Esql.rule_name_count_distinct = count_distinct(rule.name),
