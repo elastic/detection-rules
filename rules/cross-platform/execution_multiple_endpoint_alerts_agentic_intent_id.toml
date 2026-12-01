@@ -11,9 +11,8 @@ description = """
 Detects a host with Elastic Defend behavior alerts from an agentic attack. The command line, parent command line,
 executable path, or file path carries an intent ID such as i42463_dbg.b64 or i43345sys, or the command line prints at
 least three section banners that each end in a semicolon, such as echo "===SQL_CTX===" followed by a semicolon.
-Diagnostic behavior rules are ignored. A single match is too common. The rule fires when one host.id has ten or more
-such alerts in the one-hour lookback, or alerts from at least two behavior rules. Repeat alerts for that host are
-suppressed for one hour.
+The rule fires when one host.id has ten or more such alerts in the one-hour lookback, or alerts from at least two behavior rules. 
+Repeat alerts for that host are suppressed for one hour.
 """
 false_positives = [
     """
@@ -34,7 +33,7 @@ note = """## Triage and analysis
 
 ### Investigating Multiple Elastic Defend Alerts from an Agentic Attack
 
-Elastic Defend behavior alerts on one host show an agentic attack in one of two ways. An intent ID is the letter i, then four to seven digits, then a short filename token. ARTEX-family harnesses assign that number from one database sequence and the model copies it into scripts, scheduled tasks, and service names. A section banner is `echo` followed by a quoted `===label===` and a semicolon, repeated at least three times in one command line, as in `echo "===SQL_CTX===";`. Diagnostic behavior rules are ignored. The rule fires when one host has ten or more such alerts in an hour, or alerts from at least two behavior rules. The one-hour lookback is the rule's `from` window. A repeat for the same host.id is suppressed for one hour.
+Elastic Defend behavior alerts on one host show an agentic attack in one of two ways. An intent ID is the letter i, then four to seven digits, then a short filename token. ARTEX-family harnesses assign that number from one database sequence and the model copies it into scripts, scheduled tasks, and service names. A section banner is `echo` followed by a quoted `===label===` and a semicolon, repeated at least three times in one command line, as in `echo "===SQL_CTX===";`. The rule fires when one host has ten or more such alerts in an hour, or alerts from at least two behavior rules. The one-hour lookback is the rule's `from` window. A repeat for the same host.id is suppressed for one hour.
 
 The pattern starts at four digits. Two- and three-digit forms (`i18n`, `i386`, a directory named `i17`) match ordinary software. The token after the digits is capped at 16 characters, and an underscore stays inside the token, so a long random string such as an SSH control socket does not match. ES|QL `RLIKE` uses Lucene regular expressions, which match the whole field and do not support lookaround, so the pattern is anchored with a leading prefix and an optional trailing separator.
 
@@ -80,7 +79,7 @@ from logs-endpoint.alerts-* metadata _id
 | where data_stream.dataset == "endpoint.alerts"
 // Lucene RLIKE is a whole-string match and has no lookaround.
 // Arm 1: i + 4-7 digits + at most 16 token characters (e.g. i42693_logon.txt).
-// Arm 2: Wiz-style anchored bare IDs (e.g. probe_i21481, artex-i42463).
+// Arm 2: anchored bare IDs (e.g. probe_i21481, artex-i42463).
 // Arm 3: path-shaped bare IDs (e.g. /tmp/i21481/, Temp\i44184\). Not fully open bare iNNNN.
 // Three or more echo "===section===" banners, each ending in ;. A label followed by && does not match.
 | where process.command_line rlike "(.*[^A-Za-z0-9])?i[0-9]{4,7}[A-Za-z_][A-Za-z0-9_]{0,15}([^A-Za-z0-9_].*)?"
@@ -108,7 +107,7 @@ from logs-endpoint.alerts-* metadata _id
         Esql.process_parent_executable_values = values(process.parent.executable),
         Esql.file_path_values = values(file.path),
         Esql.user_name_values = values(user.name)
-    by host.id
+    by host.id, agent.id
 | where Esql.alert_count >= 10 or Esql.rule_name_count_distinct >= 2
 | eval process.command_line = mv_first(Esql.process_command_line_values),
        process.parent.command_line = mv_first(Esql.process_parent_command_line_values),
@@ -116,7 +115,7 @@ from logs-endpoint.alerts-* metadata _id
        process.parent.executable = mv_first(Esql.process_parent_executable_values),
        file.path = mv_first(Esql.file_path_values),
        user.name = mv_first(Esql.user_name_values)
-| keep host.id, user.name, process.command_line, process.parent.command_line, process.executable, process.parent.executable, file.path, Esql.*
+| keep host.id, agent.id, user.name, process.command_line, process.parent.command_line, process.executable, process.parent.executable, file.path, Esql.*
 '''
 
 [[rule.threat]]
