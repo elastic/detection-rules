@@ -420,6 +420,7 @@ class BaseRuleData(MarshmallowDataclassMixin, StackCompatMixin):
     required_fields: list[RequiredFields] | None = field(metadata={"metadata": {"min_compat": "8.3"}})
     revision: int | None = field(metadata={"metadata": {"min_compat": "8.8"}})
     setup: definitions.Markdown | None = field(metadata={"metadata": {"min_compat": "8.3"}})
+    timestamp_override_fallback_disabled: bool | None = field(metadata={"metadata": {"min_compat": "8.3"}})
 
     risk_score: definitions.RiskScore
     rule_id: definitions.UUIDString
