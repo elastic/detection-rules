@@ -9,10 +9,10 @@ updated_date = "2026/11/18"
 author = ["Elastic"]
 building_block_type = "default"
 description = """
-Identifies the system clock being set manually on macOS with the date utility, or with systemsetup to set the date or
-time or to turn off network time. Adversaries move the clock back before creating files so that they receive an old
-creation timestamp, and to disrupt log correlation and time based controls. The clock is rarely set by hand on managed
-hosts, so each match produces a building block signal for correlation.
+Identifies the system clock being set manually with the date utility, with systemsetup on macOS or timedatectl on
+Linux to set the date or time, or to turn off network time synchronization. Adversaries move the clock back before
+creating files so that they receive an old creation timestamp, and to disrupt log correlation and time based controls.
+The clock is rarely set by hand on managed hosts, so each match produces a building block signal for correlation.
 """
 from = "now-9m"
 index = ["logs-endpoint.events.process-*"]
@@ -27,24 +27,29 @@ rule_id = "1c2c5799-6d85-473f-9242-65b0a923aae0"
 severity = "low"
 tags = [
     "Domain: Endpoint",
+    "OS: Linux",
     "OS: macOS",
     "Use Case: Threat Detection",
     "Tactic: Defense Evasion",
     "Rule Type: BBR",
     "Data Source: Elastic Defend",
     "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
     "Platform: macOS",
 ]
 timestamp_override = "event.ingested"
 type = "eql"
 
 query = '''
-process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
+process where host.os.type in ("macos", "linux") and event.type == "start" and event.action == "exec" and
  (
   (process.name == "date" and (process.args_count == 2 or (process.args_count == 3 and process.args == "-u"))
    and process.args regex """[0-9]{4,12}(\.[0-9]{2})?""") or
+  (process.name == "date" and (process.args in ("-s", "--set") or process.args like "--set=*")) or
   (process.name == "systemsetup" and process.args like~ ("-setdate", "-settime")) or
-  (process.name == "systemsetup" and process.args like~ "-setusingnetworktime" and process.args like~ "off")
+  (process.name == "systemsetup" and process.args like~ "-setusingnetworktime" and process.args like~ "off") or
+  (process.name == "timedatectl" and process.args == "set-time") or
+  (process.name == "timedatectl" and process.args == "set-ntp" and process.args in ("false", "no", "0", "off"))
  )
 '''
 
