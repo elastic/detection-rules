@@ -3,7 +3,7 @@ bypass_bbr_timing = true
 creation_date = "2026/11/23"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/12/01"
+updated_date = "2026/12/02"
 
 [rule]
 author = ["Elastic"]
@@ -11,8 +11,9 @@ building_block_type = "default"
 description = """
 Identifies the find utility started with -exec, -execdir, -ok, or -okdir and an argument that names a sensitive file.
 Adversaries use this to locate browser history and credential stores, keychains, SSH, TLS, and GnuPG keys, cloud,
-Terraform, and database credentials, or cryptocurrency wallets and then run a command against each match, such as echo,
-cat, or cp. Each matching process start produces one signal with full process context for correlation.
+Terraform, database, and CI/CD pipeline credentials, or cryptocurrency wallets and then run a command against each
+match, such as echo, cat, or cp. Each matching process start produces one signal with full process context for
+correlation.
 """
 from = "now-9m"
 index = ["logs-endpoint.events.process-*"]
@@ -22,6 +23,7 @@ name = "Sensitive File Collection via Find -exec"
 references = [
     "https://attack.mitre.org/techniques/T1217/",
     "https://attack.mitre.org/techniques/T1119/",
+    "https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1552.001/T1552.001.md",
     "https://www.sentinelone.com/blog/session-cookies-keychains-ssh-keys-and-more-7-kinds-of-data-malware-steals-from-macos-users/",
     "https://www.microsoft.com/en-us/security/blog/2026/08/18/hunting-macsync-stealer-infrastructure-through-behavioral-pivots/",
 ]
@@ -77,6 +79,11 @@ process where host.os.type in ("linux", "macos") and
       /* Terraform variable and state files, and database client credential files */
       "*.tfvars*", "*.tfstate*", "*.pgpass*", "*.my.cnf*", "*.mongorc.js*",
       "*.env", "*.env *", "*.env.*",
+      /* CI/CD pipeline definitions */
+      "*.travis.yml*", "*.gitlab-ci.yml*", "*Jenkinsfile*", "*.drone.yml*",
+      "*azure-pipelines.yml*", "*bitbucket-pipelines.yml*",
+      "*/.circleci/config.yml*", "*/.circleci/config.yaml*",
+      "*/.github/workflows/*.yml*", "*/.github/workflows/*.yaml*",
       /* Cryptocurrency wallets */
       "*/.electrum/*",
       "*Application Support/Electrum*", "*Application Support/Exodus*", "*Application Support/Coinomi*",

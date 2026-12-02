@@ -2,7 +2,7 @@
 creation_date = "2023/09/22"
 integration = ["endpoint", "auditd_manager", "crowdstrike", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/02"
 
 [rule]
 author = ["Elastic"]
@@ -123,21 +123,21 @@ event.action in ("exec", "exec_event", "start", "ProcessRollup2", "executed", "p
     // exploitation tools
     "sqlmap", "commix", "yersinia",
     // cracking and brute forcing
-    "john", "hashcat", "hydra", "ncrack", "cewl", "fcrackzip", "rainbowcrack",
+    "john", "hashcat", "hydra", "ncrack", "cewl", "fcrackzip", "rainbowcrack", "lazagne", "lazagne.py",
     // host and network
     "linenum.sh", "linpeas.sh", "pspy32", "pspy32s", "pspy64", "pspy64s", "binwalk", "evil-winrm",
     "linux-exploit-suggester-2.pl", "linux-exploit-suggester.sh", "panix.sh"
   ) or
   (
     process.name : "python*" and
-    process.args : ("*sqlmap.py", "*crackmapexec", "*commix.py")
+    process.args : ("*sqlmap.py", "*crackmapexec", "*commix.py", "*lazagne.py")
   ) or
   (
     process.name : "ruby*" and process.args : "*wpscan"
   ) or
   (
     process.name in~ ("bash", "dash", "sh", "zsh", "ksh", "fish", "busybox") and
-    process.args : ("*linenum.sh*", "*linpeas.sh*", "*linux-exploit-suggester.sh*", "*panix.sh*")
+    process.command_line like~ ("*linenum.sh*", "*linpeas.sh*", "*linux-exploit-suggester.sh*", "*panix.sh*")
   ) or
   (
     process.name : "perl*" and process.args : "*linux-exploit-suggester-2.pl"
@@ -171,6 +171,16 @@ reference = "https://attack.mitre.org/techniques/T1110/001/"
 id = "T1110.002"
 name = "Password Cracking"
 reference = "https://attack.mitre.org/techniques/T1110/002/"
+
+[[rule.threat.technique]]
+id = "T1555"
+name = "Credentials from Password Stores"
+reference = "https://attack.mitre.org/techniques/T1555/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1555.003"
+name = "Credentials from Web Browsers"
+reference = "https://attack.mitre.org/techniques/T1555/003/"
 
 [rule.threat.tactic]
 id = "TA0006"

@@ -1,0 +1,68 @@
+[metadata]
+creation_date = "2026/12/02"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/02"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies a Chromium-based browser on Linux loading an unpacked extension from a local directory. Adversaries may use
+manually loaded extensions for persistence or to collect browser cookies, authentication tokens, and browsing data.
+"""
+from = "now-9m"
+index = ["logs-endpoint.events.process-*"]
+language = "eql"
+license = "Elastic License v2"
+name = "Manual Loading of a Chromium Extension on Linux"
+references = [
+    "https://attack.mitre.org/techniques/T1176/001/",
+    "https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked",
+]
+risk_score = 73
+rule_id = "1a65eb2c-3992-490e-be06-12a3655532bd"
+severity = "high"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Tactic: Persistence",
+    "Data Source: Elastic Defend",
+    "Noise: Low",
+    "Performance: Normal",
+    "Profile: Recommended",
+    "Threat: Browser Extension Abuse",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "linux" and event.type == "start" and event.action == "exec" and
+process.name in (
+  "brave", "brave-browser", "chrome", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
+  "microsoft-edge", "microsoft-edge-stable", "msedge", "opera", "opera-beta", "opera-developer", "vivaldi",
+  "vivaldi-bin", "vivaldi-stable"
+) and process.args like "--load-extension=/*"
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1176"
+name = "Software Extensions"
+reference = "https://attack.mitre.org/techniques/T1176/"
+[[rule.threat.technique.subtechnique]]
+id = "T1176.001"
+name = "Browser Extensions"
+reference = "https://attack.mitre.org/techniques/T1176/001/"
+
+
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
+

@@ -2,20 +2,21 @@
 creation_date = "2023/07/11"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/02"
 
 [rule]
 author = ["Elastic"]
 building_block_type = "default"
 description = """
-Adversaries may attempt to get a listing of network connections to or from a compromised system.
+Identifies utilities used to list network connections, network configuration, neighbor information, or Samba shares.
+Adversaries may collect this information to understand reachable systems and services.
 """
 from = "now-119m"
 index = ["logs-endpoint.events.*"]
 interval = "60m"
 language = "kuery"
 license = "Elastic License v2"
-name = "System Network Connections Discovery"
+name = "System Network Connections and Shares Discovery"
 risk_score = 21
 rule_id = "e2dc8f8c-5f16-42fa-b49e-0eb8057f7444"
 severity = "low"
@@ -35,11 +36,16 @@ timestamp_override = "event.ingested"
 type = "new_terms"
 query = '''
 event.category:process and host.os.type:(linux or macos) and event.type:start and event.action:exec and
-process.name:("netstat" or "lsof" or "ss" or "iftop" or "ip" or "nmcli" or "arp" or "route" or "ifconfig" or "netcfg" or "networksetup") and
+(
+  process.name:("netstat" or "lsof" or "ss" or "iftop" or "ip" or "nmcli" or "arp" or "route" or "ifconfig" or "netcfg" or "networksetup") or
+  (host.os.type:linux and process.name:smbstatus and process.args:("--shares" or "-S"))
+) and
 not (
   process.parent.executable:(
     /Library/Elastic/Agent/* or "/Applications/Docker.app/Contents/MacOS/com.docker.backend" or
-    "/opt/NinjaRMMAgent/programfiles/ninjarmm-linagent" or "/usr/local/ASR/Vx/bin/svagents"
+    "/opt/NinjaRMMAgent/programfiles/ninjarmm-linagent" or "/usr/local/ASR/Vx/bin/svagents" or
+    "/usr/bin/google_guest_agent" or "/usr/lib/google/guest_agent/core_plugin" or
+    "/usr/lib/google/guest_agent/GuestAgentCorePlugin/core_plugin" or "/usr/local/jamf/bin/jamf"
   ) or
   process.working_directory:("/var/ossec" or "/usr/lib/check_mk_agent/plugins" or "/opt/microsoft/mdatp/sbin")
 )
@@ -57,6 +63,11 @@ reference = "https://attack.mitre.org/techniques/T1016/"
 id = "T1049"
 name = "System Network Connections Discovery"
 reference = "https://attack.mitre.org/techniques/T1049/"
+
+[[rule.threat.technique]]
+id = "T1135"
+name = "Network Share Discovery"
+reference = "https://attack.mitre.org/techniques/T1135/"
 
 [rule.threat.tactic]
 id = "TA0007"

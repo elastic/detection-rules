@@ -2,13 +2,13 @@
 creation_date = "2025/11/20"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/02"
 
 [rule]
 author = ["Elastic"]
 description = """
-Detects the execution of a shell through Busybox. Attackers may use this technique to execute shells while attempting to
-evade detection.
+Identifies a shell executed as a BusyBox applet or spawned as a child of BusyBox. Adversaries may use BusyBox to proxy
+shell execution and evade controls that monitor direct shell binaries.
 """
 from = "now-9m"
 index = ["logs-endpoint.events.process*"]
@@ -92,23 +92,32 @@ tags = [
 timestamp_override = "event.ingested"
 type = "eql"
 query = '''
-process where host.os.type == "linux" and  event.type == "start" and event.action == "exec" and process.parent.name == "busybox" and
-process.name in ("bash", "dash", "sh", "tcsh", "csh", "zsh", "ksh", "fish") and
-process.command_line in ("bash", "bash-", "dash", "sh", "tcsh", "csh", "zsh", "ksh", "fish") and
-not (
-  process.args == "-c" or
-  process.parent.args : (
-    "crond", "/usr/sbin/crond", "/local-registrator.sh", "/var/atlassian/application-data/bamboo-agent*"
+process where host.os.type == "linux" and event.type == "start" and event.action == "exec" and
+(
+  (
+    process.parent.name == "busybox" and
+    process.name in ("bash", "dash", "ash", "sh", "tcsh", "csh", "zsh", "ksh", "fish", "mksh") and
+    process.command_line in ("bash", "bash-", "dash", "ash", "sh", "tcsh", "csh", "zsh", "ksh", "fish", "mksh") and
+    not (
+      process.args == "-c" or
+      process.parent.args like (
+        "crond", "/usr/sbin/crond", "/local-registrator.sh", "/var/atlassian/application-data/bamboo-agent*"
+      ) or
+      process.parent.command_line in (
+        "sh /readonly-config/fix-split-brain.sh",
+        "/bin/sh -c /health-check.sh || bash -c 'kill -s 15 $(pidof siridb-server) && (sleep 10; kill -s 9 $(pidof siridb-server))'"
+      ) or
+      process.command_line == "bash /etc/kafka/docker/run" or
+      process.parent.command_line like (
+        "/bin/sh -c apk add*", "/bin/sh -c crm-cron-enabled*", "udhcpc -n -p /run/udhcpc.*", "flock -x*"
+      ) or
+      process.working_directory == "/usr/share/grafana"
+    )
   ) or
-  process.parent.command_line in (
-    "sh /readonly-config/fix-split-brain.sh",
-    "/bin/sh -c /health-check.sh || bash -c 'kill -s 15 $(pidof siridb-server) && (sleep 10; kill -s 9 $(pidof siridb-server))'"
-  ) or
-  process.command_line == "bash /etc/kafka/docker/run" or
-  process.parent.command_line like (
-    "/bin/sh -c apk add*", "/bin/sh -c crm-cron-enabled*", "udhcpc -n -p /run/udhcpc.*", "flock -x*"
-  ) or
-  process.working_directory == "/usr/share/grafana"
+  (
+    process.name == "busybox" and process.args_count == 2 and
+    process.args in ("sh", "ash")
+  )
 )
 '''
 

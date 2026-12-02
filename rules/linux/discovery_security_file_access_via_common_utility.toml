@@ -2,13 +2,13 @@
 creation_date = "2024/11/04"
 integration = ["endpoint", "crowdstrike", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/10/09"
+updated_date = "2026/12/02"
 
 [rule]
 author = ["Elastic"]
 description = """
-This rule detects sensitive security file access via common utilities on Linux systems. Adversaries may attempt to read
-from sensitive files using common utilities to gather information about the system and its security configuration.
+Identifies common Linux utilities accessing security configuration, account policy, allowed shell, sudo policy, or
+cloud credential files. Adversaries may read these files to discover security controls or obtain stored credentials.
 """
 from = "now-9m"
 index = [
@@ -107,27 +107,33 @@ event.action in ("exec", "exec_event", "start", "ProcessRollup2") and
 process.name in ("cat", "less", "more", "strings", "find", "xargs") and
 process.parent.name != null and
 process.args like (
-  "/etc/security/*", "/etc/pam.d/*", "/etc/login.defs", "/lib/security/*", "/lib64/security/*",
+  "/etc/security/*", "/etc/pam.d/*", "/etc/login.defs", "/etc/shells", "/etc/sudoers",
+  "/etc/sudoers.d", "/etc/sudoers.d/*",
+  "/lib/security/*", "/lib64/security/*",
   "/usr/lib/security/*", "/usr/lib64/security/*", "/usr/lib/x86_64-linux-gnu/security/*",
   "/home/*/.aws/credentials", "/home/*/.aws/config", "/home/*/.config/gcloud/*credentials.json",
+  "/home/*/.config/gcloud/credentials.db", "/home/*/.config/gcloud/access_tokens.db",
   "/home/*/.config/gcloud/configurations/config_default", "/home/*/.azure/accessTokens.json",
-  "/home/*/.azure/azureProfile.json"
+  "/home/*/.azure/azureProfile.json", "/root/.aws/credentials", "/root/.aws/config",
+  "/root/.config/gcloud/*credentials.json", "/root/.config/gcloud/credentials.db",
+  "/root/.config/gcloud/access_tokens.db", "/root/.config/gcloud/configurations/config_default",
+  "/root/.azure/accessTokens.json", "/root/.azure/azureProfile.json"
 ) and not (
-  process.parent.name in ("wazuh-modulesd", "lynis") or
-  process.command_line in ("cat /etc/login.defs" , "cat /home/asterisk/.aws/credentials") or
   ?process.parent.command_line in (
     "/bin/sh /usr/sbin/lynis audit system --cronjob",
     "/usr/bin/find -L /etc/security/limits.conf /etc/security/limits.d -type f -exec /usr/bin/cat {} ;",
     "/usr/bin/find /etc/security/limits.conf /etc/security/limits.d -type f -exec /usr/bin/cat {} ;"
   ) or
   ?process.parent.args in ("/opt/imperva/ragent/bin/get_sys_resources.sh", "/usr/sbin/lynis", "./terra_linux.sh") or
-  process.args == "/usr/bin/coreutils" or
   (process.parent.name == "pwsh" and ?process.parent.command_line like "*Evaluate-STIG*") or
   ?process.parent.executable like (
-    "/usr/sap/audit_scripts/auto_audit_gral.sh", "/opt/saltstack/salt/bin/python3*", "/opt/puppetlabs/puppet/bin/ruby"
+    "/var/ossec/bin/wazuh-modulesd", "/usr/sbin/lynis", "/usr/sap/audit_scripts/auto_audit_gral.sh",
+    "/opt/saltstack/salt/bin/python3*", "/opt/puppetlabs/puppet/bin/ruby"
   ) or
   ?process.entry_leader.executable like (
-    "/usr/sbin/ScanAssistant", "/opt/Tanium/TaniumClient/TaniumClient", "/tmp/CVU_*resource/exectask", "/opt/nessus/sbin/nessus-service"
+    "/usr/sbin/ScanAssistant", "/opt/Tanium/TaniumClient/TaniumClient",
+    "/usr/local/qualys/cloud-agent/bin/qualys-cloud-agent", "/tmp/CVU_*resource/exectask",
+    "/opt/nessus/sbin/nessus-service"
   )
 )
 '''

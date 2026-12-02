@@ -2,13 +2,13 @@
 creation_date = "2024/03/06"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/02"
 
 [rule]
 author = ["Elastic"]
 description = """
-This rule monitors for the creation of Pluggable Authentication Module (PAM) shared object files or configuration
-files. Attackers may create these files to maintain persistence on a compromised system, or harvest account credentials.
+This rule monitors for the creation of Pluggable Authentication Module (PAM) shared object files and the creation or
+replacement of PAM configuration files. Attackers may use these changes for persistence or credential access.
 """
 false_positives = [
     "Trusted system module updates or allowed Pluggable Authentication Module (PAM) daemon configuration changes.",
@@ -17,7 +17,7 @@ from = "now-9m"
 index = ["logs-endpoint.events.file*"]
 language = "eql"
 license = "Elastic License v2"
-name = "Pluggable Authentication Module or Configuration Creation"
+name = "Pluggable Authentication Module or Configuration Modification"
 note = """## Triage and analysis
 
 > **Disclaimer**:
@@ -77,14 +77,21 @@ tags = [
 ]
 timestamp_override = "event.ingested"
 type = "eql"
+
 query = '''
-file where host.os.type == "linux" and event.action == "creation" and process.executable != null and (
+file where host.os.type == "linux" and event.action in ("creation", "rename") and process.executable != null and (
   (file.path like (
     "/lib/security/*", "/lib64/security/*", "/usr/lib/security/*", "/usr/lib64/security/*",
     "/lib/x86_64-linux-gnu/security/*", "/usr/lib/x86_64-linux-gnu/security/*"
   ) and file.extension == "so") or
   (file.path like "/etc/pam.d/*" and file.extension == null) or
-  (file.path like "/etc/security/pam_*" or file.path == "/etc/pam.conf")
+  (file.path like "/etc/security/pam_*" or file.path == "/etc/pam.conf") or
+  (
+    event.action == "creation" and file.name like "pam_*.so" and not file.path like (
+      "/lib/security/*", "/lib64/security/*", "/usr/lib/security/*", "/usr/lib64/security/*",
+      "/lib/x86_64-linux-gnu/security/*", "/usr/lib/x86_64-linux-gnu/security/*"
+    )
+  )
 ) and not (
   process.executable in (
     "/bin/dpkg", "/usr/bin/dpkg", "/bin/dockerd", "/usr/bin/dockerd", "/usr/sbin/dockerd", "/bin/microdnf",
@@ -102,7 +109,13 @@ file where host.os.type == "linux" and event.action == "creation" and process.ex
     "./usr/lib/snapd/snap-update-ns", "/usr/bin/install", "/usr/bin/env"
   ) or
   file.path like (
-    "/tmp/snap.rootfs_*/pam_*.so", "/tmp/newroot/lib/*/pam_*.so", "/tmp/newroot/usr/lib64/security/pam_*.so"
+    "/tmp/snap.rootfs_*/pam_*.so", "/tmp/newroot/lib/*/pam_*.so", "/tmp/newroot/usr/lib64/security/pam_*.so",
+    "/build/rootImage/nix/store/*", "/home/*/.local/share/containers/*", "/nix/store/*", "/var/lib/containerd/*",
+    "/var/snap/*", "/usr/share/nix/nix/store/*", "/tmp/cura/squashfs-root/*", "/home/*/docker/*", "/tmp/containerd*",
+    "/var/lib/rancher/*/agent/containerd/*", "/var/lib/lxc/*", "/var/lib/containers/storage/*", "/var/lib/checkpoint*",
+    "/var/lib/docker/overlay2/*", "/srv/docker/*", "/podman/storage/*", "/opt/jail/driver-jail*", "/build/tmp/work/iot*",
+    "/tmp/containers-root/*", "/cce-14/*", "/cce-usr/*", "/var/tmp/portage/*",
+    "/data/var/lib/docker/overlay2/*", "/home/*/.cache/bazel/*", "/home/*/.cache/umu/*/SteamLinuxRuntime*"
   ) or
   file.extension in ("swp", "swpx", "swx", "dpkg-remove") or
   file.Ext.original.extension == "dpkg-new" or
@@ -119,9 +132,9 @@ file where host.os.type == "linux" and event.action == "creation" and process.ex
 )
 '''
 
+
 [[rule.threat]]
 framework = "MITRE ATT&CK"
-
 [[rule.threat.technique]]
 id = "T1543"
 name = "Create or Modify System Process"
@@ -131,29 +144,29 @@ reference = "https://attack.mitre.org/techniques/T1543/"
 id = "T1556"
 name = "Modify Authentication Process"
 reference = "https://attack.mitre.org/techniques/T1556/"
-
 [[rule.threat.technique.subtechnique]]
 id = "T1556.003"
 name = "Pluggable Authentication Modules"
 reference = "https://attack.mitre.org/techniques/T1556/003/"
+
+
 
 [rule.threat.tactic]
 id = "TA0003"
 name = "Persistence"
 reference = "https://attack.mitre.org/tactics/TA0003/"
-
 [[rule.threat]]
 framework = "MITRE ATT&CK"
-
 [[rule.threat.technique]]
 id = "T1556"
 name = "Modify Authentication Process"
 reference = "https://attack.mitre.org/techniques/T1556/"
-
 [[rule.threat.technique.subtechnique]]
 id = "T1556.003"
 name = "Pluggable Authentication Modules"
 reference = "https://attack.mitre.org/techniques/T1556/003/"
+
+
 
 [rule.threat.tactic]
 id = "TA0006"

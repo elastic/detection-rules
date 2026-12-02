@@ -2,7 +2,7 @@
 creation_date = "2020/12/22"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/02"
 
 [rule]
 author = ["Elastic"]
@@ -71,67 +71,79 @@ tags = [
 ]
 timestamp_override = "event.ingested"
 type = "new_terms"
+
 query = '''
-event.category:file and event.type:(change or creation) and
- file.name:("authorized_keys" or "authorized_keys2") and
- not process.executable:
-             (/Library/Developer/CommandLineTools/usr/bin/git or
-              /usr/local/Cellar/maven/*/libexec/bin/mvn or
-              /Library/Java/JavaVirtualMachines/jdk*.jdk/Contents/Home/bin/java or
-              /usr/bin/vim or
-              /usr/local/Cellar/coreutils/*/bin/gcat or
-              /usr/bin/bsdtar or
-              /usr/bin/nautilus or
-              /usr/bin/scp or
-              /usr/bin/touch or
-              /var/lib/docker/* or
-              /usr/bin/google_guest_agent or
-              /opt/jc/bin/jumpcloud-agent or
-              /opt/puppetlabs/puppet/bin/puppet or
-              /usr/bin/chef-client
+(
+  event.category:file and event.type:(change or creation) and
+  file.name:("authorized_keys" or "authorized_keys2") and
+  not process.executable:
+               (/Library/Developer/CommandLineTools/usr/bin/git or
+                /usr/local/Cellar/maven/*/libexec/bin/mvn or
+                /Library/Java/JavaVirtualMachines/jdk*.jdk/Contents/Home/bin/java or
+                /usr/bin/vim or
+                /usr/local/Cellar/coreutils/*/bin/gcat or
+                /usr/bin/bsdtar or
+                /usr/bin/nautilus or
+                /usr/bin/scp or
+                /usr/bin/touch or
+                /var/lib/docker/* or
+                /usr/bin/google_guest_agent or
+                /usr/lib/google/guest_agent/core_plugin or
+                /usr/lib/google/guest_agent/GuestAgentCorePlugin/core_plugin or
+                /opt/jc/bin/jumpcloud-agent or
+                /opt/puppetlabs/puppet/bin/puppet or
+                /usr/bin/chef-client)
+) or (
+  event.category:process and host.os.type:linux and event.type:start and event.action:exec and
+  process.name:(bash or dash or ash or sh or tcsh or csh or zsh or ksh or fish or mksh) and
+  process.args:"-c" and
+  process.command_line:(
+    "*>*authorized_keys*" or "*>*authorized_keys2*" or
+    "*tee *authorized_keys*" or "*tee *authorized_keys2*"
+  )
 )
 '''
 
+
 [[rule.threat]]
 framework = "MITRE ATT&CK"
-
 [[rule.threat.technique]]
 id = "T1098"
 name = "Account Manipulation"
 reference = "https://attack.mitre.org/techniques/T1098/"
-
 [[rule.threat.technique.subtechnique]]
 id = "T1098.004"
 name = "SSH Authorized Keys"
 reference = "https://attack.mitre.org/techniques/T1098/004/"
 
+
+
 [rule.threat.tactic]
 id = "TA0003"
 name = "Persistence"
 reference = "https://attack.mitre.org/tactics/TA0003/"
-
 [[rule.threat]]
 framework = "MITRE ATT&CK"
-
 [[rule.threat.technique]]
 id = "T1021"
 name = "Remote Services"
 reference = "https://attack.mitre.org/techniques/T1021/"
-
 [[rule.threat.technique.subtechnique]]
 id = "T1021.004"
 name = "SSH"
 reference = "https://attack.mitre.org/techniques/T1021/004/"
 
+
 [[rule.threat.technique]]
 id = "T1563"
 name = "Remote Service Session Hijacking"
 reference = "https://attack.mitre.org/techniques/T1563/"
-
 [[rule.threat.technique.subtechnique]]
 id = "T1563.001"
 name = "SSH Hijacking"
 reference = "https://attack.mitre.org/techniques/T1563/001/"
+
+
 
 [rule.threat.tactic]
 id = "TA0008"
@@ -141,7 +153,6 @@ reference = "https://attack.mitre.org/tactics/TA0008/"
 [rule.new_terms]
 field = "new_terms_fields"
 value = ["host.id", "process.executable"]
-
 [[rule.new_terms.history_window_start]]
 field = "history_window_start"
 value = "now-5d"

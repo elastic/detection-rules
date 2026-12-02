@@ -1,0 +1,82 @@
+[metadata]
+bypass_bbr_timing = true
+creation_date = "2026/12/02"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/02"
+
+[rule]
+author = ["Elastic"]
+building_block_type = "default"
+description = """
+Identifies attempts to overwrite or truncate sensitive Linux system logs through shell redirection, truncate, or tee.
+Legitimate administration may clear logs, so each match produces a building block signal for correlation.
+"""
+from = "now-9m"
+index = ["logs-endpoint.events.process-*"]
+language = "eql"
+license = "Elastic License v2"
+name = "Linux System Log Overwrite via Shell or Utility"
+references = [
+    "https://attack.mitre.org/techniques/T1070/002/",
+    "https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1070.002/T1070.002.md",
+]
+risk_score = 47
+rule_id = "c2e3e981-6908-4d7d-949a-4fb008df31a3"
+severity = "medium"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Tactic: Defense Evasion",
+    "Rule Type: BBR",
+    "Data Source: Elastic Defend",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "linux" and event.type == "start" and event.action == "exec" and
+(
+  (
+    process.name in ("bash", "dash", "ash", "sh", "tcsh", "csh", "zsh", "ksh", "fish", "mksh") and
+    process.args == "-c" and
+    process.command_line like (
+      "*>*/var/log/auth.log*", "*>*/var/log/secure*", "*>*/var/log/syslog*", "*>*/var/log/messages*"
+    ) and
+    not process.command_line like "*>>*"
+  ) or
+  (
+    process.name == "truncate" and
+    process.args in ("-s", "--size") and process.args in ("0", "0K", "0M", "0G") and
+    process.args in ("/var/log/auth.log", "/var/log/secure", "/var/log/syslog", "/var/log/messages")
+  ) or
+  (
+    process.name == "tee" and
+    process.args in ("/var/log/auth.log", "/var/log/secure", "/var/log/syslog", "/var/log/messages") and
+    not process.args in ("-a", "--append")
+  )
+)
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1070"
+name = "Indicator Removal"
+reference = "https://attack.mitre.org/techniques/T1070/"
+[[rule.threat.technique.subtechnique]]
+id = "T1070.002"
+name = "Clear Linux or Mac System Logs"
+reference = "https://attack.mitre.org/techniques/T1070/002/"
+
+
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
+

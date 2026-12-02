@@ -1,0 +1,69 @@
+[metadata]
+creation_date = "2026/12/02"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/02"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies a Linux shell directly executing a script whose filename uses a common image, media, or document extension.
+Adversaries may disguise scripts as benign files to evade visual inspection and security controls.
+"""
+from = "now-9m"
+index = ["logs-endpoint.events.process-*"]
+language = "eql"
+license = "Elastic License v2"
+name = "Shell Script with a Masquerading File Extension"
+references = [
+    "https://attack.mitre.org/techniques/T1036/008/",
+    "https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1036.008/T1036.008.md",
+]
+risk_score = 47
+rule_id = "b432bc15-997c-4b52-98dc-f306dbcd1d49"
+severity = "medium"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Tactic: Defense Evasion",
+    "Data Source: Elastic Defend",
+    "Noise: Low",
+    "Performance: Normal",
+    "Profile: Recommended",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "linux" and event.type == "start" and event.action == "exec" and
+process.name in ("bash", "dash", "ash", "sh", "tcsh", "csh", "zsh", "ksh", "fish", "mksh") and
+process.args_count == 2 and
+process.args like~ (
+  "*.jpg", "*.jpeg", "*.gif", "*.png", "*.bmp", "*.svg",
+  "*.mp3", "*.wav", "*.avi", "*.mov", "*.mp4",
+  "*.pdf", "*.doc", "*.docx", "*.rtf", "*.xls", "*.xlsx", "*.ppt", "*.pptx"
+)
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1036"
+name = "Masquerading"
+reference = "https://attack.mitre.org/techniques/T1036/"
+[[rule.threat.technique.subtechnique]]
+id = "T1036.008"
+name = "Masquerade File Type"
+reference = "https://attack.mitre.org/techniques/T1036/008/"
+
+
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
+
