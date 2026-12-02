@@ -11,7 +11,7 @@ description = """
 Detects a host with Elastic Defend behavior alerts from an agentic attack. The command line, parent command line,
 executable path, or file path carries an intent ID such as i42463_dbg.b64 or i43345sys, or the command line prints at
 least three section banners that each end in a semicolon, such as echo "===SQL_CTX===" followed by a semicolon.
-The rule fires when one host.id has ten or more such alerts in the one-hour lookback, or alerts from at least two behavior rules. 
+The rule fires when one host.id has ten or more such alerts in the one-hour lookback, or multiple behavior rules. 
 Repeat alerts for that host are suppressed for one hour.
 """
 false_positives = [
@@ -33,7 +33,7 @@ note = """## Triage and analysis
 
 ### Investigating Multiple Elastic Defend Alerts from an Agentic Attack
 
-Elastic Defend behavior alerts on one host show an agentic attack in one of two ways. An intent ID is the letter i, then four to seven digits, then a short filename token. ARTEX-family harnesses assign that number from one database sequence and the model copies it into scripts, scheduled tasks, and service names. A section banner is `echo` followed by a quoted `===label===` and a semicolon, repeated at least three times in one command line, as in `echo "===SQL_CTX===";`. The rule fires when one host has ten or more such alerts in an hour, or alerts from at least two behavior rules. The one-hour lookback is the rule's `from` window. A repeat for the same host.id is suppressed for one hour.
+Elastic Defend behavior alerts on one host show an agentic attack in one of two ways. An intent ID is the letter i, then four to seven digits, then a short filename token. ARTEX-family harnesses assign that number from one database sequence and the model copies it into scripts, scheduled tasks, and service names. A section banner is `echo` followed by a quoted `===label===` and a semicolon, repeated at least three times in one command line, as in `echo "===SQL_CTX===";`. The rule fires when one host has ten or more such alerts in an hour, or alerts from multiple behavior rules. The one-hour lookback is the rule's `from` window. A repeat for the same host.id is suppressed for one hour.
 
 The pattern starts at four digits. Two- and three-digit forms (`i18n`, `i386`, a directory named `i17`) match ordinary software. The token after the digits is capped at 16 characters, and an underscore stays inside the token, so a long random string such as an SSH control socket does not match. ES|QL `RLIKE` uses Lucene regular expressions, which match the whole field and do not support lookaround, so the pattern is anchored with a leading prefix and an optional trailing separator.
 
