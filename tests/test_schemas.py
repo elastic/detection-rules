@@ -682,6 +682,45 @@ class TestSchemas(unittest.TestCase):
         reimported = TOMLRuleContents.from_dict(exported)
         self.assertEqual(reimported.data.threat_query, "")
 
+    def test_timestamp_override_fallback_disabled_roundtrip(self) -> None:
+        """Test that timestamp_override_fallback_disabled survives load and API export."""
+        rule_dict: dict[str, Any] = {
+            "author": ["Elastic"],
+            "description": "test description",
+            "index": ["logs-endpoint.events.*"],
+            "language": "kuery",
+            "license": "Elastic License v2",
+            "name": "test rule",
+            "query": "process.name:test.query",
+            "risk_score": 21,
+            "rule_id": str(uuid.uuid4()),
+            "severity": "low",
+            "type": "query",
+            "timestamp_override": "event.ingested",
+            "timestamp_override_fallback_disabled": True,
+        }
+        metadata = {"creation_date": "2026/01/01", "updated_date": "2026/01/01", "maturity": "production"}
+
+        contents = TOMLRuleContents.from_dict({"metadata": metadata, "rule": rule_dict})
+        self.assertIs(contents.data.timestamp_override_fallback_disabled, True)
+        self.assertIs(contents.to_dict()["rule"]["timestamp_override_fallback_disabled"], True)
+
+        api_contents = contents.to_api_format()
+        self.assertIs(api_contents["timestamp_override_fallback_disabled"], True)
+
+        # an explicit false round-trips, and the field stays optional
+        rule_dict["timestamp_override_fallback_disabled"] = False
+        contents = TOMLRuleContents.from_dict({"metadata": metadata, "rule": rule_dict})
+        self.assertIs(contents.to_api_format()["timestamp_override_fallback_disabled"], False)
+
+        del rule_dict["timestamp_override_fallback_disabled"]
+        contents = TOMLRuleContents.from_dict({"metadata": metadata, "rule": rule_dict})
+        self.assertNotIn("timestamp_override_fallback_disabled", contents.to_api_format())
+
+        rule_dict["timestamp_override_fallback_disabled"] = "not-a-boolean"
+        with self.assertRaises(ValidationError):
+            TOMLRuleContents.from_dict({"metadata": metadata, "rule": rule_dict})
+
     def test_response_actions_validation(self) -> None:
         """Test that response actions are properly validated in the schema."""
         base_fields: dict[str, Any] = {
