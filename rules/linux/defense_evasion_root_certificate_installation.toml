@@ -108,22 +108,24 @@ process where host.os.type == "linux" and
   (
     process.name in ("update-ca-trust", "update-ca-certificates") or
     (
-      process.name in ("sh", "dash", "bash") and
+      (
+        process.name in ("bash", "dash", "ash", "sh", "tcsh", "csh", "zsh", "ksh", "mksh", "fish") or
+        (process.name == "busybox" and process.args in ("sh", "ash"))
+      ) and
       process.args in ("/bin/update-ca-trust", "/usr/bin/update-ca-trust", "/usr/sbin/update-ca-certificates")
     )
   ) and
   not (
-    process.parent.name like (
+    ?process.parent.name like (
       "ca-certificates.postinst", "ca-certificates-*.trigger", "pacman", "pamac-daemon", "autofirma.postinst",
-      "ipa-client-install", "su", "platform-python", "python*", "kesl", "execd", "systemd", "flock"
+      "ipa-client-install"
     ) or
-    process.parent.args like "/var/tmp/rpm*" or
-    (process.parent.name in ("sh", "bash", "zsh") and process.args == "-e") or
-    process.parent.executable in (
+    ?process.parent.args like "/var/tmp/rpm*" or
+    ?process.parent.executable in (
       "/app/update-cert-trust.sh", "/opt/puppetlabs/puppet/bin/puppet", "/opt/puppetlabs/puppet/bin/ruby",
       "/start-haproxy", "/usr/bin/entrypoint.sh", "/usr/bin/crun"
     ) or
-    process.parent.args like (
+    ?process.parent.args like (
       "/entrypoint.sh", "/entrypoint", "./bootstrap-RHEL*", "lib/apk/exec/ca-certificates-*trigger"
     ) or
     ?process.working_directory == "/var/lib/rancher"

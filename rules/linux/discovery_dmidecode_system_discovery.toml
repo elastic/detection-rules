@@ -6,19 +6,17 @@ updated_date = "2026/12/02"
 
 [rule]
 author = ["Elastic"]
-building_block_type = "default"
 description = """
 Identifies dmidecode execution used to gather hardware, firmware, and virtualization information from a Linux host.
-Adversaries may use this information to fingerprint a compromised system. Each match produces a building block signal
-because administrators and inventory software also commonly run dmidecode.
+Adversaries may use this information to fingerprint a compromised system. Legitimate administrators and inventory
+software also commonly run dmidecode.
 """
-from = "now-119m"
+from = "now-9m"
 index = [
-        "logs-endpoint.events.*",
-        "endgame-*",
-        "logs-sentinel_one_cloud_funnel.*",
+    "logs-endpoint.events.*",
+    "endgame-*",
+    "logs-sentinel_one_cloud_funnel.*",
 ]
-interval = "60m"
 language = "eql"
 license = "Elastic License v2"
 name = "System Information Discovery via dmidecode"
@@ -34,10 +32,10 @@ This rule flags dmidecode execution, signaling collection of hardware and firmwa
 ### Possible investigation steps
 
 - Extract the full dmidecode command and ancestry to see targeted DMI types and any output redirection or piping to grep, gzip, curl, scp, or similar utilities indicating data collection or exfiltration.
-- Correlate execution context by tying the parent shell to the user, TTY versus non-interactive origin (cron/systemd/SSH), source IP, and presence of unexpected sudo/root elevation to judge intent and privilege.
+- Correlate execution context by tying the parent process to the user, TTY versus non-interactive origin (cron/systemd/SSH), source IP, and presence of unexpected sudo/root elevation to judge intent and privilege.
 - Pivot on the parent PID and session to list adjacent commands within the timeline to identify broader discovery or staging chains and any script or binary loader used.
 - Search for captured output by reviewing recent file writes under /tmp, /var/tmp, /dev/shm, and home directories for DMI dumps, hardware inventory files, or compressed archives, and triage ownership and timestamps.
-- Investigate network activity from the shell and its children around the event for outbound connections, especially HTTP/S3/SSH transfers that could carry dmidecode output, and capture destination details for enrichment.
+- Investigate network activity from the process and its descendants around the event for outbound connections, especially HTTP/S3/SSH transfers that could carry dmidecode output.
 
 ### False positive analysis
 
@@ -47,11 +45,10 @@ This rule flags dmidecode execution, signaling collection of hardware and firmwa
 ### Response and remediation
 
 - Immediately stop suspicious dmidecode collection and related processes such as grep, gzip, curl, or scp, and isolate the host if the command chained output to a network transfer.
-- Block observed exfil destinations by adding temporary egress rules for the IP/domain referenced in the parent shell (curl/wget/scp targets), and confiscate any DMI dumps or archives found under /tmp, /var/tmp, or /dev/shm.
-- Remove persistence by deleting scripts and jobs that call dmidecode, including entries under /etc/cron.*, systemd units in /etc/systemd/system, or shell scripts dropped in home directories and /opt, and clear residual output files.
-- Recover by validating integrity of /usr/sbin/dmidecode and shell binaries (bash/sh/zsh), restoring from backup if tampering is detected, and re-enable network only after rotating passwords and SSH keys for affected accounts.
-- Escalate to incident response if dmidecode output is compressed/encoded then sent externally (e.g., '/tmp/dmi.txt.gz' piped to curl or scp), if run via sudo by an unexpected user, or observed on multiple hosts in a short window.
-- Harden by restricting dmidecode use to approved scripts via sudoers and AppArmor/SELinux profiles, alerting on shell '-c' hardware inventory commands, auditing writes to /tmp and /var/tmp, and replacing ad-hoc inventory with signed, centrally managed tooling.
+- Block observed exfiltration destinations and preserve any DMI dumps or archives found under /tmp, /var/tmp, or /dev/shm.
+- Remove persistence by deleting unauthorized scripts and jobs that call dmidecode, including entries under /etc/cron.*, systemd units in /etc/systemd/system, or shell scripts dropped in home directories and /opt.
+- Recover by validating the integrity of dmidecode and its parent executables, restoring from backup if tampering is detected, and rotating affected credentials when compromise is confirmed.
+- Escalate if dmidecode output is compressed or encoded and sent externally, if it runs through unexpected privilege elevation, or if the behavior appears on multiple hosts.
 """
 references = ["https://research.checkpoint.com/2024/29676/"]
 risk_score = 21
@@ -78,11 +75,9 @@ Elastic Defend is integrated into the Elastic Agent using Fleet. Upon configurat
 - Select the type of environment you want to protect, either "Traditional Endpoints" or "Cloud Workloads".
 - Select a configuration preset. Each preset comes with different default settings for Elastic Agent, you can further customize these later by configuring the Elastic Defend integration policy. [Helper guide](https://www.elastic.co/guide/en/security/current/configure-endpoint-integration-policy.html).
 - We suggest selecting "Complete EDR (Endpoint Detection and Response)" as a configuration setting, that provides "All events; all preventions"
-- Enter a name for the agent policy in "New agent policy name". If other agent policies already exist, you can click the "Existing hosts" tab and select an existing policy instead.
-For more details on Elastic Agent configuration settings, refer to the [helper guide](https://www.elastic.co/guide/en/fleet/8.10/agent-policy.html).
+- Enter a name for the agent policy name. If other agent policies already exist, select the "Existing hosts" tab and choose an existing policy.
 - Click "Save and Continue".
-- To complete the integration, select "Add Elastic Agent to your hosts" and continue to the next section to install the Elastic Agent on your hosts.
-For more details on Elastic Defend refer to the [helper guide](https://www.elastic.co/guide/en/security/current/install-endpoint.html).
+- To complete the integration, select "Add Elastic Agent to your hosts" and follow the enrollment instructions.
 """
 severity = "low"
 tags = [
@@ -96,7 +91,6 @@ tags = [
     "Resources: Investigation Guide",
     "Noise: Medium",
     "Performance: Normal",
-    "Rule Type: BBR",
     "Rule Type: Event Correlation (EQL)",
     "Platform: Linux",
 ]
@@ -106,6 +100,7 @@ query = '''
 process where host.os.type == "linux" and event.type == "start" and event.action in ("exec", "exec_event", "start") and
 process.name == "dmidecode" and not (
   ?process.parent.executable == "/opt/microsoft/mdatp/sbin/wdavdaemon" or
+  ?process.entry_leader.executable == "/usr/local/qualys/cloud-agent/bin/qualys-cloud-agent" or
   ?process.parent.command_line in (
     "/bin/sh -c /usr/sbin/dmidecode | /bin/grep VMware", "sh -c dmidecode -s system-manufacturer"
   ) or

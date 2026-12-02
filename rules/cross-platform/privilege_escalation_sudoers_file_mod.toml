@@ -97,7 +97,11 @@ any where (
         process.command_line like ("*timestamp_timeout=-1*", "*!tty_tickets*")
       ) or
       (
-        process.name in ("bash", "dash", "ash", "sh") and process.args == "-c" and
+        (
+          process.name in ("bash", "dash", "ash", "sh", "tcsh", "csh", "zsh", "ksh", "mksh", "fish") or
+          (process.name == "busybox" and process.args in ("sh", "ash"))
+        ) and
+        process.args == "-c" and
         process.command_line like ("*timestamp_timeout=-1*", "*!tty_tickets*") and
         process.command_line like (
           "* > /etc/sudoers*", "*>/etc/sudoers*", "*tee /etc/sudoers*", "*tee */etc/sudoers*"
