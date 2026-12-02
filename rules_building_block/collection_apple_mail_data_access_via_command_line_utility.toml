@@ -16,7 +16,7 @@ correlation.
 """
 from = "now-9m"
 index = ["logs-endpoint.events.process-*"]
-language = "eql"
+language = "kuery"
 license = "Elastic License v2"
 name = "Apple Mail Data Access via Command-Line Utility"
 references = [
@@ -33,17 +33,18 @@ tags = [
     "Tactic: Defense Evasion",
     "Rule Type: BBR",
     "Data Source: Elastic Defend",
-    "Rule Type: Event Correlation (EQL)",
+    "Rule Type: Custom Query (KQL)",
     "Platform: macOS",
 ]
 timestamp_override = "event.ingested"
-type = "eql"
+type = "query"
 
 query = '''
-process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
- process.name in ("cp", "mv", "rm", "ditto", "rsync", "scp", "tar", "zip", "cat", "sqlite3", "find") and
- process.args like~ ("/Users/*/Library/Mail", "/Users/*/Library/Mail/*",
-                     "/Users/*/Library/Containers/com.apple.mail/Data/*")
+event.category:process and host.os.type:macos and event.type:start and event.action:exec and
+process.name:(cp or mv or rm or ditto or rsync or scp or tar or zip or cat or sqlite3 or find) and
+process.args:(
+  /Users/*/Library/Mail or /Users/*/Library/Mail/* or /Users/*/Library/Containers/com.apple.mail/Data/*
+)
 '''
 
 

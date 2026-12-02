@@ -16,7 +16,7 @@ produces a building block signal for correlation.
 """
 from = "now-9m"
 index = ["logs-endpoint.events.process-*"]
-language = "eql"
+language = "kuery"
 license = "Elastic License v2"
 name = "Quarantine Attribute Removal via Xattr"
 references = [
@@ -32,28 +32,27 @@ tags = [
     "Tactic: Defense Evasion",
     "Rule Type: BBR",
     "Data Source: Elastic Defend",
-    "Rule Type: Event Correlation (EQL)",
+    "Rule Type: Custom Query (KQL)",
     "Platform: macOS",
 ]
 timestamp_override = "event.ingested"
-type = "eql"
+type = "query"
 
 query = '''
-process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
- process.name == "xattr" and
- (
-  (process.args == "com.apple.quarantine" and process.args like ("-d", "-d?", "-?d", "-?d?")) or
-  process.args like ("-c", "-c?", "-?c", "-?c?")
- ) and
- not process.parent.executable like ("/opt/homebrew/Library/Homebrew/vendor/portable-ruby/*/bin/ruby",
-                                     "/usr/local/Homebrew/Library/Homebrew/vendor/portable-ruby/*/bin/ruby") and
- /* AI coding agents */
- not process.Ext.effective_parent.executable in ("/Applications/Cursor.app/Contents/MacOS/Cursor",
-                                                 "/Applications/Claude.app/Contents/MacOS/Claude",
-                                                 "/Applications/Codex.app/Contents/MacOS/Codex",
-                                                 "/Applications/Codex.app/Contents/MacOS/ChatGPT",
-                                                 "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT",
-                                                 "/Applications/OpenCode.app/Contents/MacOS/OpenCode")
+event.category:process and host.os.type:macos and event.type:start and event.action:exec and
+process.name:xattr and process.args:(-*c* or ("com.apple.quarantine" and -*d*)) and
+not process.parent.executable:(
+  /opt/homebrew/Library/Homebrew/vendor/portable-ruby/*/bin/ruby or
+  /usr/local/Homebrew/Library/Homebrew/vendor/portable-ruby/*/bin/ruby
+) and
+not process.Ext.effective_parent.executable:(
+  "/Applications/Cursor.app/Contents/MacOS/Cursor" or
+  "/Applications/Claude.app/Contents/MacOS/Claude" or
+  "/Applications/Codex.app/Contents/MacOS/Codex" or
+  "/Applications/Codex.app/Contents/MacOS/ChatGPT" or
+  "/Applications/ChatGPT.app/Contents/MacOS/ChatGPT" or
+  "/Applications/OpenCode.app/Contents/MacOS/OpenCode"
+)
 '''
 
 
