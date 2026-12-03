@@ -49,13 +49,11 @@ class Hunt:
     def validate_esql_query(self, query: str) -> None:
         """Reject invalid ES|QL. Unknown index fields stay allowed."""
         import esql
-        from esql.release_window import default_module, module_to_stack
 
+        from detection_rules.config import load_current_package_version
         from detection_rules.rule import set_esql_config
 
-        # Hunts are not versioned rule packages. Validate against the parser's
-        # newest numbered grammar even when this documentation is on an older branch.
-        cfg = set_esql_config(module_to_stack()[default_module()])
+        cfg = set_esql_config(load_current_package_version())
         try:
             # allow_missing skips index fields that are not in the empty schema.
             # Syntax errors and columns that are not in the pipeline still fail.
