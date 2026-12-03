@@ -37,7 +37,7 @@ from detection_rules.rule import (
     TOMLRuleContents,
 )
 from detection_rules.rule_loader import FILE_PATTERN, RULES_CONFIG
-from detection_rules.schemas import definitions, get_min_supported_stack_version, get_stack_schemas
+from detection_rules.schemas import definitions, get_min_supported_stack_version
 from detection_rules.utils import INTEGRATION_RULE_DIR, PatchedTemplate, get_path, load_etc_dump, make_git
 from detection_rules.version_lock import loaded_version_lock
 
@@ -1734,14 +1734,13 @@ class TestAlertSuppression(BaseRuleTest):
                     group_by_fields = rule.contents.data.alert_suppression.group_by
                 elif isinstance(rule.contents.data.alert_suppression, ThresholdAlertSuppression):
                     group_by_fields = rule.contents.data.threshold.field
-                min_stack_version = rule.contents.metadata.get("min_stack_version")
-                if min_stack_version is None:
-                    min_stack_version = Version.parse(load_current_package_version(), optional_minor_and_patch=True)
-                else:
-                    min_stack_version = Version.parse(min_stack_version)
+                # Rules can declare a newer minimum than this release branch.
+                # Use the same mapped schema selection as query validation.
+                versions = rule.contents.metadata.get_validation_stack_versions()
+                stack_schema = next(reversed(versions.values()))
                 integration_tag = rule.contents.metadata.get("integration")
-                ecs_version = get_stack_schemas()[str(min_stack_version)]["ecs"]
-                beats_version = get_stack_schemas()[str(min_stack_version)]["beats"]
+                ecs_version = stack_schema["ecs"]
+                beats_version = stack_schema["beats"]
                 queryvalidator = QueryValidator(rule.contents.data.query)
                 _, _, schema = queryvalidator.get_beats_schema([], beats_version, ecs_version)
                 # copy: the returned schema is a memoized object shared by every caller, so updating it in place

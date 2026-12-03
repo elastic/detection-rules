@@ -73,6 +73,7 @@ from .rule import (
     QueryValidator,
     RuleMeta,
     TOMLRuleContents,
+    esql_parse_stack_version,
     set_eql_config,
     set_esql_config,
 )
@@ -968,7 +969,7 @@ class ESQLValidator(QueryValidator):
 
     def _parse_tree(self, min_stack_version: str | None = None) -> Any:
         """Parse query with detection-rules-esql-py under the given stack config."""
-        stack = min_stack_version or load_current_package_version()
+        stack = min_stack_version or esql_parse_stack_version()
         cfg = set_esql_config(stack)
         # Empty schema for AST-only parse; field checks run in validate() with plan schemas.
         with cfg, esql.Schema({}, allow_missing=True):
@@ -1379,7 +1380,7 @@ class ESQLValidator(QueryValidator):
         from esql.grammar_registry import resolve_grammar_key
 
         schema_index = (data.index_or_dataview or from_indices or [None])[0]
-        package_grammar_key = resolve_grammar_key(load_current_package_version())
+        package_grammar_key = resolve_grammar_key(esql_parse_stack_version())
 
         for _ in range(max_attempts):
             plan = self.build_validation_plan(data, rule_meta)

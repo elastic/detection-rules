@@ -13,6 +13,7 @@ import time
 import typing
 from abc import ABC, abstractmethod
 from collections.abc import Iterable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
@@ -1094,7 +1095,7 @@ class ESQLRuleData(QueryRuleData):
         bypass_metadata = os.environ.get("DR_BYPASS_ESQL_METADATA_VALIDATION") is not None
         bypass_keep = os.environ.get("DR_BYPASS_ESQL_KEEP_VALIDATION") is not None
 
-        cfg = set_esql_config(load_current_package_version())
+        cfg = set_esql_config(esql_parse_stack_version())
 
         def reject_incomplete_keeps(tree: Any) -> None:
             """Require metadata columns on every KEEP of a non-aggregating query."""
@@ -1552,6 +1553,16 @@ class BaseRuleContents(ABC):
 class TOMLRuleContents(BaseRuleContents, MarshmallowDataclassMixin):
     """Rule object which maps directly to the TOML layout."""
 
+    @classmethod
+    def from_dict(cls, obj: dict[str, Any], unknown: Any = None) -> Any:
+        """Keep the declared rule minimum available during nested schema loading."""
+        metadata: dict[str, Any] = obj.get("metadata") or {}
+        token = _ESQL_LOAD_STACK.set(metadata.get("min_stack_version"))
+        try:
+            return super().from_dict(obj, unknown=unknown)
+        finally:
+            _ESQL_LOAD_STACK.reset(token)
+
     metadata: RuleMeta
     data: AnyRuleData = field(metadata={"data_key": "rule"})
     transform: RuleTransform | None = None
@@ -1627,6 +1638,16 @@ class TOMLRuleContents(BaseRuleContents, MarshmallowDataclassMixin):
         return rule_dict
 
     def _post_dict_conversion(self, obj: dict[str, Any], *, apply_emit_transforms: bool = True) -> dict[str, Any]:
+        """Keep rule minima available for field extraction and API validation."""
+        token = _ESQL_LOAD_STACK.set(self.metadata.min_stack_version)
+        try:
+            return self._post_dict_conversion_with_stack(obj, apply_emit_transforms=apply_emit_transforms)
+        finally:
+            _ESQL_LOAD_STACK.reset(token)
+
+    def _post_dict_conversion_with_stack(
+        self, obj: dict[str, Any], *, apply_emit_transforms: bool = True
+    ) -> dict[str, Any]:
         """Transform the converted API in place before sending to Kibana."""
         # Skip transforms in the base call so related_integrations (and friends) exist first.
         _ = super()._post_dict_conversion(obj, apply_emit_transforms=False)
@@ -2176,6 +2197,18 @@ def set_eql_config(min_stack_version_val: str) -> eql.parser.ParserConfig:
             config.context[feature] = True  # type: ignore[reportUnknownMemberType]
 
     return config
+
+
+_ESQL_LOAD_STACK: ContextVar[str | None] = ContextVar("esql_load_stack", default=None)
+
+
+def esql_parse_stack_version() -> str:
+    """Use a rule's newer minimum while loading it on an older release branch."""
+    package = Version.parse(load_current_package_version(), optional_minor_and_patch=True)
+    minimum = _ESQL_LOAD_STACK.get()
+    if minimum:
+        package = max(package, Version.parse(minimum, optional_minor_and_patch=True))
+    return str(package)
 
 
 def set_esql_config(min_stack_version_val: str) -> Any:

@@ -114,12 +114,12 @@ def _norm_func_name(name: str | None) -> str:
     return (name or "").lower().replace(" ", "_")
 
 
-def unprotected_always_multi_compares(query: str) -> set[str]:
+def unprotected_always_multi_compares(query: str, min_stack_version: str | None = None) -> set[str]:
     """Return always-multi fields used in scalar compares/likes without MV protection."""
     from detection_rules.config import load_current_package_version
     from detection_rules.rule import set_esql_config
 
-    cfg = set_esql_config(load_current_package_version())
+    cfg = set_esql_config(min_stack_version or load_current_package_version())
     with cfg, esql.Schema({}, allow_missing=True):
         tree = esql.parse_query(query)
     return _unprotected_in_query(tree)
@@ -288,7 +288,7 @@ class TestEsqlAlwaysMultiFields(BaseRuleTest):
 
             rel = _repo_relative(rule.path)
             with self.subTest(rule=self.rule_str(rule), path=rel):
-                hits = unprotected_always_multi_compares(rule.contents.data.query)
+                hits = _unprotected_in_query(rule.contents.data.ast)
                 expected = set(KNOWN_UNPROTECTED.get(rel, ()))
 
                 if hits and rel not in KNOWN_UNPROTECTED:
@@ -324,12 +324,14 @@ class TestEsqlAlwaysMultiFields(BaseRuleTest):
             set(),
         )
         self.assertEqual(
-            unprotected_always_multi_compares('FROM logs-* | WHERE mv_contains(process.args, "enc") | KEEP _id'),
+            unprotected_always_multi_compares(
+                'FROM logs-* | WHERE mv_contains(process.args, "enc") | KEEP _id', min_stack_version="9.3.0"
+            ),
             set(),
         )
         self.assertEqual(
             unprotected_always_multi_compares(
-                'FROM logs-* | WHERE mv_intersects(process.args, ["enc", "dec"]) | KEEP _id'
+                'FROM logs-* | WHERE mv_intersects(process.args, ["enc", "dec"]) | KEEP _id', min_stack_version="9.4.0"
             ),
             set(),
         )
