@@ -4,6 +4,7 @@
 # 2.0.
 
 from copy import deepcopy
+from unittest.mock import patch
 
 import pytest
 
@@ -14,7 +15,7 @@ from detection_rules.esql_errors import (
     EsqlTypeMismatchError,
     EsqlUnknownIndexError,
 )
-from detection_rules.rule import ESQLRuleData
+from detection_rules.rule import ESQLRuleData, esql_parse_stack_version
 from detection_rules.rule_loader import RuleCollection
 from detection_rules.schemas.definitions import ESQL_DYNAMIC_FIELD_PREFIXES
 from detection_rules.utils import get_path, load_rule_contents
@@ -24,6 +25,40 @@ from .base import BaseRuleTest
 
 class TestEsqlRuleValidation(BaseRuleTest):
     """ES|QL rule validation covered by the offline parser."""
+
+    def test_newer_rule_minimum_is_used_for_loading_and_api_validation(self) -> None:
+        source = load_rule_contents(get_path(["tests", "data", "command_control_dummy_production_rule.toml"]))[0]
+        rule = deepcopy(source)
+        rule["metadata"]["min_stack_version"] = "9.4.0"
+        rule["metadata"]["min_stack_comments"] = "Requires FORK support."
+        rule["rule"]["query"] = """
+        FROM logs-aws.cloudtrail* METADATA _id, _index, _version
+        | FORK (WHERE true) (WHERE false)
+        | KEEP _id, _index, _version
+        """
+        with patch("detection_rules.rule.load_current_package_version", return_value="8.19.0"):
+            loaded = RuleCollection().load_dict(rule)
+            assert loaded.contents.to_api_format()["query"] == rule["rule"]["query"]
+            assert esql_parse_stack_version() == "8.19.0"
+
+            # Metadata policy and API extraction must also use the rule minimum
+            # when a rule explicitly opts out of schema validation.
+            rule["metadata"]["query_schema_validation"] = False
+            loaded = RuleCollection().load_dict(rule)
+            assert loaded.contents.to_api_format()["query"] == rule["rule"]["query"]
+            rule["metadata"]["query_schema_validation"] = True
+
+            # A previous load must not let the same syntax leak into an older rule.
+            rule["metadata"]["min_stack_version"] = "8.19.0"
+            with pytest.raises(EsqlSyntaxError):
+                RuleCollection().load_dict(rule)
+            assert esql_parse_stack_version() == "8.19.0"
+
+            rule["metadata"]["min_stack_version"] = "9.4.0"
+            rule["rule"]["query"] = "FROM logs-aws.cloudtrail* | WHERE"
+            with pytest.raises(EsqlSyntaxError):
+                RuleCollection().load_dict(rule)
+            assert esql_parse_stack_version() == "8.19.0"
 
     def test_get_hashable_content_required_fields_popped_when_keep_star_used(self):
         """Hashable content must not contain required_fields when query uses keep * or field wildcards."""
