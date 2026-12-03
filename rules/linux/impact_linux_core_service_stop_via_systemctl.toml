@@ -1,17 +1,14 @@
 [metadata]
-bypass_bbr_timing = true
 creation_date = "2026/12/02"
 integration = ["endpoint", "auditd_manager", "crowdstrike", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/12/02"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
-building_block_type = "default"
 description = """
 Identifies systemctl attempts to stop core Linux services for scheduling or remote access. Legitimate administrators
-may stop these services, so each match produces a building block signal for correlation with other impact or
-defense-evasion activity.
+may stop these services, but adversaries may do so to disrupt scheduled operations or inhibit remote access.
 """
 from = "now-9m"
 index = [
@@ -30,10 +27,6 @@ references = [
 ]
 risk_score = 21
 rule_id = "d68f94be-4f66-4bec-9d76-bb5f947fd3d8"
-setup = """## Setup
-
-This rule requires process execution telemetry. Auditbeat and Auditd Manager deployments must enable execve auditing.
-"""
 severity = "low"
 tags = [
     "Domain: Endpoint",
@@ -45,13 +38,11 @@ tags = [
     "Data Source: Auditd Manager",
     "Data Source: Crowdstrike",
     "Data Source: SentinelOne",
-    "Rule Type: BBR",
     "Rule Type: Event Correlation (EQL)",
     "Platform: Linux",
 ]
 timestamp_override = "event.ingested"
 type = "eql"
-
 query = '''
 process where host.os.type == "linux" and event.type == "start" and
 event.action in ("exec", "exec_event", "executed", "ProcessRollup2", "start") and

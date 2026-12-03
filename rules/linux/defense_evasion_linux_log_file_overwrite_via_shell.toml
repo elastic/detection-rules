@@ -1,41 +1,34 @@
 [metadata]
-bypass_bbr_timing = true
 creation_date = "2026/12/02"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/12/02"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
-building_block_type = "default"
 description = """
 Identifies attempts to overwrite or truncate sensitive Linux system logs through shell redirection, truncate, or tee.
-Legitimate administration may clear logs, so each match produces a building block signal for correlation.
+Adversaries may clear logs to remove evidence of their activity and impair investigations.
 """
 from = "now-9m"
 index = ["logs-endpoint.events.process-*"]
 language = "eql"
 license = "Elastic License v2"
 name = "Linux System Log Overwrite via Shell or Utility"
-references = [
-    "https://attack.mitre.org/techniques/T1070/002/",
-]
-risk_score = 47
+risk_score = 21
 rule_id = "c2e3e981-6908-4d7d-949a-4fb008df31a3"
-severity = "medium"
+severity = "low"
 tags = [
     "Domain: Endpoint",
     "OS: Linux",
     "Use Case: Threat Detection",
     "Tactic: Defense Evasion",
-    "Rule Type: BBR",
     "Data Source: Elastic Defend",
     "Rule Type: Event Correlation (EQL)",
     "Platform: Linux",
 ]
 timestamp_override = "event.ingested"
 type = "eql"
-
 query = '''
 process where host.os.type == "linux" and event.type == "start" and event.action == "exec" and
 (
@@ -57,7 +50,8 @@ process where host.os.type == "linux" and event.type == "start" and event.action
     process.args in ("/var/log/auth.log", "/var/log/secure", "/var/log/syslog", "/var/log/messages") and
     not process.args in ("-a", "--append")
   )
-)
+) and
+not process.parent.executable == "/usr/bin/logrotate"
 '''
 
 [[rule.threat]]
