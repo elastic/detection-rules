@@ -21,15 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - framework: attack
-            name: MITRE ATT&CK
-            kibana_issue: 166152
-          - framework: atlas
-            name: MITRE ATLAS
-            kibana_issue: 302607
-    env:
-      KIBANA_ISSUE_NUMBER: ${{ matrix.kibana_issue }}
+        framework: [attack, atlas]
     steps:
       - name: Fetch ephemeral GitHub token
         id: fetch-ephemeral-token
@@ -58,23 +50,24 @@ jobs:
             | sed -nE 's#.*-(v[0-9][0-9.]*[0-9])\.json\.gz$#\1#p' | tail -n1)
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
-      - name: Add Kibana Issue Comment
+      - name: Trigger Kibana MITRE version update workflow
         if: steps.extract_version.outputs.version != ''
+        env:
+          TOKEN: ${{ steps.fetch-ephemeral-token.outputs.token }}
+          FRAMEWORK: ${{ matrix.framework }}
+          VERSION: ${{ steps.extract_version.outputs.version }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
         run: |
-            echo "Adding comment to Kibana issue #${KIBANA_ISSUE_NUMBER}"
-            curl -L --fail-with-body \
+          set -euo pipefail
+          BODY=$(jq -n \
+            --arg framework "$FRAMEWORK" \
+            --arg version "$VERSION" \
+            --arg pr_url "$PR_URL" \
+            '{ref: "main", inputs: {framework: $framework, version: $version, pr_url: $pr_url}}')
+          # A successful dispatch returns HTTP 204 with no body
+          curl -L --fail-with-body \
             -X POST \
-            -H "Accept: application/vnd.github.v3+json" \
-            -H "Authorization: token ${{ steps.fetch-ephemeral-token.outputs.token }}" \
-            https://api.github.com/repos/elastic/kibana/issues/${KIBANA_ISSUE_NUMBER}/comments \
-            -d '{"body":"The detection rules ${{ matrix.name }} version has been updated to ${{ steps.extract_version.outputs.version }}. Please help in scheduling the ${{ matrix.name }} version upgrade in Kibana accordingly @elastic/security-detection-engineering. cc @elastic/threat-research-and-detection-engineering"}'
-            exit $?
-
-      - name: Notify Slack (#security-detection-engineering-team)
-        if: steps.extract_version.outputs.version != ''
-        uses: slackapi/slack-github-action@91efab103c0de0a537f72a35f6b8cda0ee76bf0a # v2.1.1
-        with:
-          webhook: ${{ secrets.DEX_MITRE_SLACK_WEBHOOK_URL }}
-          webhook-type: incoming-webhook
-          payload: |
-            text: "<${{ github.event.pull_request.html_url }}|${{ matrix.name }} ${{ steps.extract_version.outputs.version }}> was added in detection-rules. Kibana needs to be updated to align (<https://github.com/elastic/kibana/issues/${{ matrix.kibana_issue }}|tracking issue>) <!subteam^S0B6WN0PAJE>"
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: token $TOKEN" \
+            https://api.github.com/repos/elastic/kibana/actions/workflows/mitre_version_update.yml/dispatches \
+            -d "$BODY"
