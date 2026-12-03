@@ -1,0 +1,148 @@
+[metadata]
+creation_date = "2026/12/03"
+integration = ["aws"]
+maturity = "production"
+updated_date = "2026/12/03"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies an Amazon Bedrock AgentCore Workload Identity that was created and deleted by the same principal within a
+short window. AgentCore does not log any built-in anti-forensics warning when a Gateway, Memory, or Workload Identity
+resource is torn down, and "DeleteWorkloadIdentity" is indistinguishable in isolation from routine cleanup. A
+short-lived create-then-destroy lifecycle for the same named identity is a stronger signal: it is consistent with an
+attacker minting a workload identity to abuse "GetWorkloadAccessTokenForUserId" (which has no validation of the target
+user ID) and then removing the identity to reduce the audit trail. Workload Identity is the only one of AgentCore's
+Gateway/Memory/WorkloadIdentity resource types whose create-then-delete lifecycle can currently be correlated from
+CloudTrail: "CreateGateway"/"CreateMemory" only log the human-chosen "name" in their request parameters, while the
+service-generated "gatewayId"/"memoryId" used by the corresponding "Delete*" call is never captured in the "Create*"
+event, so no common identifier is available to correlate those two resource types' full lifecycle from CloudTrail alone.
+"""
+false_positives = [
+    """
+    Automated CI/CD pipelines, ephemeral test harnesses, and infrastructure-as-code teardown workflows routinely create
+    and destroy AgentCore Workload Identities within minutes as part of normal ephemeral-environment usage. This pattern
+    is common and expected in development and evaluation accounts. Validate the caller identity and naming convention
+    against known automation before escalating, and tune the lifetime threshold or add exceptions for known
+    ephemeral-environment service roles.
+    """,
+    """
+    This rule requires exactly one `CreateWorkloadIdentity` and one `DeleteWorkloadIdentity` event for the same
+    name/principal within the lookback window (`Esql.event_count == 2`) to avoid pairing an unrelated prior deletion
+    with a later, unrelated creation of a reused name. It does not verify that the create event precedes the delete
+    event chronologically, so the rare case of exactly one delete followed later by one unrelated create of the same
+    name within the window can still produce a technically-reversed pairing. Treat `Esql.timestamp_min`/`Esql.timestamp_max`
+    as the activity window to investigate rather than a guaranteed create-then-delete order.
+    """,
+]
+from = "now-90m"
+interval = "30m"
+language = "esql"
+license = "Elastic License v2"
+name = "AWS Bedrock AgentCore Short-Lived Workload Identity"
+note = """## Triage and analysis
+
+### Investigating AWS Bedrock AgentCore Short-Lived Workload Identity
+This rule correlates a `CreateWorkloadIdentity` and a `DeleteWorkloadIdentity` call for the same `name` by the same principal, firing when the gap between the two is at or under one hour.
+AgentCore's `GetWorkloadAccessTokenForUserId` API lets a workload identity mint access tokens for any user ID with no validation of that ID, and CloudTrail never logs which user IDs were targeted (only the calling `workloadName`). A short-lived identity is therefore a useful corroborating signal: it is consistent with a workload identity minted specifically to abuse this token-issuance path and then deleted to reduce the trail, since the token-minting activity itself cannot be directly queried by target user.
+
+### Possible investigation steps
+- Review `aws.cloudtrail.user_identity.arn`, `Esql.source_ip_values`, and `Esql.user_agent_original_values` for the caller that created and deleted the identity.
+- Query `GetWorkloadAccessTokenForUserId`/`GetWorkloadAccessToken` calls using this `workloadName` during its lifetime (between `Esql.timestamp_min` and `Esql.timestamp_max`) for call volume -- the target user IDs themselves are not visible in CloudTrail, but an unusually high call count during a short lifetime is a further signal.
+- Confirm whether this caller and naming pattern matches a known CI/CD, test, or ephemeral-environment automation role.
+- Check for other AgentCore resources (Gateways, Memory, Code Interpreter sessions) created and destroyed by the same principal in the same window.
+
+### False positive analysis
+- Ephemeral test/CI automation that creates and tears down workload identities by design. Confirm the caller against known automation roles and naming conventions, and add an exceptions list entry if expected.
+
+### Response and remediation
+- If unauthorized, review all `GetWorkloadAccessTokenForUserId`/`GetWorkloadAccessToken` activity for this workload identity's name during its lifetime for signs of token abuse against unexpected user IDs or downstream resources.
+- Restrict `bedrock-agentcore:CreateWorkloadIdentity`/`DeleteWorkloadIdentity` to administrative roles if routine ephemeral use is not expected in this account.
+- Consider enabling a retention/soft-delete policy for AgentCore identity and audit artifacts if anti-forensics is a concern for this workload.
+"""
+references = [
+    "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/identity-getting-started.html",
+    "https://docs.aws.amazon.com/bedrock-agentcore-apis-reference/latest/APIReference/API_amazon-bedrock-agentcore_GetWorkloadAccessTokenForUserId.html",
+]
+risk_score = 21
+rule_id = "2076d400-aecd-4418-8d08-ae36dac7c8d9"
+severity = "low"
+tags = [
+    "Domain: Cloud",
+    "Domain: GenAI",
+    "Data Source: AWS",
+    "Data Source: AWS CloudTrail",
+    "Data Source: Amazon Web Services",
+    "Use Case: Identity and Access Audit",
+    "Resources: Investigation Guide",
+    "Tactic: Defense Evasion",
+    "Rule Type: ES|QL",
+    "Platform: AWS",
+    "Service: AWS Bedrock",
+    "Mitre Atlas: AML.T0012",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-aws.cloudtrail-*
+| WHERE event.provider == "bedrock-agentcore.amazonaws.com"
+    AND event.action IN ("CreateWorkloadIdentity", "DeleteWorkloadIdentity")
+    AND event.outcome == "success"
+    AND aws.cloudtrail.user_identity.arn IS NOT NULL
+    AND aws.cloudtrail.request_parameters IS NOT NULL
+| GROK aws.cloudtrail.request_parameters """name=(?<Esql.workload_identity_name>[^,}]+)"""
+| WHERE Esql.workload_identity_name IS NOT NULL
+| STATS
+    Esql.action_values = VALUES(event.action),
+    Esql.distinct_action_count = COUNT_DISTINCT(event.action),
+    Esql.event_count = COUNT(*),
+    Esql.timestamp_min = MIN(@timestamp),
+    Esql.timestamp_max = MAX(@timestamp),
+    Esql.source_ip_values = VALUES(source.ip),
+    Esql.user_agent_original_values = VALUES(user_agent.original)
+  BY aws.cloudtrail.user_identity.arn,
+     cloud.account.id,
+     cloud.region,
+     data_stream.namespace,
+     Esql.workload_identity_name
+| EVAL Esql.lifetime_seconds = DATE_DIFF("seconds", Esql.timestamp_min, Esql.timestamp_max)
+| WHERE Esql.distinct_action_count == 2 AND Esql.event_count == 2 AND Esql.lifetime_seconds <= 3600
+| KEEP
+    aws.cloudtrail.user_identity.arn,
+    cloud.account.id,
+    cloud.region,
+    data_stream.namespace,
+    Esql.*
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1070"
+name = "Indicator Removal"
+reference = "https://attack.mitre.org/techniques/T1070/"
+
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.08"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0012"
+name = "Valid Accounts"
+reference = "https://atlas.mitre.org/techniques/AML.T0012/"
+
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0012"
+name = "Privilege Escalation"
+reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
+
+
