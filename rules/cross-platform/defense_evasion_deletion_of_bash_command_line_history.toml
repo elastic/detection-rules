@@ -2,7 +2,7 @@
 creation_date = "2020/05/04"
 integration = ["endpoint", "auditd_manager"]
 maturity = "production"
-updated_date = "2026/12/02"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -101,12 +101,15 @@ process where event.action in ("exec", "exec_event", "executed", "process_starte
   (
     process.name in ("bash", "dash", "ash", "sh", "tcsh", "csh", "zsh", "ksh", "fish", "mksh") and
     process.args == "-c" and
-    process.command_line like (
-      "*HISTFILE=/dev/null*", "*HISTSIZE=0*", "*HISTFILESIZE=0*", "*HISTCONTROL=ignoreboth*",
-      "*unset HISTFILE*", "*set +o history*", "*history -c*",
-      "*echo*>*.bash_history*", "*echo*>*.zsh_history*",
-      "*cat /dev/null*>*.bash_history*", "*cat /dev/null*>*.zsh_history*",
-      "*truncate *-s0*.bash_history*", "*truncate *-s0*.zsh_history*"
+    (
+      process.command_line like (
+        "*HISTFILE=/dev/null*", "*HISTSIZE=0*", "*HISTFILESIZE=0*", "*HISTCONTROL=ignoreboth*",
+        "*unset HISTFILE*", "*set +o history*", "*history -c*"
+      ) or
+      process.args regex~ (
+        """(echo( (''|""))?|cat /dev/null) *> *(\.(bash|zsh)_history|(~|/root|/(home|Users)/[^/ ]+)/\.(bash|zsh)_history)""",
+        """truncate (-s ?0|--size(=| )0) +(\.(bash|zsh)_history|(~|/root|/(home|Users)/[^/ ]+)/\.(bash|zsh)_history)"""
+      )
     )
   )
 ) and not (
