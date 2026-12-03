@@ -26,6 +26,14 @@ false_positives = [
     against known automation before escalating, and tune the lifetime threshold or add exceptions for known
     ephemeral-environment service roles.
     """,
+    """
+    This rule requires exactly one `CreateWorkloadIdentity` and one `DeleteWorkloadIdentity` event for the same
+    name/principal within the lookback window (`Esql.event_count == 2`) to avoid pairing an unrelated prior deletion
+    with a later, unrelated creation of a reused name. It does not verify that the create event precedes the delete
+    event chronologically, so the rare case of exactly one delete followed later by one unrelated create of the same
+    name within the window can still produce a technically-reversed pairing. Treat `Esql.timestamp_min`/`Esql.timestamp_max`
+    as the activity window to investigate rather than a guaranteed create-then-delete order.
+    """,
 ]
 from = "now-90m"
 interval = "30m"
@@ -88,6 +96,7 @@ FROM logs-aws.cloudtrail-*
 | STATS
     Esql.action_values = VALUES(event.action),
     Esql.distinct_action_count = COUNT_DISTINCT(event.action),
+    Esql.event_count = COUNT(*),
     Esql.timestamp_min = MIN(@timestamp),
     Esql.timestamp_max = MAX(@timestamp),
     Esql.source_ip_values = VALUES(source.ip),
@@ -98,7 +107,7 @@ FROM logs-aws.cloudtrail-*
      data_stream.namespace,
      Esql.workload_identity_name
 | EVAL Esql.lifetime_seconds = DATE_DIFF("seconds", Esql.timestamp_min, Esql.timestamp_max)
-| WHERE Esql.distinct_action_count == 2 AND Esql.lifetime_seconds <= 3600
+| WHERE Esql.distinct_action_count == 2 AND Esql.event_count == 2 AND Esql.lifetime_seconds <= 3600
 | KEEP
     aws.cloudtrail.user_identity.arn,
     cloud.account.id,
