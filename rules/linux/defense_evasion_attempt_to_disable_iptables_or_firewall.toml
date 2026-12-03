@@ -2,7 +2,7 @@
 creation_date = "2023/02/22"
 integration = ["endpoint", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/02"
 
 [rule]
 author = ["Elastic"]
@@ -89,19 +89,28 @@ tags = [
     "Data Source: SentinelOne",
     "Resources: Investigation Guide",
     "Noise: Medium",
-    "Performance: Normal",
     "Rule Type: Event Correlation (EQL)",
     "Platform: Linux",
 ]
 timestamp_override = "event.ingested"
 type = "eql"
+
 query = '''
 process where host.os.type == "linux" and event.type == "start" and event.action in ("exec", "exec_event", "start") and
 (
    /* disable FW */
   (
     (process.name == "ufw" and process.args == "disable") or
-    (process.name == "iptables" and process.args in ("-F", "--flush", "-X", "--delete-chain") and process.args_count == 2) or
+    (
+      process.name like "python*" and process.args == "/usr/sbin/ufw" and process.args == "disable"
+    ) or
+    (
+      process.name in (
+        "iptables", "ip6tables", "iptables-nft", "ip6tables-nft", "iptables-legacy",
+        "ip6tables-legacy", "xtables-nft-multi", "xtables-legacy-multi"
+      ) and
+      process.args in ("-F", "--flush", "-X", "--delete-chain") and process.args_count == 2
+    ) or
     (process.name in ("iptables", "ip6tables") and process.parent.args == "force-stop")
   ) or
 
@@ -113,7 +122,10 @@ process where host.os.type == "linux" and event.type == "start" and event.action
       (process.name == "update-rc.d" and process.args in ("remove", "disable")) or
       (process.name == "systemctl" and process.args in ("disable", "stop", "kill", "mask"))
     ) and
-    process.args in ("firewalld", "ip6tables", "iptables", "firewalld.service", "ip6tables.service", "iptables.service")
+    process.args in (
+      "firewalld", "ip6tables", "iptables", "ufw",
+      "firewalld.service", "ip6tables.service", "iptables.service", "ufw.service"
+    )
   )
 )
 '''
@@ -121,35 +133,35 @@ process where host.os.type == "linux" and event.type == "start" and event.action
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-[[rule.threat.technique]]
-id = "T1562"
-name = "Impair Defenses"
-reference = "https://attack.mitre.org/techniques/T1562/"
+  [rule.threat.tactic]
+  name = "Defense Evasion"
+  id = "TA0005"
+  reference = "https://attack.mitre.org/tactics/TA0005/"
 
-[[rule.threat.technique.subtechnique]]
-id = "T1562.001"
-name = "Disable or Modify Tools"
-reference = "https://attack.mitre.org/techniques/T1562/001/"
+  [[rule.threat.technique]]
+  name = "Impair Defenses"
+  id = "T1562"
+  reference = "https://attack.mitre.org/techniques/T1562/"
 
-[[rule.threat.technique.subtechnique]]
-id = "T1562.004"
-name = "Disable or Modify System Firewall"
-reference = "https://attack.mitre.org/techniques/T1562/004/"
+    [[rule.threat.technique.subtechnique]]
+    name = "Disable or Modify Tools"
+    id = "T1562.001"
+    reference = "https://attack.mitre.org/techniques/T1562/001/"
 
-[rule.threat.tactic]
-id = "TA0005"
-name = "Defense Evasion"
-reference = "https://attack.mitre.org/tactics/TA0005/"
+    [[rule.threat.technique.subtechnique]]
+    name = "Disable or Modify System Firewall"
+    id = "T1562.004"
+    reference = "https://attack.mitre.org/techniques/T1562/004/"
 
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-[[rule.threat.technique]]
-id = "T1489"
-name = "Service Stop"
-reference = "https://attack.mitre.org/techniques/T1489/"
+  [rule.threat.tactic]
+  name = "Impact"
+  id = "TA0040"
+  reference = "https://attack.mitre.org/tactics/TA0040/"
 
-[rule.threat.tactic]
-id = "TA0040"
-name = "Impact"
-reference = "https://attack.mitre.org/tactics/TA0040/"
+  [[rule.threat.technique]]
+  name = "Service Stop"
+  id = "T1489"
+  reference = "https://attack.mitre.org/techniques/T1489/"

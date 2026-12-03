@@ -1,22 +1,27 @@
 [metadata]
 creation_date = "2024/04/30"
-integration = ["endpoint"]
+integration = ["endpoint", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
 description = """
-This rule monitors the creation of a shell configuration file. Unix systems use shell configuration files to
-set environment variables, create aliases, and customize the user's environment. Adversaries may modify or add a shell
-configuration file to execute malicious code and gain persistence in the system.
+This rule monitors the creation or modification of shell configuration files. Unix systems use these files to set
+environment variables, create aliases, and customize user environments. Adversaries may add commands to shell
+configuration files to execute malicious code and gain persistence.
 """
 false_positives = ["Legitimate user shell modification activity."]
 from = "now-9m"
-index = ["logs-endpoint.events.file*"]
+index = [
+    "endgame-*",
+    "logs-endpoint.events.file-*",
+    "logs-endpoint.events.process-*",
+    "logs-sentinel_one_cloud_funnel.*",
+]
 language = "eql"
 license = "Elastic License v2"
-name = "Shell Configuration Creation"
+name = "Shell Configuration Modification"
 note = """## Triage and analysis
 
 > **Disclaimer**:
@@ -60,7 +65,12 @@ risk_score = 47
 rule_id = "28f6f34b-8e16-487a-b5fd-9d22eb903db8"
 setup = """## Setup
 
-This rule requires data coming in from Elastic Defend.
+This rule requires Linux file activity from Elastic Defend, SentinelOne Cloud Funnel, or Elastic Endgame. The process
+execution fallback requires Elastic Defend.
+
+SentinelOne file normalization supports creation and rename actions, but the integration currently lacks a
+representative Linux file fixture. Validate that Linux file events are emitted in your deployment before relying on
+SentinelOne coverage.
 
 ### Elastic Defend Integration Setup
 Elastic Defend is integrated into the Elastic Agent using Fleet. Upon configuration, the integration allows the Elastic Agent to monitor events on your host and send data to the Elastic Security app.
@@ -82,6 +92,12 @@ For more details on Elastic Agent configuration settings, refer to the [helper g
 - Click "Save and Continue".
 - To complete the integration, select "Add Elastic Agent to your hosts" and continue to the next section to install the Elastic Agent on your hosts.
 For more details on Elastic Defend refer to the [helper guide](https://www.elastic.co/guide/en/security/current/install-endpoint.html).
+
+### Additional data sources
+
+- Elastic Endgame Linux file events support creation and rename activity.
+- SentinelOne Cloud Funnel supports normalized file creation and rename activity when the source emits those Linux
+  events.
 """
 severity = "medium"
 tags = [
@@ -90,87 +106,143 @@ tags = [
     "Use Case: Threat Detection",
     "Tactic: Persistence",
     "Data Source: Elastic Defend",
+    "Data Source: Elastic Endgame",
+    "Data Source: SentinelOne",
     "Resources: Investigation Guide",
     "Noise: Medium",
-    "Performance: Normal",
     "Rule Type: Event Correlation (EQL)",
     "Platform: Linux",
 ]
 timestamp_override = "event.ingested"
 type = "eql"
+
 query = '''
-file where host.os.type == "linux" and event.action == "creation" and file.path : (
-  // system-wide configurations
-  "/etc/profile", "/etc/profile.d/*", "/etc/bash.bashrc", "/etc/bash.bash_logout", "/etc/zsh/*",
-  "/etc/csh.cshrc", "/etc/csh.login", "/etc/fish/config.fish", "/etc/ksh.kshrc",
-  // root and user configurations
-  "/home/*/.profile", "/home/*/.bashrc", "/home/*/.bash_login", "/home/*/.bash_logout", "/home/*/.bash_profile",
-  "/root/.profile", "/root/.bashrc", "/root/.bash_login", "/root/.bash_logout", "/root/.bash_profile",
-  "/root/.bash_aliases", "/home/*/.bash_aliases", "/home/*/.zprofile", "/home/*/.zshrc", "/root/.zprofile",
-  "/root/.zshrc", "/home/*/.cshrc", "/home/*/.login", "/home/*/.logout", "/root/.cshrc", "/root/.login",
-  "/root/.logout", "/home/*/.config/fish/config.fish", "/root/.config/fish/config.fish", "/home/*/.kshrc",
-  "/root/.kshrc"
-) and not (
-  process.executable in (
-    "/bin/dpkg", "/usr/bin/dpkg", "/bin/dockerd", "/usr/bin/dockerd", "/usr/sbin/dockerd", "/bin/microdnf",
-    "/usr/bin/microdnf", "/bin/rpm", "/usr/bin/rpm", "/bin/snapd", "/usr/bin/snapd", "/bin/yum", "/usr/bin/yum",
-    "/bin/dnf", "/usr/bin/dnf", "/bin/podman", "/usr/bin/podman", "/bin/dnf-automatic", "/usr/bin/dnf-automatic",
-    "/bin/pacman", "/usr/bin/pacman", "/usr/bin/dpkg-divert", "/bin/dpkg-divert", "/sbin/apk", "/usr/sbin/apk",
-    "/usr/local/sbin/apk", "/usr/bin/apt", "/usr/sbin/pacman", "/bin/podman", "/usr/bin/podman", "/usr/bin/puppet",
-    "/bin/puppet", "/opt/puppetlabs/puppet/bin/puppet", "/usr/bin/chef-client", "/bin/chef-client",
-    "/bin/autossl_check", "/usr/bin/autossl_check", "/proc/self/exe",  "/usr/bin/pamac-daemon",
-    "/bin/pamac-daemon", "/usr/lib/snapd/snapd", "/usr/sbin/adduser", "/usr/sbin/useradd", "/usr/local/bin/dockerd",
-    "/usr/sbin/gdm", "/usr/bin/unzip", "/usr/bin/gnome-shell", "/sbin/mkhomedir_helper", "/usr/sbin/sshd",
-    "/opt/puppetlabs/puppet/bin/ruby", "/usr/bin/xfce4-session", "/usr/libexec/oddjob/mkhomedir", "/sbin/useradd",
-    "/usr/lib/systemd/systemd", "/usr/sbin/crond", "/usr/bin/pamac-daemon", "/usr/sbin/mkhomedir_helper",
-    "/opt/pbis/sbin/lwsmd", "/usr/sbin/oddjobd", "./usr/bin/podman", "/usr/bin/dnf5", "/bin/dnf5",
-    "/usr/libexec/gnome-terminal-server", "/usr/bin/buildah", "/usr/lib/venv-salt-minion/bin/python.original"
+any where host.os.type == "linux" and (
+  (
+    event.category == "file" and
+    event.action in ("creation", "rename", "file_create_event", "file_rename_event") and
+    file.path like (
+      // system-wide configurations
+      "/etc/profile", "/etc/profile.d/*", "/etc/bash.bashrc", "/etc/bashrc", "/etc/bash.bash_logout", "/etc/zsh/*",
+      "/etc/csh.cshrc", "/etc/csh.login", "/etc/fish/config.fish", "/etc/ksh.kshrc",
+      // root and user configurations
+      "/home/*/.profile", "/home/*/.bashrc", "/home/*/.bash_login", "/home/*/.bash_logout", "/home/*/.bash_profile",
+      "/root/.profile", "/root/.bashrc", "/root/.bash_login", "/root/.bash_logout", "/root/.bash_profile",
+      "/root/.bash_aliases", "/home/*/.bash_aliases", "/home/*/.zprofile", "/home/*/.zshrc", "/root/.zprofile",
+      "/root/.zshrc", "/home/*/.zshenv", "/root/.zshenv", "/home/*/.cshrc", "/home/*/.login", "/home/*/.logout",
+      "/root/.cshrc", "/root/.login", "/root/.logout", "/home/*/.config/fish/config.fish",
+      "/root/.config/fish/config.fish", "/home/*/.kshrc", "/root/.kshrc"
+    ) and not (
+      (
+        process.executable == "/usr/bin/apt-get" and
+        file.path in (
+          "/etc/profile.d/01-locale-fix.sh.dpkg-new", "/etc/profile.d/Z97-byobu.sh.dpkg-new",
+          "/etc/profile.d/Z99-cloud-locale-test.sh", "/etc/profile.d/Z99-cloudinit-warnings.sh"
+        )
+      ) or
+      process.executable in (
+        "/bin/dpkg", "/usr/bin/dpkg", "/bin/dockerd", "/usr/bin/dockerd", "/usr/sbin/dockerd", "/bin/microdnf",
+        "/usr/bin/microdnf", "/bin/rpm", "/usr/bin/rpm", "/bin/snapd", "/usr/bin/snapd", "/bin/yum", "/usr/bin/yum",
+        "/bin/dnf", "/usr/bin/dnf", "/bin/podman", "/usr/bin/podman", "/bin/dnf-automatic", "/usr/bin/dnf-automatic",
+        "/bin/pacman", "/usr/bin/pacman", "/usr/bin/dpkg-divert", "/bin/dpkg-divert", "/sbin/apk", "/usr/sbin/apk",
+        "/usr/local/sbin/apk", "/usr/bin/apt", "/usr/sbin/pacman", "/bin/podman", "/usr/bin/podman", "/usr/bin/puppet",
+        "/bin/puppet", "/opt/puppetlabs/puppet/bin/puppet", "/usr/bin/chef-client", "/bin/chef-client",
+        "/bin/autossl_check", "/usr/bin/autossl_check", "/proc/self/exe", "/usr/bin/pamac-daemon",
+        "/bin/pamac-daemon", "/usr/lib/snapd/snapd", "/usr/sbin/adduser", "/usr/sbin/useradd", "/usr/local/bin/dockerd",
+        "/usr/sbin/gdm", "/usr/bin/unzip", "/usr/bin/gnome-shell", "/sbin/mkhomedir_helper", "/usr/sbin/sshd",
+        "/opt/puppetlabs/puppet/bin/ruby", "/usr/bin/xfce4-session", "/usr/libexec/oddjob/mkhomedir", "/sbin/useradd",
+        "/usr/lib/systemd/systemd", "/usr/sbin/crond", "/usr/bin/pamac-daemon", "/usr/sbin/mkhomedir_helper",
+        "/opt/pbis/sbin/lwsmd", "/usr/sbin/oddjobd", "./usr/bin/podman", "/usr/bin/dnf5", "/bin/dnf5",
+        "/usr/libexec/gnome-terminal-server", "/usr/bin/buildah", "/usr/lib/venv-salt-minion/bin/python.original"
+      ) or
+      file.extension in ("swp", "swpx", "swx", "dpkg-remove") or
+      ?file.Ext.original.extension == "dpkg-new" or
+      process.executable like (
+        "/nix/store/*", "/var/lib/dpkg/*", "/tmp/vmis.*", "/snap/*", "/dev/fd/*", "/usr/lib/virtualbox/*",
+        "/usr/libexec/platform-python*", "./snap/snapd/*/usr/lib/snapd/snap-update-ns", "/opt/alt/python*/bin/python*"
+      ) or
+      process.name in (
+        "adclient", "mkhomedir_helper", "teleport", "mkhomedir", "adduser", "desktopDaemon", "executor", "crio"
+      ) or
+      (process.name == "sed" and file.name like "sed*") or
+      (process.name == "perl" and file.name like "e2scrub_all.tmp*")
+    )
   ) or
-  file.extension in ("swp", "swpx", "swx", "dpkg-remove") or
-  file.Ext.original.extension == "dpkg-new" or
-  process.executable like (
-    "/nix/store/*", "/var/lib/dpkg/*", "/tmp/vmis.*", "/snap/*", "/dev/fd/*", "/usr/lib/virtualbox/*",
-    "/usr/libexec/platform-python*", "./snap/snapd/*/usr/lib/snapd/snap-update-ns", "/opt/alt/python*/bin/python*"
-  ) or
-  process.executable == null or
-  process.name in ("adclient", "mkhomedir_helper", "teleport", "mkhomedir", "adduser", "desktopDaemon", "executor", "crio") or
-  (process.name == "sed" and file.name like "sed*") or
-  (process.name == "perl" and file.name like "e2scrub_all.tmp*")
+  (
+    event.category == "process" and event.type == "start" and event.action == "exec" and
+    (
+      (
+        process.name in ("bash", "dash", "ash", "sh", "zsh", "ksh", "mksh", "fish", "csh", "tcsh") and
+        process.args == "-c" and
+        (
+          process.args regex~ """(echo|printf|cat) [^;&|>]* *>+ *(/etc/profile|/etc/profile\.d/[^/ ]+|/etc/bash\.bashrc|/etc/bashrc|/etc/bash\.bash_logout|/etc/zsh/[^/ ]+|/etc/csh\.(cshrc|login)|/etc/fish/config\.fish|/etc/ksh\.kshrc)""" or
+          process.args regex~ """(echo|printf|cat) [^;&|>]* *>+ *(~|/root|/(home|Users)/[^/ ]+)/(\.profile|\.(bashrc|bash_login|bash_logout|bash_profile|bash_aliases|zprofile|zshrc|zshenv|cshrc|login|logout|kshrc)|\.config/fish/config\.fish)"""
+        )
+      ) or
+      (
+        process.name == "sed" and process.args in ("-i", "--in-place") and
+        process.args like (
+          "/etc/profile", "/etc/profile.d/*", "/etc/bash.bashrc", "/etc/bashrc", "/etc/bash.bash_logout", "/etc/zsh/*",
+          "/etc/csh.cshrc", "/etc/csh.login", "/etc/fish/config.fish", "/etc/ksh.kshrc",
+          "/home/*/.profile", "/home/*/.bashrc", "/home/*/.bash_login", "/home/*/.bash_logout",
+          "/home/*/.bash_profile", "/root/.profile", "/root/.bashrc", "/root/.bash_login",
+          "/root/.bash_logout", "/root/.bash_profile", "/root/.bash_aliases", "/home/*/.bash_aliases",
+          "/home/*/.zprofile", "/home/*/.zshrc", "/root/.zprofile", "/root/.zshrc", "/home/*/.zshenv",
+          "/root/.zshenv", "/home/*/.cshrc", "/home/*/.login", "/home/*/.logout", "/root/.cshrc",
+          "/root/.login", "/root/.logout", "/home/*/.config/fish/config.fish",
+          "/root/.config/fish/config.fish", "/home/*/.kshrc", "/root/.kshrc"
+        )
+      ) or
+      (
+        process.name == "tee" and process.args like (
+          "/etc/profile", "/etc/profile.d/*", "/etc/bash.bashrc", "/etc/bashrc", "/etc/bash.bash_logout", "/etc/zsh/*",
+          "/etc/csh.cshrc", "/etc/csh.login", "/etc/fish/config.fish", "/etc/ksh.kshrc",
+          "/home/*/.profile", "/home/*/.bashrc", "/home/*/.bash_login", "/home/*/.bash_logout",
+          "/home/*/.bash_profile", "/root/.profile", "/root/.bashrc", "/root/.bash_login",
+          "/root/.bash_logout", "/root/.bash_profile", "/root/.bash_aliases", "/home/*/.bash_aliases",
+          "/home/*/.zprofile", "/home/*/.zshrc", "/root/.zprofile", "/root/.zshrc", "/home/*/.zshenv",
+          "/root/.zshenv", "/home/*/.cshrc", "/home/*/.login", "/home/*/.logout", "/root/.cshrc",
+          "/root/.login", "/root/.logout", "/home/*/.config/fish/config.fish",
+          "/root/.config/fish/config.fish", "/home/*/.kshrc", "/root/.kshrc"
+        )
+      )
+    )
+  )
 )
 '''
 
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-[[rule.threat.technique]]
-id = "T1546"
-name = "Event Triggered Execution"
-reference = "https://attack.mitre.org/techniques/T1546/"
+  [rule.threat.tactic]
+  name = "Persistence"
+  id = "TA0003"
+  reference = "https://attack.mitre.org/tactics/TA0003/"
 
-[[rule.threat.technique.subtechnique]]
-id = "T1546.004"
-name = "Unix Shell Configuration Modification"
-reference = "https://attack.mitre.org/techniques/T1546/004/"
+  [[rule.threat.technique]]
+  name = "Event Triggered Execution"
+  id = "T1546"
+  reference = "https://attack.mitre.org/techniques/T1546/"
 
-[rule.threat.tactic]
-id = "TA0003"
-name = "Persistence"
-reference = "https://attack.mitre.org/tactics/TA0003/"
+    [[rule.threat.technique.subtechnique]]
+    name = "Unix Shell Configuration Modification"
+    id = "T1546.004"
+    reference = "https://attack.mitre.org/techniques/T1546/004/"
 
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-[[rule.threat.technique]]
-id = "T1546"
-name = "Event Triggered Execution"
-reference = "https://attack.mitre.org/techniques/T1546/"
+  [rule.threat.tactic]
+  name = "Privilege Escalation"
+  id = "TA0004"
+  reference = "https://attack.mitre.org/tactics/TA0004/"
 
-[[rule.threat.technique.subtechnique]]
-id = "T1546.004"
-name = "Unix Shell Configuration Modification"
-reference = "https://attack.mitre.org/techniques/T1546/004/"
+  [[rule.threat.technique]]
+  name = "Event Triggered Execution"
+  id = "T1546"
+  reference = "https://attack.mitre.org/techniques/T1546/"
 
-[rule.threat.tactic]
-id = "TA0004"
-name = "Privilege Escalation"
-reference = "https://attack.mitre.org/tactics/TA0004/"
+    [[rule.threat.technique.subtechnique]]
+    name = "Unix Shell Configuration Modification"
+    id = "T1546.004"
+    reference = "https://attack.mitre.org/techniques/T1546/004/"

@@ -2,7 +2,7 @@
 creation_date = "2024/08/28"
 integration = ["endpoint", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -53,9 +53,6 @@ Root certificates are pivotal in establishing trust within public key infrastruc
 - Update and patch the system to the latest security standards to close any vulnerabilities that may have been exploited by the adversary.
 - Implement enhanced monitoring and alerting for similar suspicious activities, focusing on process executions related to certificate management.
 - Escalate the incident to the security operations center (SOC) or relevant incident response team for further investigation and to assess the potential impact on other systems within the network."""
-references = [
-    "https://github.com/redcanaryco/atomic-red-team/blob/f339e7da7d05f6057fdfcdd3742bfcf365fee2a9/atomics/T1553.004/T1553.004.md",
-]
 risk_score = 47
 rule_id = "6ded0996-7d4b-40f2-bf4a-6913e7591795"
 setup = """## Setup
@@ -94,45 +91,64 @@ tags = [
     "Data Source: Elastic Endgame",
     "Resources: Investigation Guide",
     "Noise: Medium",
-    "Performance: Normal",
     "Rule Type: Event Correlation (EQL)",
     "Platform: Linux",
 ]
 timestamp_override = "event.ingested"
 type = "eql"
+
 query = '''
-process where host.os.type == "linux" and event.type == "start" and event.action in ("exec", "exec_event", "start") and
-process.name in ("update-ca-trust", "update-ca-certificates") and not (
-  process.parent.name like (
-    "ca-certificates.postinst", "ca-certificates-*.trigger", "pacman", "pamac-daemon", "autofirma.postinst",
-    "ipa-client-install", "su", "platform-python", "python*", "kesl", "execd", "systemd", "flock"
-  ) or
-  process.parent.args like "/var/tmp/rpm*" or
-  (process.parent.name in ("sh", "bash", "zsh") and process.args == "-e") or
-  process.parent.executable in (
-    "/app/update-cert-trust.sh", "/opt/puppetlabs/puppet/bin/puppet", "/opt/puppetlabs/puppet/bin/ruby",
-    "/start-haproxy", "/usr/bin/entrypoint.sh", "/usr/bin/crun"
-  ) or
-  process.parent.args like (
-    "/entrypoint.sh", "/entrypoint", "./bootstrap-RHEL*", "lib/apk/exec/ca-certificates-*trigger"
-  ) or
-  ?process.working_directory == "/var/lib/rancher"
-)
+process where host.os.type == "linux" and event.type == "start" and
+event.action in ("exec", "exec_event", "start") and
+  (
+    process.name in ("update-ca-trust", "update-ca-certificates") or
+    (
+      (
+        process.name in ("bash", "dash", "ash", "sh", "tcsh", "csh", "zsh", "ksh", "mksh", "fish") or
+        (process.name == "busybox" and process.args in ("sh", "ash"))
+      ) and
+      process.args in ("/bin/update-ca-trust", "/usr/bin/update-ca-trust", "/usr/sbin/update-ca-certificates")
+    )
+  ) and
+  not (
+    ?process.parent.name like (
+      "ca-certificates.postinst", "ca-certificates-*.trigger", "pacman", "pamac-daemon", "autofirma.postinst",
+      "ipa-client-install"
+    ) or
+    ?process.parent.args like ("/var/tmp/rpm*", "/var/lib/dpkg/info/ca-certificates.postinst") or
+    ?process.parent.executable in (
+      "/app/update-cert-trust.sh", "/opt/puppetlabs/puppet/bin/puppet", "/opt/puppetlabs/puppet/bin/ruby",
+      "/start-haproxy", "/usr/bin/entrypoint.sh", "/usr/bin/crun"
+    ) or
+    ?process.parent.args like (
+      "/entrypoint.sh", "/entrypoint", "./bootstrap-RHEL*", "lib/apk/exec/ca-certificates-*trigger"
+    ) or
+    (
+      process.name == "update-ca-certificates" and
+      ?process.parent.executable == "/usr/bin/caddy"
+    ) or
+    (
+      ?process.parent.executable == "/usr/bin/perl" and
+      ?process.parent.command_line like "/usr/bin/perl /usr/share/centrifydc/mappers/*"
+    ) or
+    ?process.working_directory == "/var/lib/rancher"
+  )
 '''
+
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-[[rule.threat.technique]]
-id = "T1553"
-name = "Subvert Trust Controls"
-reference = "https://attack.mitre.org/techniques/T1553/"
+  [rule.threat.tactic]
+  name = "Defense Evasion"
+  id = "TA0005"
+  reference = "https://attack.mitre.org/tactics/TA0005/"
 
-[[rule.threat.technique.subtechnique]]
-id = "T1553.004"
-name = "Install Root Certificate"
-reference = "https://attack.mitre.org/techniques/T1553/004/"
+  [[rule.threat.technique]]
+  name = "Subvert Trust Controls"
+  id = "T1553"
+  reference = "https://attack.mitre.org/techniques/T1553/"
 
-[rule.threat.tactic]
-id = "TA0005"
-name = "Defense Evasion"
-reference = "https://attack.mitre.org/tactics/TA0005/"
+    [[rule.threat.technique.subtechnique]]
+    name = "Install Root Certificate"
+    id = "T1553.004"
+    reference = "https://attack.mitre.org/techniques/T1553/004/"
