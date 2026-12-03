@@ -1,0 +1,142 @@
+[metadata]
+creation_date = "2026/12/03"
+integration = ["aws"]
+maturity = "production"
+updated_date = "2026/12/03"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies a single caller querying Amazon Bedrock AgentCore Memory events for more than one distinct actor within the
+same Memory resource. AgentCore Memory's ListActors and ListSessions APIs take only a "memoryId" (ListActors) or an
+"actorId" (ListSessions) with no check that the caller "owns" that actor, and ListEvents returns full event content for
+any correctly paired "actorId"/"sessionId". A principal holding ListActors/ListSessions/ListEvents on a shared Memory
+resource can therefore enumerate every actor and session and read their stored history with no per-actor authorization
+check anywhere in the chain. A legitimate workload normally only ever queries its own actor's records, so one caller
+touching multiple distinct actors is a strong signal of this cross-tenant read path being exercised rather than routine
+use.
+"""
+false_positives = [
+    """
+    A shared agent orchestrator, backend service, or administrative tool that legitimately manages Memory records on
+    behalf of multiple actors/users by design (for example, a multi-tenant agent platform's own control plane). Validate
+    the caller identity against known, expected multi-actor service roles and tune this rule's threshold or add an
+    exceptions list for them.
+    """,
+    """
+    The default AgentCore Runtime harness pairs a session-scoped actor ID with a second, fixed `"default"` actor ID on
+    every session, so any caller using the Runtime's built-in harness naturally touches two actors per session. This
+    rule excludes AWS's own `AmazonBedrockAgentCoreHarnessDefaultServiceRole*` caller identity for this reason; if an
+    environment uses a different custom harness role with the same default/session-actor pairing, add it to an
+    exceptions list rather than lowering overall sensitivity.
+    """,
+]
+from = "now-15m"
+interval = "10m"
+language = "esql"
+license = "Elastic License v2"
+name = "AWS Bedrock AgentCore Memory Cross-Actor Enumeration"
+note = """## Triage and analysis
+
+### Investigating AWS Bedrock AgentCore Memory Cross-Actor Enumeration
+This rule fires when a single caller's `ListEvents` calls against one AgentCore Memory resource span more than one distinct `actorId` within the rule's lookback window.
+AgentCore Memory's `ListActors` API takes only a `memoryId` and enumerates every actor on that resource with no caller-identity scoping; `ListSessions` takes an `actorId` but never verifies the caller owns it; `ListEvents` then returns full event content for any correctly paired `actorId`/`sessionId`. Combined, these three APIs let any caller with the right IAM permissions enumerate and read every actor's session history on a shared Memory resource.
+
+### Possible investigation steps
+- Review `aws.cloudtrail.user_identity.arn`, `user_agent.original`, and `source.ip` for the caller and confirm whether this identity is expected to manage records for multiple actors.
+- Pull all `ListEvents`/`ListSessions`/`ListActors` calls from this caller against this `memoryId` in a wider window to see the full scope of enumeration.
+- Check whether a preceding `ListActors` call (memoryId-only, no actor scoping) from the same caller occurred shortly before, which would indicate active enumeration rather than incidental access to a couple of known actors.
+- Confirm with the team that owns the Memory resource whether this caller is a known multi-actor service identity.
+
+### False positive analysis
+- A legitimate shared orchestrator or administrative service that manages records for multiple actors by design. Confirm the caller identity is a known automation/service role and add it to a known-good exceptions list if so.
+
+### Response and remediation
+- If unauthorized, restrict the caller's IAM policy to remove `bedrock-agentcore:ListActors`/`ListSessions`/`ListEvents` on this Memory resource, or scope access to only the actor(s) that caller is meant to serve.
+- Review all records retrieved by this caller across every distinct actor touched for potential data exposure.
+- Consider whether the Memory resource should be split per-tenant/per-actor rather than shared, if cross-actor access is never expected.
+"""
+references = [
+    "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/memory-getting-started.html",
+    "https://docs.aws.amazon.com/bedrock-agentcore-apis-reference/latest/APIReference/API_amazon-bedrock-agentcore_ListEvents.html",
+]
+risk_score = 47
+rule_id = "9f27ff9e-9091-4967-842d-54f0bf12966d"
+severity = "medium"
+tags = [
+    "Domain: Cloud",
+    "Domain: GenAI",
+    "Data Source: AWS",
+    "Data Source: AWS CloudTrail",
+    "Data Source: Amazon Web Services",
+    "Use Case: Identity and Access Audit",
+    "Resources: Investigation Guide",
+    "Tactic: Collection",
+    "Rule Type: ES|QL",
+    "Platform: AWS",
+    "Service: AWS Bedrock",
+    "Mitre Atlas: AML.T0012",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-aws.cloudtrail-*
+| WHERE event.provider == "bedrock-agentcore.amazonaws.com"
+    AND event.action == "ListEvents"
+    AND event.outcome == "success"
+    AND aws.cloudtrail.user_identity.arn IS NOT NULL
+    AND aws.cloudtrail.request_parameters IS NOT NULL
+    AND NOT aws.cloudtrail.user_identity.arn RLIKE """.*AmazonBedrockAgentCoreHarnessDefaultServiceRole.*"""
+| GROK aws.cloudtrail.request_parameters """actorId=(?<Esql.actor_id>[^,}]+)"""
+| GROK aws.cloudtrail.request_parameters """memoryId=(?<Esql.memory_id>[^,}]+)"""
+| WHERE Esql.actor_id IS NOT NULL AND Esql.memory_id IS NOT NULL
+| STATS
+    Esql.distinct_actors_count = COUNT_DISTINCT(Esql.actor_id),
+    Esql.actor_id_values = VALUES(Esql.actor_id),
+    Esql.timestamp_min = MIN(@timestamp),
+    Esql.timestamp_max = MAX(@timestamp),
+    Esql.source_ip_values = VALUES(source.ip),
+    Esql.user_agent_original_values = VALUES(user_agent.original),
+    Esql.aws_cloudtrail_user_identity_type_values =
+      VALUES(aws.cloudtrail.user_identity.type)
+  BY aws.cloudtrail.user_identity.arn,
+     cloud.account.id,
+     Esql.memory_id
+| WHERE Esql.distinct_actors_count > 1
+| KEEP
+    aws.cloudtrail.user_identity.arn,
+    cloud.account.id,
+    Esql.*
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1213"
+name = "Data from Information Repositories"
+reference = "https://attack.mitre.org/techniques/T1213/"
+
+
+[rule.threat.tactic]
+id = "TA0009"
+name = "Collection"
+reference = "https://attack.mitre.org/tactics/TA0009/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.08"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0012"
+name = "Valid Accounts"
+reference = "https://atlas.mitre.org/techniques/AML.T0012/"
+
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0012"
+name = "Privilege Escalation"
+reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
+
+
