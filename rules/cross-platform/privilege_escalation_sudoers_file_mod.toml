@@ -2,7 +2,7 @@
 creation_date = "2020/04/13"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/12/02"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -83,7 +83,7 @@ any where (
         "/usr/bin/rpm", "/usr/bin/microdnf", "/opt/morpheus-node/embedded/bin/chef-client",
         "/opt/puppetlabs/puppet/bin/ruby", "/usr/bin/salt-minion"
       ) or
-      process.executable like ("./snap/snapd/*/usr/lib/snapd/snap-update-ns", "/opt/teleport/*/bin/teleport")
+      process.executable like ("./snap/snapd/*/usr/lib/snapd/snap-update-ns", "/opt/teleport/*/bin/teleport", "/usr/lib/snapd/snap-update-ns")
     )
   ) or
   (
@@ -101,9 +101,9 @@ any where (
           (process.name == "busybox" and process.args in ("sh", "ash"))
         ) and
         process.args == "-c" and
-        process.command_line like ("*timestamp_timeout=-1*", "*!tty_tickets*") and
-        process.command_line like (
-          "* > /etc/sudoers*", "*>/etc/sudoers*", "*tee /etc/sudoers*", "*tee */etc/sudoers*"
+        process.args regex~ (
+          """(echo|printf) [^;&|>]*(timestamp_timeout=-1|!tty_tickets)[^;&|>]* *>+ */etc/sudoers(\.d/[^/ ]+)?""",
+          """(echo|printf) [^;&|>]*(timestamp_timeout=-1|!tty_tickets)[^;&|>]* *[|] *tee( -a| --append)? +/etc/sudoers(\.d/[^/ ]+)?"""
         )
       )
     )

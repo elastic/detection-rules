@@ -97,9 +97,14 @@ query = '''
   event.category:process and host.os.type:linux and event.type:start and event.action:exec and
   process.name:(bash or dash or ash or sh or tcsh or csh or zsh or ksh or fish or mksh) and
   process.args:"-c" and
-  process.command_line:(
-    "*>*authorized_keys*" or "*>*authorized_keys2*" or
-    "*tee *authorized_keys*" or "*tee *authorized_keys2*"
+  process.args:(
+    "echo * > *.ssh/authorized_keys" or "echo * >> *.ssh/authorized_keys" or
+    "printf * > *.ssh/authorized_keys" or "printf * >> *.ssh/authorized_keys" or
+    "cat * > *.ssh/authorized_keys" or "cat * >> *.ssh/authorized_keys" or
+    "tee *.ssh/authorized_keys" or "tee -a *.ssh/authorized_keys" or
+    "tee --append *.ssh/authorized_keys" or
+    "echo * | tee *.ssh/authorized_keys" or "echo * | tee -a *.ssh/authorized_keys" or
+    "echo * | tee --append *.ssh/authorized_keys"
   )
 )
 '''
