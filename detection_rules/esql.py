@@ -63,9 +63,10 @@ def _parse_for_extraction(query: str) -> Any:
     No schema is installed, so this only applies grammar, feature, and nested
     KQL/EQL hooks. Column checks stay with the validation plan.
     """
-    from .rule import esql_parse_stack_version, set_esql_config
+    from .config import load_current_package_version
+    from .rule import set_esql_config
 
-    cfg = set_esql_config(esql_parse_stack_version())
+    cfg = set_esql_config(load_current_package_version())
     with cfg:
         return esql.parse_query(query)
 

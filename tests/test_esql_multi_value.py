@@ -288,7 +288,7 @@ class TestEsqlAlwaysMultiFields(BaseRuleTest):
 
             rel = _repo_relative(rule.path)
             with self.subTest(rule=self.rule_str(rule), path=rel):
-                hits = _unprotected_in_query(rule.contents.data.ast)
+                hits = unprotected_always_multi_compares(rule.contents.data.query)
                 expected = set(KNOWN_UNPROTECTED.get(rel, ()))
 
                 if hits and rel not in KNOWN_UNPROTECTED:
@@ -325,7 +325,7 @@ class TestEsqlAlwaysMultiFields(BaseRuleTest):
         )
         self.assertEqual(
             unprotected_always_multi_compares(
-                'FROM logs-* | WHERE mv_contains(process.args, "enc") | KEEP _id', min_stack_version="9.3.0"
+                'FROM logs-* | WHERE mv_contains(process.args, "enc") | KEEP _id', min_stack_version="9.4.0"
             ),
             set(),
         )
