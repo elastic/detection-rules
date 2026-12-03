@@ -2,7 +2,7 @@
 creation_date = "2026/11/01"
 integration = ["aws"]
 maturity = "production"
-updated_date = "2026/11/01"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -98,16 +98,6 @@ type = "esql"
 query = '''
 from logs-aws.cloudtrail-*
 | where KQL("""event.provider: "ec2.amazonaws.com" and event.action: "DescribeInstanceAttribute" and event.outcome: "success" and aws.cloudtrail.flattened.request_parameters.attribute: "userData" and source.ip: * and source.as.organization.name: * and not user.name: (*CrowdStrikeCSPMReader* or *OrcaSecurityRole* or *AikidoSecurityRole* or *streamsec-*) and not aws.cloudtrail.user_identity.invoked_by: ("AWS Internal" or "cloudformation.amazonaws.com" or "aidevops.amazonaws.com" or "elasticmapreduce.amazonaws.com" or "aiops.amazonaws.com")""")
-  and not (
-    user_agent.original like "*Terraform*"
-    and source.as.organization.name in (
-      "Amazon.com, Inc.",
-      "Google LLC",
-      "Microsoft Corporation",
-      "Verizon Business",
-      "AT&T Enterprises, LLC"
-    )
-  )
 | grok aws.cloudtrail.request_parameters """instanceId=(?<Esql.instance_id>[^,}\]]+)"""
 | where Esql.instance_id is not null
 | stats
@@ -177,4 +167,9 @@ field_names = [
     "Esql.user_agent_values",
     "data_stream.namespace",
 ]
+
+[rule.alert_suppression]
+group_by = ["aws.cloudtrail.user_identity.arn", "source.ip", "source.as.number"]
+duration = { value = 1, unit = "h" }
+missing_fields_strategy = "doNotSuppress"
 

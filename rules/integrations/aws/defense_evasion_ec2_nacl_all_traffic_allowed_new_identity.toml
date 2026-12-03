@@ -2,7 +2,7 @@
 creation_date = "2026/07/27"
 integration = ["aws"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -88,7 +88,7 @@ data_stream.dataset: "aws.cloudtrail"
     and event.outcome: ("success" or "failure")
     and aws.cloudtrail.flattened.request_parameters.aclProtocol: "-1"
     and aws.cloudtrail.flattened.request_parameters.ruleAction: "allow"
-    and not user_agent.original: (*Terraform* or *terraform* or "cloudformation.amazonaws.com" or *pulumi* or *Pulumi*)
+    and not aws.cloudtrail.user_identity.invoked_by: "cloudformation.amazonaws.com"
 '''
 
 [[rule.threat]]
@@ -128,3 +128,8 @@ field_names = [
     "cloud.region",
     "cloud.account.id",
 ]
+
+[rule.alert_suppression]
+group_by = ["cloud.account.id", "user.name", "event.action"]
+duration = { value = 1, unit = "h" }
+missing_fields_strategy = "doNotSuppress"

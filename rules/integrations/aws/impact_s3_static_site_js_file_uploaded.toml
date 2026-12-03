@@ -2,7 +2,7 @@
 creation_date = "2025/04/15"
 integration = ["aws"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -90,13 +90,6 @@ from logs-aws.cloudtrail* metadata _id, _version, _index
     // Requests for static site bundles
     and aws.cloudtrail.request_parameters like "*static/js/*.js*"
 
-    // Exclude IaC and automation tools
-    and not (
-        user_agent.original like "*Terraform*"
-        or user_agent.original like "*Ansible*"
-        or user_agent.original like "*Pulumi*"
-    )
-
 // Extract fields from request parameters
 | dissect aws.cloudtrail.request_parameters
     "%{{?bucket.name.key}=%{Esql.aws_cloudtrail_request_parameters_bucket_name}, %{?host.key}=%{Esql_priv.aws_cloudtrail_request_parameters_host}, %{?bucket.object.location.key}=%{Esql.aws_cloudtrail_request_parameters_bucket_object_location}}"
@@ -109,6 +102,7 @@ from logs-aws.cloudtrail* metadata _id, _version, _index
 
 // Retain relevant ECS and dissected fields
 | keep
+    user.name,
     aws.cloudtrail.user_identity.arn,
     aws.cloudtrail.user_identity.access_key_id,
     aws.cloudtrail.user_identity.type,
@@ -170,4 +164,9 @@ field_names = [
     "aws.cloudtrail.request_parameters",
     "aws.cloudtrail.response_elements"
 ]
+
+[rule.alert_suppression]
+group_by = ["user.name", "event.action", "Esql.aws_cloudtrail_request_parameters_bucket_name"]
+duration = { value = 1, unit = "h" }
+missing_fields_strategy = "doNotSuppress"
 

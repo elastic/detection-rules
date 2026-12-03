@@ -2,7 +2,7 @@
 creation_date = "2026/07/27"
 integration = ["aws"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -10,7 +10,10 @@ description = """
 Detects the first time an AWS identity successfully deletes an IAM managed policy whose ARN contains
 guardrail-related keywords (for example Boundary, Deny, Restrict, Guard, SCP, Guardrail). Adversaries who have
 obtained elevated IAM privileges may delete policies to remove restrictive permissions boundaries,
-eliminate deny-based guardrails, or clean up after a privilege escalation operation. Infrastructure-as-code tools (Terraform, CloudFormation, Pulumi, and Ansible) are excluded because policy lifecycle management is a routine part of automated deployments. A policy deletion by an identity not seen performing this activity during the prior seven days may indicate newly compromised credentials being used to modify the account's permission structure.
+eliminate deny-based guardrails, or clean up after a privilege escalation operation. Service-invoked CloudFormation
+activity is excluded, while repeated activity from the same account, identity, and action is suppressed. A policy
+deletion by an identity not seen performing this activity during the prior seven days may indicate newly compromised
+credentials being used to modify the account's permission structure.
 """
 false_positives = [
     """
@@ -85,7 +88,7 @@ data_stream.dataset: "aws.cloudtrail"
     and event.outcome: "success"
     and not aws.cloudtrail.user_identity.type: "AWSService"
     and aws.cloudtrail.request_parameters: (*Boundary* or *boundary* or *Deny* or *deny* or *Restrict* or *restrict* or *Guard* or *guard* or *SCP* or *Guardrail* or *guardrail*)
-    and not user_agent.original: (*Terraform* or *terraform* or "cloudformation.amazonaws.com" or *pulumi* or *Pulumi* or *ansible* or *Ansible*)
+    and not aws.cloudtrail.user_identity.invoked_by: "cloudformation.amazonaws.com"
 '''
 
 [[rule.threat]]
@@ -133,3 +136,8 @@ field_names = [
     "cloud.region",
     "cloud.account.id",
 ]
+
+[rule.alert_suppression]
+group_by = ["cloud.account.id", "user.name", "event.action"]
+duration = { value = 1, unit = "h" }
+missing_fields_strategy = "doNotSuppress"
