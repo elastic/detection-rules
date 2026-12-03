@@ -9,13 +9,13 @@ author = ["Elastic"]
 description = """
 Identifies an Amazon Bedrock AgentCore Workload Identity that was created and deleted by the same principal within a
 short window. AgentCore does not log any built-in anti-forensics warning when a Gateway, Memory, or Workload Identity
-resource is torn down, and `DeleteWorkloadIdentity` is indistinguishable in isolation from routine cleanup. A
+resource is torn down, and "DeleteWorkloadIdentity" is indistinguishable in isolation from routine cleanup. A
 short-lived create-then-destroy lifecycle for the same named identity is a stronger signal: it is consistent with an
-attacker minting a workload identity to abuse `GetWorkloadAccessTokenForUserId` (which has no validation of the target
+attacker minting a workload identity to abuse "GetWorkloadAccessTokenForUserId" (which has no validation of the target
 user ID) and then removing the identity to reduce the audit trail. Workload Identity is the only one of AgentCore's
 Gateway/Memory/WorkloadIdentity resource types whose create-then-delete lifecycle can currently be correlated from
-CloudTrail: `CreateGateway`/`CreateMemory` only log the human-chosen `name` in their request parameters, while the
-service-generated `gatewayId`/`memoryId` used by the corresponding `Delete*` call is never captured in the `Create*`
+CloudTrail: "CreateGateway"/"CreateMemory" only log the human-chosen "name" in their request parameters, while the
+service-generated "gatewayId"/"memoryId" used by the corresponding "Delete*" call is never captured in the "Create*"
 event, so no common identifier is available to correlate those two resource types' full lifecycle from CloudTrail alone.
 """
 false_positives = [
@@ -38,7 +38,7 @@ note = """## Triage and analysis
 This rule correlates a `CreateWorkloadIdentity` and a `DeleteWorkloadIdentity` call for the same `name` by the same principal, firing when the gap between the two is at or under one hour.
 AgentCore's `GetWorkloadAccessTokenForUserId` API lets a workload identity mint access tokens for any user ID with no validation of that ID, and CloudTrail never logs which user IDs were targeted (only the calling `workloadName`). A short-lived identity is therefore a useful corroborating signal: it is consistent with a workload identity minted specifically to abuse this token-issuance path and then deleted to reduce the trail, since the token-minting activity itself cannot be directly queried by target user.
 
-#### Possible investigation steps
+### Possible investigation steps
 - Review `aws.cloudtrail.user_identity.arn`, `Esql.source_ip_values`, and `Esql.user_agent_original_values` for the caller that created and deleted the identity.
 - Query `GetWorkloadAccessTokenForUserId`/`GetWorkloadAccessToken` calls using this `workloadName` during its lifetime (between `Esql.timestamp_min` and `Esql.timestamp_max`) for call volume -- the target user IDs themselves are not visible in CloudTrail, but an unusually high call count during a short lifetime is a further signal.
 - Confirm whether this caller and naming pattern matches a known CI/CD, test, or ephemeral-environment automation role.
@@ -101,7 +101,6 @@ FROM logs-aws.cloudtrail-*
     aws.cloudtrail.user_identity.arn,
     cloud.account.id,
     Esql.*
-| SORT Esql.lifetime_seconds ASC
 '''
 
 
