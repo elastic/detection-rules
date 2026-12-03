@@ -98,9 +98,8 @@ timestamp_override = "event.ingested"
 type = "eql"
 
 query = '''
-process where host.os.type == "linux" and
-  event.type == "start" and
-  event.action in ("exec", "exec_event", "start") and
+process where host.os.type == "linux" and event.type == "start" and
+event.action in ("exec", "exec_event", "start") and
   (
     process.name in ("update-ca-trust", "update-ca-certificates") or
     (
@@ -116,7 +115,7 @@ process where host.os.type == "linux" and
       "ca-certificates.postinst", "ca-certificates-*.trigger", "pacman", "pamac-daemon", "autofirma.postinst",
       "ipa-client-install"
     ) or
-    ?process.parent.args like "/var/tmp/rpm*" or
+    ?process.parent.args like ("/var/tmp/rpm*", /var/lib/dpkg/info/ca-certificates.postinst") or
     ?process.parent.executable in (
       "/app/update-cert-trust.sh", "/opt/puppetlabs/puppet/bin/puppet", "/opt/puppetlabs/puppet/bin/ruby",
       "/start-haproxy", "/usr/bin/entrypoint.sh", "/usr/bin/crun"
