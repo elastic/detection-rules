@@ -87,7 +87,7 @@ FROM logs-aws.cloudtrail-*
     AND event.outcome == "success"
     AND aws.cloudtrail.user_identity.arn IS NOT NULL
     AND aws.cloudtrail.request_parameters IS NOT NULL
-    AND NOT aws.cloudtrail.user_identity.arn RLIKE """.*AmazonBedrockAgentCoreHarnessDefaultServiceRole.*"""
+    AND NOT aws.cloudtrail.user_identity.arn RLIKE """arn:[^:]+:sts::[0-9]{12}:assumed-role/AmazonBedrockAgentCoreHarnessDefaultServiceRole[^/]*/[^/]+"""
 | GROK aws.cloudtrail.request_parameters """actorId=(?<Esql.actor_id>[^,}]+)"""
 | GROK aws.cloudtrail.request_parameters """memoryId=(?<Esql.memory_id>[^,}]+)"""
 | WHERE Esql.actor_id IS NOT NULL AND Esql.memory_id IS NOT NULL
