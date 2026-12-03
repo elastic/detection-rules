@@ -2,7 +2,7 @@
 creation_date = "2024/03/06"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/12/02"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -106,6 +106,10 @@ file where host.os.type == "linux" and event.action in ("creation", "rename") an
     "/sbin/yum-cron", "/usr/local/psa/bin/dnf_install", "/opt/jc/bin/jumpcloud-agent", "./usr/bin/podman",
     "/kaniko/executor", "/opt/kaniko/executor", "/usr/bin/buildah", "/usr/sbin/pam-config",
     "./usr/lib/snapd/snap-update-ns", "/usr/bin/install", "/usr/bin/env"
+  ) or
+  (
+    process.executable in ("/usr/bin/gnucp", "/usr/bin/cp") and
+    file.name like ("jc_*.so", "pam_jc_*.so", "pam_google_authenticator.so")
   ) or
   file.path like (
     "/tmp/snap.rootfs_*/pam_*.so", "/tmp/newroot/lib/*/pam_*.so", "/tmp/newroot/usr/lib64/security/pam_*.so",

@@ -2,7 +2,7 @@
 creation_date = "2024/08/28"
 integration = ["endpoint", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/12/01"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -123,6 +123,14 @@ process where host.os.type == "linux" and
     ) or
     ?process.parent.args like (
       "/entrypoint.sh", "/entrypoint", "./bootstrap-RHEL*", "lib/apk/exec/ca-certificates-*trigger"
+    ) or
+    (
+      process.name == "update-ca-certificates" and
+      ?process.parent.executable == "/usr/bin/caddy"
+    ) or
+    (
+      ?process.parent.executable == "/usr/bin/perl" and
+      ?process.parent.command_line like "/usr/bin/perl /usr/share/centrifydc/mappers/*"
     ) or
     ?process.working_directory == "/var/lib/rancher"
   )

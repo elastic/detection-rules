@@ -2,7 +2,7 @@
 creation_date = "2020/12/22"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/12/02"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -91,7 +91,8 @@ query = '''
                 /usr/lib/google/guest_agent/GuestAgentCorePlugin/core_plugin or
                 /opt/jc/bin/jumpcloud-agent or
                 /opt/puppetlabs/puppet/bin/puppet or
-                /usr/bin/chef-client)
+                /usr/bin/chef-client) and
+  not file.path:/opt/puppetlabs/puppet/vendor_modules/sshkeys_core/spec/fixtures/*/authorized_keys
 ) or (
   event.category:process and host.os.type:linux and event.type:start and event.action:exec and
   process.name:(bash or dash or ash or sh or tcsh or csh or zsh or ksh or fish or mksh) and

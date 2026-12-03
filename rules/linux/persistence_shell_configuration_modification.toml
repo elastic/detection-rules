@@ -2,7 +2,7 @@
 creation_date = "2024/04/30"
 integration = ["endpoint", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/12/02"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -133,6 +133,13 @@ any where host.os.type == "linux" and (
       "/root/.cshrc", "/root/.login", "/root/.logout", "/home/*/.config/fish/config.fish",
       "/root/.config/fish/config.fish", "/home/*/.kshrc", "/root/.kshrc"
     ) and not (
+      (
+        process.executable == "/usr/bin/apt-get" and
+        file.path in (
+          "/etc/profile.d/01-locale-fix.sh.dpkg-new", "/etc/profile.d/Z97-byobu.sh.dpkg-new",
+          "/etc/profile.d/Z99-cloud-locale-test.sh", "/etc/profile.d/Z99-cloudinit-warnings.sh"
+        )
+      ) or
       process.executable in (
         "/bin/dpkg", "/usr/bin/dpkg", "/bin/dockerd", "/usr/bin/dockerd", "/usr/sbin/dockerd", "/bin/microdnf",
         "/usr/bin/microdnf", "/bin/rpm", "/usr/bin/rpm", "/bin/snapd", "/usr/bin/snapd", "/bin/yum", "/usr/bin/yum",
