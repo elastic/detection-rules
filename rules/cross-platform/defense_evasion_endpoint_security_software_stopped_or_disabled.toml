@@ -1,0 +1,243 @@
+[metadata]
+creation_date = "2026/11/10"
+integration = ["endpoint", "auditd_manager", "crowdstrike", "sentinel_one_cloud_funnel"]
+maturity = "production"
+updated_date = "2026/12/03"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies attempts to stop or disable endpoint security software on Linux or macOS through service managers,
+launchctl, or vendor command-line utilities. Adversaries may impair these tools before deploying payloads or
+performing follow-on activity to avoid detection and prevention.
+"""
+from = "now-9m"
+index = [
+    "auditbeat-*",
+    "endgame-*",
+    "logs-auditd_manager.auditd-*",
+    "logs-crowdstrike.fdr*",
+    "logs-endpoint.events.process-*",
+    "logs-sentinel_one_cloud_funnel.*",
+]
+language = "eql"
+license = "Elastic License v2"
+name = "Endpoint Security Software Stopped or Disabled"
+note = """## Triage and analysis
+
+> **Disclaimer**:
+> This investigation guide was created using generative AI technology and has been reviewed to improve its accuracy and relevance. While every effort has been made to ensure its quality, we recommend validating the content and adapting it to suit your specific environment and operational needs.
+
+### Investigating Endpoint Security Software Stopped or Disabled
+
+Endpoint security software commonly runs as a system service on Linux or a launch daemon on macOS. An adversary with
+administrative rights can stop or disable these services, unload their launch daemons, or weaken protection through a
+vendor CLI. This rule detects service-manager operations, launchctl activity targeting known security products, and
+Microsoft Defender, CrowdStrike, or SentinelOne commands that disable protection.
+
+### Possible investigation steps
+
+- Review `process.command_line` to identify which product, service, label, or utility was targeted and whether the
+  operation would have succeeded.
+- Inspect `process.parent.executable` and `process.Ext.effective_parent.executable` to determine whether the action came from an interactive terminal, a script, a remote session (SSH, RMM) or an application.
+- On Linux, confirm the service state and review systemd or init logs. On macOS, confirm whether the launch daemon is
+  still loaded. Check the vendor console to determine whether the sensor went offline.
+- Check for a vendor uninstall or upgrade on the same host in the surrounding minutes and correlate it with package
+  manager logs or approved change records.
+- Look for preceding privilege escalation (`sudo`, `osascript ... with administrator privileges`) and for follow-on activity after the unload: new launch agents or daemons, downloads via `curl`, archive or credential access, outbound connections.
+- Confirm with the vendor console whether the sensor on this host went offline at the time of the alert.
+
+### False positive analysis
+
+- Vendor uninstallers, upgrade scripts, package scripts, and administrators performing approved maintenance may
+  legitimately stop or unload security software. If a recurring executable is confirmed, exclude its full path rather
+  than the product service or label.
+- A code-signed, trusted application under `/Applications` or `/Library/PrivilegedHelperTools` that invokes `launchctl` or a vendor utility directly is excluded. Unsigned or untrusted binaries in that folder still match. A shell or Terminal session is not excluded, because the parent in that case is the shell rather than the application.
+- MDM and RMM agents (Jamf, Kandji, Mosyle, Intune, JumpCloud, Addigy, NinjaOne) performing managed removals are excluded; add other management agents in use in your environment by their full executable path.
+- Administrators manually removing a decommissioned product from a terminal will trigger the rule. Treat these as true-positive-benign and close with a note rather than excluding Terminal, since an interactive shell is also the most common attacker path.
+
+### Response and remediation
+
+- Isolate the host if the unload was not part of a sanctioned change and the security sensor is confirmed offline.
+- Restart and re-enable the affected service or launch daemon, restore vendor protection settings, and verify that the
+  sensor reports healthy in its management console.
+- Investigate how administrative privileges were obtained and whether other defenses (Gatekeeper, SIP, TCC, Elastic Agent) were tampered with on the same host.
+- Collect the process tree, shell history and any dropped files for the responsible process and search the environment for the same command line on other hosts.
+- Reset credentials for the user account involved if the activity originated from a compromised session.
+"""
+references = [
+    "https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1685/T1685.md",
+    "https://learn.microsoft.com/en-us/defender-endpoint/linux-resources",
+    "https://learn.microsoft.com/en-us/defender-endpoint/mac-resources",
+    "https://www.loobins.io/binaries/launchctl/",
+]
+risk_score = 73
+rule_id = "40a17220-c926-4776-b396-c66c12076480"
+setup = """## Setup
+
+This rule requires process execution events with command-line arguments.
+
+### Elastic Defend Integration Setup
+Elastic Defend is integrated into the Elastic Agent using Fleet. Upon configuration, the integration allows the Elastic Agent to monitor events on your host and send data to the Elastic Security app.
+
+#### Prerequisite Requirements:
+- Fleet is required for Elastic Defend.
+- To configure Fleet Server refer to the [documentation](https://www.elastic.co/guide/en/fleet/current/fleet-server.html).
+
+#### The following steps should be executed in order to add the Elastic Defend integration:
+- Go to the Kibana home page and click "Add integrations".
+- In the query bar, search for "Elastic Defend" and select the integration to see more details about it.
+- Click "Add Elastic Defend".
+- Configure the integration name and optionally add a description.
+- Select the type of environment you want to protect.
+- Select a configuration preset. Each preset comes with different default settings for Elastic Agent, you can further customize these later by configuring the Elastic Defend integration policy. [Helper guide](https://www.elastic.co/guide/en/security/current/configure-endpoint-integration-policy.html).
+- We suggest selecting "Complete EDR (Endpoint Detection and Response)" as a configuration setting, that provides "All events; all preventions"
+- Enter a name for the agent policy in "New agent policy name". If other agent policies already exist, you can click the "Existing hosts" tab and select an existing policy instead.
+For more details on Elastic Agent configuration settings, refer to the [helper guide](https://www.elastic.co/guide/en/fleet/current/agent-policy.html).
+- Click "Save and Continue".
+- To complete the integration, select "Add Elastic Agent to your hosts" and continue to the next section to install the Elastic Agent on your hosts.
+For more details on Elastic Defend refer to the [helper guide](https://www.elastic.co/guide/en/security/current/install-endpoint.html).
+"""
+severity = "high"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "OS: macOS",
+    "Use Case: Threat Detection",
+    "Tactic: Defense Evasion",
+    "Tactic: Impact",
+    "Data Source: Elastic Defend",
+    "Data Source: Elastic Endgame",
+    "Data Source: Auditd Manager",
+    "Data Source: Crowdstrike",
+    "Data Source: SentinelOne",
+    "Resources: Investigation Guide",
+    "Noise: Low",
+    "Performance: Normal",
+    "Profile: Recommended",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+    "Platform: macOS",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type in ("linux", "macos") and event.type == "start" and
+event.action in ("exec", "exec_event", "executed", "process_started", "ProcessRollup2", "start") and
+(
+  (
+    host.os.type == "linux" and
+    (
+      (process.name == "service" and process.args == "stop") or
+      (process.name == "chkconfig" and process.args == "off") or
+      (process.name == "update-rc.d" and process.args in ("remove", "disable")) or
+      (process.name == "systemctl" and process.args in ("disable", "stop", "kill", "mask"))
+    ) and
+    process.args in (
+      "falcon-sensor", "falcon-sensor.service",
+      "mdatp", "mdatp.service", "wdavdaemon", "wdavdaemon.service",
+      "sentinelone", "sentinelone.service", "sentinel-agent", "sentinel-agent.service",
+      "cbdaemon", "cbdaemon.service",
+      "cortex-xdr", "cortex-xdr.service", "traps_pmd", "traps_pmd.service",
+      "cyserver", "cyserver.service",
+      "sophos-spl", "sophos-spl.service",
+      "elastic-agent", "elastic-agent.service", "elastic-endpoint", "elastic-endpoint.service"
+    )
+  ) or
+  (
+    (
+      process.name in (
+        "mdatp", "sudo", "bash", "dash", "ash", "sh", "tcsh", "csh", "zsh", "ksh", "mksh", "fish"
+      ) or
+      (process.name == "busybox" and process.args in ("sh", "ash"))
+    ) and
+    process.args in ("mdatp", "/usr/local/bin/mdatp", "/usr/bin/mdatp", "/opt/microsoft/mdatp/bin/mdatp") and
+    process.args == "config" and
+    (
+      (
+        process.args in ("real-time-protection", "behavior-monitoring", "cloud") and
+        process.args == "--value" and
+        process.args == "disabled"
+      ) or
+      (
+        process.args == "passive-mode" and
+        process.args == "--value" and
+        process.args == "enabled"
+      ) or
+      (
+        process.args == "network-protection" and
+        process.args == "enforcement-level" and
+        process.args == "--value" and
+        process.args in ("disabled", "audit")
+      )
+    )
+  ) or
+  (
+    host.os.type == "macos" and
+    (
+      (
+        process.name == "launchctl" and
+        process.args in ("unload", "bootout", "remove", "disable") and
+        process.command_line like~ (
+          "*com.crowdstrike.*", "*com.carbonblack.*", "*com.vmware.carbonblack.*", "*com.microsoft.fresno*",
+          "*com.microsoft.wdav*", "*com.sentinelone.*", "*com.jamf.protect*", "*com.paloaltonetworks.cortex*",
+          "*com.trendmicro.*", "*com.sophos.*", "*com.eset.*", "*com.kaspersky.*", "*com.bitdefender.*",
+          "*com.malwarebytes.*", "*com.cylance.*", "*com.mcafee.*", "*com.trellix.*", "*com.symantec.*",
+          "*com.fortinet.fortiedr*", "*com.checkpoint.*", "*com.cybereason.*", "*com.huntress.*",
+          "*com.withsecure.*", "*com.f-secure.*", "*com.avast.*", "*com.avg.*", "*com.norton.*",
+          "*com.webroot.*", "*com.objective-see.*", "*com.facebook.osquery*", "*io.kolide.*",
+          "*com.fleetdm.*", "*com.absolute.*", "*at.obdev.*", "*com.opendns.*"
+        )
+      ) or
+      (process.name == "falconctl" and process.args in ("unload", "uninstall")) or
+      (process.name == "sentinelctl" and process.args in ("unload", "unprotect", "uninstall"))
+    ) and
+    not (
+      ?process.parent.executable like~ "/Library/PrivilegedHelperTools/*" and
+      ?process.parent.code_signature.trusted == true
+    ) and
+    not ?process.parent.executable like~ "/usr/local/jamf/bin/jamf" and
+    not ?process.Ext.effective_parent.executable like~ (
+      "/usr/local/jamf/bin/jamf",
+      "/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfManagementService.app/Contents/MacOS/JamfManagementService",
+      "/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfDaemon.app/Contents/MacOS/JamfDaemon",
+      "/Library/Application Support/Mosyle/MosyleMDM.app/Contents/MacOS/MosyleMDM",
+      "/Library/Intune/Microsoft Intune Agent.app/Contents/MacOS/IntuneMdmDaemon",
+      "/Applications/NinjaRMMAgent/programfiles/ninjarmm-macagent"
+    )
+  )
+)
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1562"
+name = "Impair Defenses"
+reference = "https://attack.mitre.org/techniques/T1562/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1562.001"
+name = "Disable or Modify Tools"
+reference = "https://attack.mitre.org/techniques/T1562/001/"
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1489"
+name = "Service Stop"
+reference = "https://attack.mitre.org/techniques/T1489/"
+
+[rule.threat.tactic]
+id = "TA0040"
+name = "Impact"
+reference = "https://attack.mitre.org/tactics/TA0040/"
