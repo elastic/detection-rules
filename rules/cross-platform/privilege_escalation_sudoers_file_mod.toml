@@ -103,9 +103,9 @@ any where (
           (process.name == "busybox" and process.args in ("sh", "ash"))
         ) and
         process.args == "-c" and
-        (
-          process.args regex~ """(echo|printf) [^;&|>]*(timestamp_timeout=-1|!tty_tickets)[^;&|>]* *>+ */etc/sudoers(\.d/[^/ ]+)?""" or
-          process.args regex~ """(echo|printf) [^;&|>]*(timestamp_timeout=-1|!tty_tickets)[^;&|>]* *[|] *tee( -a| --append)? +/etc/sudoers(\.d/[^/ ]+)?"""
+        process.command_line like ("*timestamp_timeout=-1*", "*!tty_tickets*") and
+        process.command_line like (
+          "* > /etc/sudoers*", "*>/etc/sudoers*", "*tee /etc/sudoers*", "*tee */etc/sudoers*"
         )
       )
     )
