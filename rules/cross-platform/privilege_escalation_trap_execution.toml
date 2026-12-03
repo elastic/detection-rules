@@ -73,10 +73,8 @@ event.action in ("exec", "exec_event", "executed", "process_started") and
   (process.name == "trap" and process.args like "SIG*") or
   (
     process.name == "bash" and process.args == "-c" and
-    (
-      process.args regex~ """.*trap +'[^']*BASH_COMMAND[^']*(>+|tee +)[^']*' +DEBUG.*""" or
-      process.args regex~ """.*trap +"[^"]*BASH_COMMAND[^"]*(>+|tee +)[^"]*" +DEBUG.*"""
-    )
+    process.args like "*trap*DEBUG*" and process.args like "*BASH_COMMAND*" and
+    process.args like ("*>*", "*tee *")
   )
 )
 '''
