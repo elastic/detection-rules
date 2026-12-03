@@ -11,7 +11,7 @@ A sudoers file specifies the commands that users or groups can run and from whic
 these configurations to execute commands as other users, weaken credential caching controls, or gain higher privileges.
 """
 from = "now-9m"
-index = ["auditbeat-*", "logs-endpoint.events.file-*", "logs-endpoint.events.process-*"]
+index = ["logs-endpoint.events.file-*", "logs-endpoint.events.process-*"]
 language = "eql"
 license = "Elastic License v2"
 name = "Sudoers File Activity"
@@ -68,7 +68,6 @@ tags = [
 ]
 timestamp_override = "event.ingested"
 type = "eql"
-
 query = '''
 any where (
   (
@@ -78,12 +77,15 @@ any where (
       process.name like ("dpkg", "platform-python*", "puppet", "yum", "dnf", "python*") or
       process.executable in (
         "/opt/chef/embedded/bin/ruby", "/opt/puppetlabs/puppet/bin/ruby", "/usr/bin/dockerd",
-        "/usr/bin/podman", "/opt/teleport/system/bin/teleport", "/usr/sbin/dockerd",
-        "/usr/local/bin/dockerd", "/usr/local/bin/teleport", "./usr/bin/podman", "/dev/fd/5",
+        "/usr/bin/podman", "/opt/teleport/system/bin/teleport", "/usr/sbin/dockerd", "/usr/bin/pacman",
+        "/usr/local/bin/dockerd", "/usr/local/bin/teleport", "./usr/bin/podman",
         "/usr/bin/rpm", "/usr/bin/microdnf", "/opt/morpheus-node/embedded/bin/chef-client",
-        "/opt/puppetlabs/puppet/bin/ruby", "/usr/bin/salt-minion"
+        "/opt/puppetlabs/puppet/bin/ruby", "/usr/bin/salt-minion", "/usr/lib/snapd/snap-update-ns"
       ) or
-      process.executable like ("./snap/snapd/*/usr/lib/snapd/snap-update-ns", "/opt/teleport/*/bin/teleport", "/usr/lib/snapd/snap-update-ns")
+      process.executable like (
+        "./snap/snapd/*/usr/lib/snapd/snap-update-ns", "/opt/teleport/*/bin/teleport",
+        "/snap/snapd/*/usr/lib/snapd/snap-update-ns"
+      )
     )
   ) or
   (
@@ -101,9 +103,9 @@ any where (
           (process.name == "busybox" and process.args in ("sh", "ash"))
         ) and
         process.args == "-c" and
-        process.args regex~ (
-          """(echo|printf) [^;&|>]*(timestamp_timeout=-1|!tty_tickets)[^;&|>]* *>+ */etc/sudoers(\.d/[^/ ]+)?""",
-          """(echo|printf) [^;&|>]*(timestamp_timeout=-1|!tty_tickets)[^;&|>]* *[|] *tee( -a| --append)? +/etc/sudoers(\.d/[^/ ]+)?"""
+        (
+          process.args regex~ """(echo|printf) [^;&|>]*(timestamp_timeout=-1|!tty_tickets)[^;&|>]* *>+ */etc/sudoers(\.d/[^/ ]+)?""" or
+          process.args regex~ """(echo|printf) [^;&|>]*(timestamp_timeout=-1|!tty_tickets)[^;&|>]* *[|] *tee( -a| --append)? +/etc/sudoers(\.d/[^/ ]+)?"""
         )
       )
     )

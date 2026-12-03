@@ -106,10 +106,8 @@ process where event.action in ("exec", "exec_event", "executed", "process_starte
         "*HISTFILE=/dev/null*", "*HISTSIZE=0*", "*HISTFILESIZE=0*", "*HISTCONTROL=ignoreboth*",
         "*unset HISTFILE*", "*set +o history*", "*history -c*"
       ) or
-      process.args regex~ (
-        """(echo( (''|""))?|cat /dev/null) *> *(\.(bash|zsh)_history|(~|/root|/(home|Users)/[^/ ]+)/\.(bash|zsh)_history)""",
-        """truncate (-s ?0|--size(=| )0) +(\.(bash|zsh)_history|(~|/root|/(home|Users)/[^/ ]+)/\.(bash|zsh)_history)"""
-      )
+      process.args regex~ """(echo( (''|""))?|cat /dev/null) *> *(\.(bash|zsh)_history|(~|/root|/(home|Users)/[^/ ]+)/\.(bash|zsh)_history)""" or
+      process.args regex~ """truncate (-s ?0|--size(=| )0) +(\.(bash|zsh)_history|(~|/root|/(home|Users)/[^/ ]+)/\.(bash|zsh)_history)"""
     )
   )
 ) and not (
