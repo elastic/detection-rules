@@ -2,7 +2,7 @@
 creation_date = "2020/12/22"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/12/03"
+updated_date = "2026/09/18"
 
 [rule]
 author = ["Elastic"]
@@ -10,9 +10,9 @@ description = """
 The Secure Shell (SSH) authorized_keys file specifies which users are allowed to log into a server using public key
 authentication. Adversaries may modify it to maintain persistence on a victim host by adding their own public key(s).
 """
-from = "now-5d"
-interval = "5m"
-language = "esql"
+from = "now-9m"
+index = ["auditbeat-*", "logs-endpoint.events.*"]
+language = "kuery"
 license = "Elastic License v2"
 name = "SSH Authorized Keys File Activity"
 note = """## Triage and analysis
@@ -64,159 +64,84 @@ tags = [
     "Data Source: Elastic Defend",
     "Resources: Investigation Guide",
     "Noise: Medium",
-    "Rule Type: ES|QL",
+    "Performance: Normal",
+    "Rule Type: New Terms",
     "Platform: Linux",
     "Platform: macOS",
 ]
 timestamp_override = "event.ingested"
-type = "esql"
-
+type = "new_terms"
 query = '''
-FROM auditbeat-*, logs-endpoint.events.file-*, logs-endpoint.events.process-*
-| EVAL Esql.process_args = MV_CONCAT(process.args, " ")
-| WHERE host.id IS NOT NULL
-    AND process.executable IS NOT NULL
-    AND (
-      (
-        event.category == "file"
-        AND event.type IN ("change", "creation")
-        AND file.name IN ("authorized_keys", "authorized_keys2")
-        AND process.executable NOT IN (
-          "/Library/Developer/CommandLineTools/usr/bin/git",
-          "/usr/bin/vim",
-          "/usr/bin/bsdtar",
-          "/usr/bin/nautilus",
-          "/usr/bin/scp",
-          "/usr/bin/touch",
-          "/usr/bin/google_guest_agent",
-          "/usr/lib/google/guest_agent/core_plugin",
-          "/usr/lib/google/guest_agent/GuestAgentCorePlugin/core_plugin",
-          "/opt/jc/bin/jumpcloud-agent",
-          "/opt/puppetlabs/puppet/bin/puppet",
-          "/usr/bin/chef-client"
-        )
-        AND NOT process.executable LIKE (
-          "/usr/local/Cellar/maven/*/libexec/bin/mvn",
-          "/Library/Java/JavaVirtualMachines/jdk*.jdk/Contents/Home/bin/java",
-          "/usr/local/Cellar/coreutils/*/bin/gcat",
-          "/var/lib/docker/*"
-        )
-        AND NOT file.path LIKE "/opt/puppetlabs/puppet/vendor_modules/sshkeys_core/spec/fixtures/*/authorized_keys"
-      )
-      OR
-      (
-        event.category == "process"
-        AND host.os.type == "linux"
-        AND event.type == "start"
-        AND event.action == "exec"
-        AND process.name IN ("bash", "dash", "ash", "sh", "tcsh", "csh", "zsh", "ksh", "fish", "mksh")
-        AND MV_CONTAINS(process.args, "-c")
-        AND (
-          Esql.process_args RLIKE """.* -c +(echo|printf) +[^;&|>]*(ssh-(rsa|ed25519|dss)|ecdsa-sha2-nistp(256|384|521))[^;&|>]* *>+ *(~|/root|/home/[^/ ]+)?/?\.ssh/authorized_keys2? *"""
-          OR Esql.process_args RLIKE """.* -c +cat +[^;&|>]+ *>+ *(~|/root|/home/[^/ ]+)?/?\.ssh/authorized_keys2? *"""
-          OR Esql.process_args RLIKE """.* -c +(echo|printf) +[^;&|>]*(ssh-(rsa|ed25519|dss)|ecdsa-sha2-nistp(256|384|521))[^;&|>]* *[|] *tee( -a| --append)? +(~|/root|/home/[^/ ]+)?/?\.ssh/authorized_keys2? *"""
-          OR Esql.process_args RLIKE """.* -c +cat +[^;&|>]+ *[|] *tee( -a| --append)? +(~|/root|/home/[^/ ]+)?/?\.ssh/authorized_keys2? *"""
-          OR Esql.process_args RLIKE """.* -c +tee( -a| --append)? +(~|/root|/home/[^/ ]+)?/?\.ssh/authorized_keys2? *"""
-        )
-      )
-    )
-| STATS
-    Esql.first_time_seen = MIN(@timestamp),
-    Esql.last_time_seen = MAX(@timestamp),
-    Esql.event_count = COUNT(*),
-    Esql.agent_id_values = VALUES(agent.id),
-    Esql.host_name_values = VALUES(host.name),
-    Esql.host_os_type_values = VALUES(host.os.type),
-    Esql.user_name_values = VALUES(user.name),
-    Esql.data_stream_namespace_values = VALUES(data_stream.namespace),
-    Esql.data_stream_dataset_values = VALUES(data_stream.dataset),
-    Esql.event_category_values = VALUES(event.category),
-    Esql.event_action_values = VALUES(event.action),
-    Esql.event_type_values = VALUES(event.type),
-    Esql.file_name_values = VALUES(file.name),
-    Esql.file_path_values = VALUES(file.path),
-    Esql.process_name_values = VALUES(process.name),
-    Esql.process_command_line_values = VALUES(process.command_line),
-    Esql.process_args_values = VALUES(Esql.process_args)
-  BY host.id, process.executable
-// New terms emulation: alert when this host and executable tuple was first seen in the current rule interval.
-| EVAL Esql.recent_minutes = DATE_DIFF("minute", Esql.first_time_seen, NOW())
-| WHERE Esql.recent_minutes <= 6
-// Extract representative values to ECS fields so they can be used in alert exceptions.
-| EVAL agent.id = MV_MIN(Esql.agent_id_values),
-       host.name = MV_MIN(Esql.host_name_values),
-       host.os.type = MV_MIN(Esql.host_os_type_values),
-       user.name = MV_MIN(Esql.user_name_values),
-       data_stream.namespace = MV_MIN(Esql.data_stream_namespace_values),
-       data_stream.dataset = MV_MIN(Esql.data_stream_dataset_values),
-       event.category = MV_MIN(Esql.event_category_values),
-       event.action = MV_MIN(Esql.event_action_values),
-       event.type = MV_MIN(Esql.event_type_values),
-       file.name = MV_MIN(Esql.file_name_values),
-       file.path = MV_MIN(Esql.file_path_values),
-       process.name = MV_MIN(Esql.process_name_values),
-       process.command_line = MV_MIN(Esql.process_command_line_values)
-| KEEP
-    agent.id,
-    host.id,
-    host.name,
-    host.os.type,
-    user.name,
-    data_stream.namespace,
-    data_stream.dataset,
-    event.category,
-    event.action,
-    event.type,
-    file.name,
-    file.path,
-    process.name,
-    process.executable,
-    process.command_line,
-    Esql.*
+event.category:file and event.type:(change or creation) and
+ file.name:("authorized_keys" or "authorized_keys2") and
+ not process.executable:
+             (/Library/Developer/CommandLineTools/usr/bin/git or
+              /usr/local/Cellar/maven/*/libexec/bin/mvn or
+              /Library/Java/JavaVirtualMachines/jdk*.jdk/Contents/Home/bin/java or
+              /usr/bin/vim or
+              /usr/local/Cellar/coreutils/*/bin/gcat or
+              /usr/bin/bsdtar or
+              /usr/bin/nautilus or
+              /usr/bin/scp or
+              /usr/bin/touch or
+              /var/lib/docker/* or
+              /usr/bin/google_guest_agent or
+              /opt/jc/bin/jumpcloud-agent or
+              /opt/puppetlabs/puppet/bin/puppet or
+              /usr/bin/chef-client
+)
 '''
 
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-  [rule.threat.tactic]
-  name = "Persistence"
-  id = "TA0003"
-  reference = "https://attack.mitre.org/tactics/TA0003/"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
 
-  [[rule.threat.technique]]
-  name = "Account Manipulation"
-  id = "T1098"
-  reference = "https://attack.mitre.org/techniques/T1098/"
+[[rule.threat.technique.subtechnique]]
+id = "T1098.004"
+name = "SSH Authorized Keys"
+reference = "https://attack.mitre.org/techniques/T1098/004/"
 
-    [[rule.threat.technique.subtechnique]]
-    name = "SSH Authorized Keys"
-    id = "T1098.004"
-    reference = "https://attack.mitre.org/techniques/T1098/004/"
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
 
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-  [rule.threat.tactic]
-  name = "Lateral Movement"
-  id = "TA0008"
-  reference = "https://attack.mitre.org/tactics/TA0008/"
+[[rule.threat.technique]]
+id = "T1021"
+name = "Remote Services"
+reference = "https://attack.mitre.org/techniques/T1021/"
 
-  [[rule.threat.technique]]
-  name = "Remote Services"
-  id = "T1021"
-  reference = "https://attack.mitre.org/techniques/T1021/"
+[[rule.threat.technique.subtechnique]]
+id = "T1021.004"
+name = "SSH"
+reference = "https://attack.mitre.org/techniques/T1021/004/"
 
-    [[rule.threat.technique.subtechnique]]
-    name = "SSH"
-    id = "T1021.004"
-    reference = "https://attack.mitre.org/techniques/T1021/004/"
+[[rule.threat.technique]]
+id = "T1563"
+name = "Remote Service Session Hijacking"
+reference = "https://attack.mitre.org/techniques/T1563/"
 
-  [[rule.threat.technique]]
-  name = "Remote Service Session Hijacking"
-  id = "T1563"
-  reference = "https://attack.mitre.org/techniques/T1563/"
+[[rule.threat.technique.subtechnique]]
+id = "T1563.001"
+name = "SSH Hijacking"
+reference = "https://attack.mitre.org/techniques/T1563/001/"
 
-    [[rule.threat.technique.subtechnique]]
-    name = "SSH Hijacking"
-    id = "T1563.001"
-    reference = "https://attack.mitre.org/techniques/T1563/001/"
+[rule.threat.tactic]
+id = "TA0008"
+name = "Lateral Movement"
+reference = "https://attack.mitre.org/tactics/TA0008/"
+
+[rule.new_terms]
+field = "new_terms_fields"
+value = ["host.id", "process.executable"]
+
+[[rule.new_terms.history_window_start]]
+field = "history_window_start"
+value = "now-5d"
