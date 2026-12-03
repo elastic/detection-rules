@@ -6,17 +6,19 @@ updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
+building_block_type = "default"
 description = """
 Identifies dmidecode execution used to gather hardware, firmware, and virtualization information from a Linux host.
 Adversaries may use this information to fingerprint a compromised system. Legitimate administrators and inventory
 software also commonly run dmidecode.
 """
-from = "now-9m"
+from = "now-119m"
 index = [
     "logs-endpoint.events.*",
     "endgame-*",
     "logs-sentinel_one_cloud_funnel.*",
 ]
+interval = "60m"
 language = "eql"
 license = "Elastic License v2"
 name = "System Information Discovery via dmidecode"
@@ -90,6 +92,7 @@ tags = [
     "Data Source: SentinelOne",
     "Resources: Investigation Guide",
     "Noise: Medium",
+    "Rule Type: BBR",
     "Rule Type: Event Correlation (EQL)",
     "Platform: Linux",
 ]
@@ -100,7 +103,6 @@ process where host.os.type == "linux" and event.type == "start" and event.action
 process.name == "dmidecode" and not (
   ?process.parent.executable == "/opt/microsoft/mdatp/sbin/wdavdaemon" or
   ?process.entry_leader.executable == "/usr/local/qualys/cloud-agent/bin/qualys-cloud-agent" or
-  ?process.executable like "/etc/cron.lingjun/scripts/*/pub_alihwinfo_codes/hwinfo/bin/dmidecode" or
   ?process.parent.command_line in (
     "/bin/sh -c /usr/sbin/dmidecode | /bin/grep VMware", "sh -c dmidecode -s system-manufacturer"
   ) or
