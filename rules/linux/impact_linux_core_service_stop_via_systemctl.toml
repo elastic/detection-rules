@@ -1,0 +1,67 @@
+[metadata]
+creation_date = "2026/12/02"
+integration = ["endpoint", "auditd_manager", "crowdstrike", "sentinel_one_cloud_funnel"]
+maturity = "production"
+updated_date = "2026/12/03"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies systemctl attempts to stop core Linux services for scheduling or remote access. Legitimate administrators
+may stop these services, but adversaries may do so to disrupt scheduled operations or inhibit remote access.
+"""
+from = "now-9m"
+index = [
+    "auditbeat-*",
+    "endgame-*",
+    "logs-auditd_manager.auditd-*",
+    "logs-crowdstrike.fdr*",
+    "logs-endpoint.events.process*",
+    "logs-sentinel_one_cloud_funnel.*",
+]
+language = "eql"
+license = "Elastic License v2"
+name = "Linux Core Service Stop via Systemctl"
+references = [
+    "https://attack.mitre.org/techniques/T1489/",
+]
+risk_score = 21
+rule_id = "d68f94be-4f66-4bec-9d76-bb5f947fd3d8"
+severity = "low"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Tactic: Impact",
+    "Data Source: Elastic Endgame",
+    "Data Source: Elastic Defend",
+    "Data Source: Auditd Manager",
+    "Data Source: Crowdstrike",
+    "Data Source: SentinelOne",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+query = '''
+process where host.os.type == "linux" and event.type == "start" and
+event.action in ("exec", "exec_event", "executed", "ProcessRollup2", "start") and
+process.name == "systemctl" and process.args == "stop" and
+process.args in (
+  "cron", "cron.service", "crond", "crond.service",
+  "ssh", "ssh.service", "sshd", "sshd.service"
+)
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+  [rule.threat.tactic]
+  name = "Impact"
+  id = "TA0040"
+  reference = "https://attack.mitre.org/tactics/TA0040/"
+
+  [[rule.threat.technique]]
+  name = "Service Stop"
+  id = "T1489"
+  reference = "https://attack.mitre.org/techniques/T1489/"
