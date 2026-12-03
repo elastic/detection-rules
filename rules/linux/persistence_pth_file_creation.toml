@@ -2,15 +2,16 @@
 creation_date = "2025/02/26"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/12/03"
+updated_date = "2026/09/18"
 
 [rule]
 author = ["Elastic"]
 description = """
-This rule detects the creation of .pth files in system-wide and user-specific Python package directories, which can be
-abused for persistent code execution. .pth files automatically execute Python code when the interpreter starts, making
-them a stealthy persistence mechanism. Monitoring these paths helps identify unauthorized modifications that could
-indicate persistence by an attacker or malicious package injection.
+This rule detects the creation of .pth files in system-wide and user-specific Python package
+directories, which can be abused for persistent code execution. .pth files automatically
+execute Python code when the interpreter starts, making them a stealthy persistence mechanism.
+Monitoring these paths helps identify unauthorized modifications that could indicate
+persistence by an attacker or malicious package injection.
 """
 from = "now-9m"
 index = ["logs-endpoint.events.file*"]
@@ -55,7 +56,7 @@ Python Path Files (.pth) are used to automatically execute code when the Python 
 references = [
     "https://dfir.ch/posts/publish_python_pth_extension/",
     "https://www.volexity.com/blog/2024/04/12/zero-day-exploitation-of-unauthenticated-remote-code-execution-vulnerability-in-globalprotect-cve-2024-3400/",
-    "https://futuresearch.ai/blog/litellm-pypi-supply-chain-attack/",
+    "https://futuresearch.ai/blog/litellm-pypi-supply-chain-attack/"
 ]
 risk_score = 21
 rule_id = "7f65f984-5642-4291-a0a0-2bbefce4c617"
@@ -95,12 +96,12 @@ tags = [
     "Data Source: Elastic Defend",
     "Resources: Investigation Guide",
     "Noise: Medium",
+    "Performance: Normal",
     "Rule Type: Event Correlation (EQL)",
     "Platform: Linux",
 ]
 timestamp_override = "event.ingested"
 type = "eql"
-
 query = '''
 file where host.os.type == "linux" and event.action == "creation" and file.extension == "pth" and
 file.path like (
@@ -109,8 +110,7 @@ file.path like (
   "/usr/local/lib/python*/site-packages/*",
   "/usr/lib/python*/site-packages/*",
   "/home/*/.local/lib/python*/site-packages/*",
-  "/opt/*/lib/python*/site-packages/*",
-  "*/lib/python*/site-packages/*"
+  "/opt/*/lib/python*/site-packages/*"
 ) and process.executable != null and not (
   process.executable in (
     "/usr/bin/restic", "/usr/bin/pacman", "/usr/bin/dockerd",  "/usr/bin/podman", "/usr/bin/pamac-daemon",
@@ -131,71 +131,71 @@ file.path like (
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-  [rule.threat.tactic]
-  name = "Persistence"
-  id = "TA0003"
-  reference = "https://attack.mitre.org/tactics/TA0003/"
+[[rule.threat.technique]]
+id = "T1546"
+name = "Event Triggered Execution"
+reference = "https://attack.mitre.org/techniques/T1546/"
 
-  [[rule.threat.technique]]
-  name = "Event Triggered Execution"
-  id = "T1546"
-  reference = "https://attack.mitre.org/techniques/T1546/"
+[[rule.threat.technique.subtechnique]]
+id = "T1546.018"
+name = "Python Startup Hooks"
+reference = "https://attack.mitre.org/techniques/T1546/018/"
 
-    [[rule.threat.technique.subtechnique]]
-    name = "Python Startup Hooks"
-    id = "T1546.018"
-    reference = "https://attack.mitre.org/techniques/T1546/018/"
+[[rule.threat.technique]]
+id = "T1574"
+name = "Hijack Execution Flow"
+reference = "https://attack.mitre.org/techniques/T1574/"
 
-  [[rule.threat.technique]]
-  name = "Hijack Execution Flow"
-  id = "T1574"
-  reference = "https://attack.mitre.org/techniques/T1574/"
-
-[[rule.threat]]
-framework = "MITRE ATT&CK"
-
-  [rule.threat.tactic]
-  name = "Execution"
-  id = "TA0002"
-  reference = "https://attack.mitre.org/tactics/TA0002/"
-
-  [[rule.threat.technique]]
-  name = "Command and Scripting Interpreter"
-  id = "T1059"
-  reference = "https://attack.mitre.org/techniques/T1059/"
-
-    [[rule.threat.technique.subtechnique]]
-    name = "Unix Shell"
-    id = "T1059.004"
-    reference = "https://attack.mitre.org/techniques/T1059/004/"
-
-    [[rule.threat.technique.subtechnique]]
-    name = "Python"
-    id = "T1059.006"
-    reference = "https://attack.mitre.org/techniques/T1059/006/"
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
 
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-  [rule.threat.tactic]
-  name = "Defense Evasion"
-  id = "TA0005"
-  reference = "https://attack.mitre.org/tactics/TA0005/"
+[[rule.threat.technique]]
+id = "T1059"
+name = "Command and Scripting Interpreter"
+reference = "https://attack.mitre.org/techniques/T1059/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1059.004"
+name = "Unix Shell"
+reference = "https://attack.mitre.org/techniques/T1059/004/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1059.006"
+name = "Python"
+reference = "https://attack.mitre.org/techniques/T1059/006/"
+
+[rule.threat.tactic]
+id = "TA0002"
+name = "Execution"
+reference = "https://attack.mitre.org/tactics/TA0002/"
 
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-  [rule.threat.tactic]
-  name = "Privilege Escalation"
-  id = "TA0004"
-  reference = "https://attack.mitre.org/tactics/TA0004/"
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
 
-  [[rule.threat.technique]]
-  name = "Event Triggered Execution"
-  id = "T1546"
-  reference = "https://attack.mitre.org/techniques/T1546/"
+[[rule.threat]]
+framework = "MITRE ATT&CK"
 
-    [[rule.threat.technique.subtechnique]]
-    name = "Python Startup Hooks"
-    id = "T1546.018"
-    reference = "https://attack.mitre.org/techniques/T1546/018/"
+[[rule.threat.technique]]
+id = "T1546"
+name = "Event Triggered Execution"
+reference = "https://attack.mitre.org/techniques/T1546/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1546.018"
+name = "Python Startup Hooks"
+reference = "https://attack.mitre.org/techniques/T1546/018/"
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"

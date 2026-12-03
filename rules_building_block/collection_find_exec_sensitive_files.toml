@@ -3,7 +3,7 @@ bypass_bbr_timing = true
 creation_date = "2026/11/23"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/12/02"
+updated_date = "2026/11/23"
 
 [rule]
 author = ["Elastic"]
@@ -11,25 +11,26 @@ building_block_type = "default"
 description = """
 Identifies the find utility started with -exec, -execdir, -ok, or -okdir and an argument that names a sensitive file.
 Adversaries use this to locate browser history and credential stores, keychains, SSH, TLS, and GnuPG keys, cloud,
-Terraform, database, and CI/CD pipeline credentials, or cryptocurrency wallets and then run a command against each
-match, such as echo, cat, or cp. Each matching process start produces one signal with full process context for
-correlation.
+Terraform, and database credentials, or cryptocurrency wallets and then run a command against each match, such as
+echo, cat, or cp. Each matching process start produces one signal with full process context for correlation.
 """
 from = "now-9m"
 index = ["logs-endpoint.events.process-*"]
 language = "eql"
 license = "Elastic License v2"
 name = "Sensitive File Collection via Find -exec"
+
 references = [
     "https://www.sentinelone.com/blog/session-cookies-keychains-ssh-keys-and-more-7-kinds-of-data-malware-steals-from-macos-users/",
     "https://www.microsoft.com/en-us/security/blog/2026/08/18/hunting-macsync-stealer-infrastructure-through-behavioral-pivots/",
 ]
+
 risk_score = 21
 rule_id = "afee5aa8-3e45-48b8-b872-bbc2b9555e93"
+
 severity = "low"
 tags = [
     "Domain: Endpoint",
-    "OS: Linux",
     "OS: macOS",
     "Use Case: Threat Detection",
     "Tactic: Collection",
@@ -38,18 +39,14 @@ tags = [
     "Data Source: Elastic Defend",
     "Rule Type: BBR",
     "Rule Type: Event Correlation (EQL)",
-    "Platform: Linux",
     "Platform: macOS",
 ]
 timestamp_override = "event.ingested"
 type = "eql"
 
 query = '''
-process where host.os.type in ("linux", "macos") and
-  event.type == "start" and
-  event.action == "exec" and
-  process.name == "find" and
-  process.args in ("-exec", "-execdir", "-ok", "-okdir") and
+process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
+  process.name == "find" and process.args in ("-exec", "-execdir", "-ok", "-okdir") and
   (
     /* Substrings go to process.command_line. That field is mapped as wildcard, so a leading
        asterisk is an ngram lookup. The same pattern on process.args scans the keyword dictionary. */
@@ -75,12 +72,7 @@ process where host.os.type in ("linux", "macos") and
       "*git-credentials*", "*.netrc*", "*.npmrc*", "*.vault-token*", "*/.config/gh/hosts.yml*",
       /* Terraform variable and state files, and database client credential files */
       "*.tfvars*", "*.tfstate*", "*.pgpass*", "*.my.cnf*", "*.mongorc.js*",
-      "* .env*", "*/.env*", "*.env", "*.env *", "*.env.*",
-      /* CI/CD pipeline definitions */
-      "*.travis.yml*", "*.gitlab-ci.yml*", "*Jenkinsfile*", "*.drone.yml*",
-      "*azure-pipelines.yml*", "*bitbucket-pipelines.yml*",
-      "*/.circleci/config.yml*", "*/.circleci/config.yaml*",
-      "*/.github/workflows/*.yml*", "*/.github/workflows/*.yaml*",
+      "*.env", "*.env *", "*.env.*",
       /* Cryptocurrency wallets */
       "*/.electrum/*",
       "*Application Support/Electrum*", "*Application Support/Exodus*", "*Application Support/Coinomi*",
@@ -98,81 +90,82 @@ process where host.os.type in ("linux", "macos") and
   )
 '''
 
-[[rule.threat]]
-framework = "MITRE ATT&CK"
-
-  [rule.threat.tactic]
-  name = "Collection"
-  id = "TA0009"
-  reference = "https://attack.mitre.org/tactics/TA0009/"
-
-  [[rule.threat.technique]]
-  name = "Data from Local System"
-  id = "T1005"
-  reference = "https://attack.mitre.org/techniques/T1005/"
-
-  [[rule.threat.technique]]
-  name = "Automated Collection"
-  id = "T1119"
-  reference = "https://attack.mitre.org/techniques/T1119/"
 
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-  [rule.threat.tactic]
-  name = "Discovery"
-  id = "TA0007"
-  reference = "https://attack.mitre.org/tactics/TA0007/"
+[[rule.threat.technique]]
+id = "T1119"
+name = "Automated Collection"
+reference = "https://attack.mitre.org/techniques/T1119/"
 
-  [[rule.threat.technique]]
-  name = "File and Directory Discovery"
-  id = "T1083"
-  reference = "https://attack.mitre.org/techniques/T1083/"
+[[rule.threat.technique]]
+id = "T1005"
+name = "Data from Local System"
+reference = "https://attack.mitre.org/techniques/T1005/"
 
-  [[rule.threat.technique]]
-  name = "Browser Information Discovery"
-  id = "T1217"
-  reference = "https://attack.mitre.org/techniques/T1217/"
+[rule.threat.tactic]
+id = "TA0009"
+name = "Collection"
+reference = "https://attack.mitre.org/tactics/TA0009/"
 
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-  [rule.threat.tactic]
-  name = "Credential Access"
-  id = "TA0006"
-  reference = "https://attack.mitre.org/tactics/TA0006/"
+[[rule.threat.technique]]
+id = "T1217"
+name = "Browser Information Discovery"
+reference = "https://attack.mitre.org/techniques/T1217/"
 
-  [[rule.threat.technique]]
-  name = "Steal Web Session Cookie"
-  id = "T1539"
-  reference = "https://attack.mitre.org/techniques/T1539/"
+[[rule.threat.technique]]
+id = "T1083"
+name = "File and Directory Discovery"
+reference = "https://attack.mitre.org/techniques/T1083/"
 
-  [[rule.threat.technique]]
-  name = "Unsecured Credentials"
-  id = "T1552"
-  reference = "https://attack.mitre.org/techniques/T1552/"
+[rule.threat.tactic]
+id = "TA0007"
+name = "Discovery"
+reference = "https://attack.mitre.org/tactics/TA0007/"
 
-    [[rule.threat.technique.subtechnique]]
-    name = "Credentials In Files"
-    id = "T1552.001"
-    reference = "https://attack.mitre.org/techniques/T1552/001/"
+[[rule.threat]]
+framework = "MITRE ATT&CK"
 
-    [[rule.threat.technique.subtechnique]]
-    name = "Private Keys"
-    id = "T1552.004"
-    reference = "https://attack.mitre.org/techniques/T1552/004/"
+[[rule.threat.technique]]
+id = "T1555"
+name = "Credentials from Password Stores"
+reference = "https://attack.mitre.org/techniques/T1555/"
 
-  [[rule.threat.technique]]
-  name = "Credentials from Password Stores"
-  id = "T1555"
-  reference = "https://attack.mitre.org/techniques/T1555/"
+[[rule.threat.technique.subtechnique]]
+id = "T1555.001"
+name = "Keychain"
+reference = "https://attack.mitre.org/techniques/T1555/001/"
 
-    [[rule.threat.technique.subtechnique]]
-    name = "Keychain"
-    id = "T1555.001"
-    reference = "https://attack.mitre.org/techniques/T1555/001/"
+[[rule.threat.technique.subtechnique]]
+id = "T1555.003"
+name = "Credentials from Web Browsers"
+reference = "https://attack.mitre.org/techniques/T1555/003/"
 
-    [[rule.threat.technique.subtechnique]]
-    name = "Credentials from Web Browsers"
-    id = "T1555.003"
-    reference = "https://attack.mitre.org/techniques/T1555/003/"
+[[rule.threat.technique]]
+id = "T1552"
+name = "Unsecured Credentials"
+reference = "https://attack.mitre.org/techniques/T1552/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1552.001"
+name = "Credentials In Files"
+reference = "https://attack.mitre.org/techniques/T1552/001/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1552.004"
+name = "Private Keys"
+reference = "https://attack.mitre.org/techniques/T1552/004/"
+
+[[rule.threat.technique]]
+id = "T1539"
+name = "Steal Web Session Cookie"
+reference = "https://attack.mitre.org/techniques/T1539/"
+
+[rule.threat.tactic]
+id = "TA0006"
+name = "Credential Access"
+reference = "https://attack.mitre.org/tactics/TA0006/"
