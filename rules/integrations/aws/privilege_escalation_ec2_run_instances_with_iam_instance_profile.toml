@@ -93,8 +93,9 @@ FROM logs-aws.cloudtrail-*
     AND aws.cloudtrail.request_parameters RLIKE """.*iamInstanceProfile=.name=.*"""
     AND aws.cloudtrail.user_identity.type != "AWSService"
     AND COALESCE(aws.cloudtrail.user_identity.invoked_by, "") != "autoscaling.amazonaws.com"
-| GROK aws.cloudtrail.request_parameters """iamInstanceProfile=.name=(?<Esql.instance_profile_name>[^,}]+)"""
-| WHERE Esql.instance_profile_name IS NOT NULL
+| GROK aws.cloudtrail.request_parameters """iamInstanceProfile=.name=(?<instance_profile_name_grok>[^,}]+)"""
+| WHERE instance_profile_name_grok IS NOT NULL
+| EVAL Esql.instance_profile_name = instance_profile_name_grok
 | EVAL Esql.caller_identity_arn = COALESCE(
     aws.cloudtrail.user_identity.session_context.session_issuer.arn,
     aws.cloudtrail.user_identity.arn
