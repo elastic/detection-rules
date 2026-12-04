@@ -1,0 +1,164 @@
+[metadata]
+creation_date = "2026/12/03"
+integration = ["aws"]
+maturity = "production"
+updated_date = "2026/12/03"
+min_stack_comments = "Changing min stack to 9.4.0, the latest minimum supported version for 9.X releases."
+min_stack_version = "9.4.0"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects when an AWS Identity and Access Management (IAM) customer-managed policy is attached to a group by an unusual
+or unauthorized user. Customer-managed policies are policies created and controlled within an AWS account, granting
+specific permissions to every current and future member of a group when attached. This rule identifies potential
+privilege escalation by flagging cases where a customer-managed policy is attached to a group by an unexpected actor,
+which could signal unauthorized access or misuse. Attackers may attach policies to a group they belong to (or will add
+themselves to) to expand permissions and elevate their privileges within the AWS environment. This is a New Terms rule
+that uses the "cloud.account.id" and "user.name" fields to check if the actor identity has not been observed performing
+this action in this account before.
+"""
+false_positives = [
+    """
+    Legitimate IAM administrators may attach customer-managed policies to groups for various reasons, such as granting
+    temporary permissions or updating existing policies. Ensure that the user attaching the policy is authorized to do
+    so and that the action is expected.
+    """,
+]
+from = "now-6m"
+index = ["logs-aws.cloudtrail-*"]
+language = "kuery"
+license = "Elastic License v2"
+name = "AWS IAM Customer-Managed Policy Attached to Group by Rare User"
+note = """## Triage and analysis
+
+### Investigating AWS IAM Customer-Managed Policy Attached to Group by Rare User
+
+This rule detects when a customer-managed IAM policy is attached to a group by an unusual or unauthorized user. This
+activity may indicate a potential privilege escalation attempt within the AWS environment: because the policy applies
+to every current and future member of the group, this is an effective way to broadly grant permissions — and, for an
+adversary, to escalate privileges for themselves or an entire blast radius of other principals at once, while avoiding
+the more conspicuous AWS-managed `AdministratorAccess` policy.
+
+#### Possible Investigation Steps
+
+- **Identify the Initiating User and Target Group**:
+  - **User Identity**: Examine the `aws.cloudtrail.user_identity.arn` field to determine the user who initiated the policy attachment. Confirm if this user typically has permissions to modify IAM groups and if their activity is consistent with their usual responsibilities.
+  - **Target Group**: Review `entity.target.id` to identify the group to which the policy was attached. Assess whether modifying this group is expected or if this action is unusual in your environment.
+
+- **Analyze the Attached Policy**:
+  - **Policy ARN**: Inspect the `aws.cloudtrail.request_parameters` field to identify the specific customer-managed policy attached to the group. Evaluate if this policy grants sensitive permissions, especially permissions that could enable privileged actions or data access.
+  - **Policy Permissions**: Examine the policy content to determine the scope of permissions granted. Policies enabling actions like `s3:*`, `ec2:*`, or `iam:*` could be leveraged for broader access, persistence, or lateral movement.
+
+- **Enumerate Group Membership**:
+  - Determine the group's current members to understand who immediately gains the new permissions, and whether the initiating actor is or could become a member.
+
+- **Review Source and User Agent Details**:
+  - **Source IP and Location**: Analyze the `source.ip` and `source.geo` fields to confirm the IP address and geographic location where the policy attachment originated.
+  - **User Agent Analysis**: Examine `user_agent.original` to determine if AWS CLI, SDK, or other tooling was used to perform this action.
+
+- **Evaluate Anomalous Behavior Patterns**:
+  - **User's Historical Activity**: Check if the initiating user has a history of attaching policies to groups. An unusual pattern in policy attachments could indicate suspicious behavior, especially if the user lacks authorization.
+
+- **Correlate with Related CloudTrail Events**:
+  - **Other IAM or CloudTrail Activities**: Look for recent actions associated with the same user, such as group creation or adding users to the group, which may form an escalation chain.
+
+### False Positive Analysis
+
+- **Authorized Administrative Actions**: IAM administrators may legitimately attach policies to groups as part of routine access governance. Verify if the user is authorized and if the activity aligns with expected administrative tasks.
+- **Group-Specific Modifications**: Groups that frequently undergo policy updates may trigger this rule during standard operations. Consider monitoring for patterns or establishing known exceptions for specific groups where appropriate.
+
+### Response and Remediation
+
+- **Immediate Access Review**: If the policy attachment is unauthorized, consider detaching the policy and reviewing the permissions granted to all members of the targeted group.
+- **Restrict Group Modification Permissions**: Limit which users or roles can attach policies to groups. Apply least privilege principles to reduce the risk of unauthorized policy changes.
+- **Enhance Monitoring and Alerts**: Enable real-time alerts and monitoring on IAM policy modifications to detect similar actions promptly.
+- **Regular Policy Audits**: Conduct periodic audits of IAM policies and group permissions to ensure that unauthorized changes are quickly identified and addressed.
+"""
+references = [
+    "https://docs.aws.amazon.com/IAM/latest/APIReference/API_AttachGroupPolicy.html",
+    "https://rhinosecuritylabs.com/aws/aws-privilege-escalation-methods-mitigation/",
+]
+risk_score = 21
+rule_id = "4fc4daa5-7f27-4aaa-9629-00a4ff85428b"
+severity = "low"
+tags = [
+    "Domain: Cloud",
+    "Data Source: AWS",
+    "Data Source: Amazon Web Services",
+    "Platform: AWS",
+    "Data Source: AWS CloudTrail",
+    "Service: AWS IAM",
+    "Tactic: Privilege Escalation",
+    "Rule Type: New Terms",
+    "Resources: Investigation Guide",
+]
+timestamp_override = "event.ingested"
+type = "new_terms"
+
+query = '''
+data_stream.dataset: "aws.cloudtrail"
+    and event.provider: "iam.amazonaws.com"
+    and event.action: "AttachGroupPolicy"
+    and event.outcome: "success"
+    and not related.entity: arn\:aws\:iam\:\:aws\:policy*
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+[[rule.threat.technique]]
+id = "T1548"
+name = "Abuse Elevation Control Mechanism"
+reference = "https://attack.mitre.org/techniques/T1548/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1548.005"
+name = "Temporary Elevated Cloud Access"
+reference = "https://attack.mitre.org/techniques/T1548/005/"
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
+[rule.investigation_fields]
+field_names = [
+    "@timestamp",
+    "user.name",
+    "user_agent.original",
+    "source.ip",
+    "aws.cloudtrail.user_identity.arn",
+    "aws.cloudtrail.user_identity.type",
+    "entity.target.id",
+    "event.action",
+    "event.outcome",
+    "cloud.account.id",
+    "cloud.region",
+    "aws.cloudtrail.request_parameters",
+]
+
+[rule.new_terms]
+field = "new_terms_fields"
+value = ["cloud.account.id", "user.name"]
+[[rule.new_terms.history_window_start]]
+field = "history_window_start"
+value = "now-7d"
