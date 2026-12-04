@@ -1,0 +1,111 @@
+[metadata]
+bypass_bbr_timing = true
+creation_date = "2026/12/02"
+integration = ["endpoint", "auditd_manager", "crowdstrike", "sentinel_one_cloud_funnel"]
+maturity = "production"
+updated_date = "2026/12/04"
+
+[rule]
+author = ["Elastic"]
+building_block_type = "default"
+description = """
+Identifies a file read, copy, archive, or deletion utility started with a Linux local mailbox path as an argument.
+Adversaries may collect local email or remove mailbox data to conceal activity. Each match produces a building block
+signal for correlation because backup and mail administration workflows can access the same paths.
+"""
+from = "now-9m"
+index = [
+    "auditbeat-*",
+    "endgame-*",
+    "logs-auditd_manager.auditd-*",
+    "logs-crowdstrike.fdr*",
+    "logs-endpoint.events.process-*",
+    "logs-sentinel_one_cloud_funnel.*",
+]
+language = "eql"
+license = "Elastic License v2"
+name = "Linux Local Mailbox Data Access via File Utility"
+risk_score = 21
+rule_id = "a3b75daf-e884-4fa6-9448-d6cbb7920f7c"
+setup = """## Setup
+
+This rule requires process execution events with command-line arguments. Auditbeat and Auditd Manager deployments must
+enable execve auditing so process.args is populated.
+"""
+severity = "low"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Tactic: Collection",
+    "Tactic: Defense Evasion",
+    "Data Source: Elastic Endgame",
+    "Data Source: Elastic Defend",
+    "Data Source: Auditd Manager",
+    "Data Source: Crowdstrike",
+    "Data Source: SentinelOne",
+    "Rule Type: BBR",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "linux" and event.type == "start" and
+event.action in ("exec", "exec_event", "executed", "process_started", "ProcessRollup2", "start") and
+process.name in~ (
+  "awk", "cat", "cp", "dd", "grep", "head", "less", "more", "mv", "rm", "rsync", "scp", "sed", "shred", "tail",
+  "tar", "zip"
+) and
+(
+  process.args like ("/var/mail/*", "/var/spool/mail/*") or
+  (
+    process.name == "dd" and
+    process.args like (
+      "if=/var/mail/*", "if=/var/spool/mail/*",
+      "of=/var/mail/*", "of=/var/spool/mail/*"
+    )
+  )
+) and
+not (
+  process.args_count == 2 and
+  process.args like "/var/mail/.config/*"
+)
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+  [rule.threat.tactic]
+  name = "Collection"
+  id = "TA0009"
+  reference = "https://attack.mitre.org/tactics/TA0009/"
+
+  [[rule.threat.technique]]
+  name = "Email Collection"
+  id = "T1114"
+  reference = "https://attack.mitre.org/techniques/T1114/"
+
+    [[rule.threat.technique.subtechnique]]
+    name = "Local Email Collection"
+    id = "T1114.001"
+    reference = "https://attack.mitre.org/techniques/T1114/001/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+  [rule.threat.tactic]
+  name = "Defense Evasion"
+  id = "TA0005"
+  reference = "https://attack.mitre.org/tactics/TA0005/"
+
+  [[rule.threat.technique]]
+  name = "Indicator Removal"
+  id = "T1070"
+  reference = "https://attack.mitre.org/techniques/T1070/"
+
+    [[rule.threat.technique.subtechnique]]
+    name = "Clear Mailbox Data"
+    id = "T1070.008"
+    reference = "https://attack.mitre.org/techniques/T1070/008/"

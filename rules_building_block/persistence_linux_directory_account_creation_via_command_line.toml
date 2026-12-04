@@ -1,0 +1,78 @@
+[metadata]
+bypass_bbr_timing = true
+creation_date = "2026/12/01"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/04"
+
+[rule]
+author = ["Elastic"]
+building_block_type = "default"
+description = """
+Identifies Linux directory account creation commands executed through common LDAP, Samba, and Active Directory
+administration utilities. These commands are legitimate in directory administration but can provide useful persistence
+context when correlated with other suspicious activity.
+"""
+from = "now-9m"
+index = ["logs-endpoint.events.process-*"]
+language = "eql"
+license = "Elastic License v2"
+name = "Directory Account Creation via Linux Command Line"
+risk_score = 21
+rule_id = "7e0598c2-45f2-400c-a579-31146df6277d"
+severity = "low"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Tactic: Persistence",
+    "Data Source: Elastic Defend",
+    "Rule Type: BBR",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "linux" and
+  event.type == "start" and
+  event.action == "exec" and
+  (
+    (
+      process.name == "ldapmodify" and
+      (process.args == "-a" or process.args like ("ldapadd", "*/ldapadd"))
+    ) or
+    process.name == "ldapadd" or
+    (
+      process.name == "samba-tool" and
+      process.args == "user" and
+      process.args in ("add", "create")
+    ) or
+    (
+      process.name == "net" and
+      process.args in ("ads", "rpc") and
+      process.args == "user" and
+      process.args == "add"
+    ) or
+    (process.name == "adtool" and process.args == "useradd")
+  )
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+  [rule.threat.tactic]
+  name = "Persistence"
+  id = "TA0003"
+  reference = "https://attack.mitre.org/tactics/TA0003/"
+
+  [[rule.threat.technique]]
+  name = "Create Account"
+  id = "T1136"
+  reference = "https://attack.mitre.org/techniques/T1136/"
+
+    [[rule.threat.technique.subtechnique]]
+    name = "Domain Account"
+    id = "T1136.002"
+    reference = "https://attack.mitre.org/techniques/T1136/002/"

@@ -1,0 +1,121 @@
+[metadata]
+creation_date = "2026/12/02"
+integration = ["endpoint", "auditd_manager", "crowdstrike", "sentinel_one_cloud_funnel"]
+maturity = "production"
+updated_date = "2026/12/04"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies attempts to stop, disable, kill, or mask the systemd journal service on Linux. Adversaries may impair
+journald to reduce security visibility and prevent system activity from being recorded.
+"""
+from = "now-9m"
+index = [
+    "auditbeat-*",
+    "endgame-*",
+    "logs-auditd_manager.auditd-*",
+    "logs-crowdstrike.fdr*",
+    "logs-endpoint.events.process-*",
+    "logs-sentinel_one_cloud_funnel.*",
+]
+language = "eql"
+license = "Elastic License v2"
+name = "Linux Journald Service Disabled"
+note = """## Triage and analysis
+
+### Investigating Linux Journald Service Disabled
+
+The systemd journal records service, authentication, kernel, and application activity. Stopping or disabling
+systemd-journald can reduce visibility and prevent events from being recorded.
+
+### Possible investigation steps
+
+- Review `process.command_line`, `process.args`, and the process ancestry to determine who initiated the service change.
+- Confirm the current state of systemd-journald and inspect systemd service-management logs around the alert.
+- Identify preceding privilege escalation and subsequent log deletion, payload execution, or security-control tampering.
+- Determine whether the activity coincides with approved maintenance or system recovery.
+
+### False positive analysis
+
+- Administrators may restart journald while troubleshooting or changing logging configuration.
+- If recurring activity is approved, exclude the specific management executable and parent process rather than the
+  journald service arguments.
+
+### Response and remediation
+
+- Restart and re-enable systemd-journald if the change was unauthorized.
+- Preserve available logs and investigate the process tree and account responsible for the change.
+- Isolate the host if journald impairment accompanies other defense-evasion or destructive activity.
+"""
+references = [
+    "https://www.freedesktop.org/software/systemd/man/latest/systemd-journald.service.html",
+]
+risk_score = 47
+rule_id = "6837067a-91d2-40ed-ab8c-26bd426a9893"
+setup = """## Setup
+
+This rule requires process execution events with command-line arguments. Auditbeat and Auditd Manager deployments must
+enable execve auditing so process.args is populated.
+"""
+severity = "medium"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Tactic: Defense Evasion",
+    "Tactic: Impact",
+    "Data Source: Elastic Endgame",
+    "Data Source: Elastic Defend",
+    "Data Source: Auditd Manager",
+    "Data Source: Crowdstrike",
+    "Data Source: SentinelOne",
+    "Resources: Investigation Guide",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "linux" and event.type == "start" and
+event.action in ("exec", "exec_event", "executed", "process_started", "ProcessRollup2", "start") and
+(
+  (process.name == "systemctl" and process.args in ("stop", "disable", "kill", "mask")) or
+  (process.name == "service" and process.args == "stop") or
+  (process.name == "chkconfig" and process.args == "off") or
+  (process.name == "update-rc.d" and process.args in ("remove", "disable"))
+) and
+process.args in ("systemd-journald", "systemd-journald.service")
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+  [rule.threat.tactic]
+  name = "Defense Evasion"
+  id = "TA0005"
+  reference = "https://attack.mitre.org/tactics/TA0005/"
+
+  [[rule.threat.technique]]
+  name = "Impair Defenses"
+  id = "T1562"
+  reference = "https://attack.mitre.org/techniques/T1562/"
+
+    [[rule.threat.technique.subtechnique]]
+    name = "Disable or Modify Tools"
+    id = "T1562.001"
+    reference = "https://attack.mitre.org/techniques/T1562/001/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+  [rule.threat.tactic]
+  name = "Impact"
+  id = "TA0040"
+  reference = "https://attack.mitre.org/tactics/TA0040/"
+
+  [[rule.threat.technique]]
+  name = "Service Stop"
+  id = "T1489"
+  reference = "https://attack.mitre.org/techniques/T1489/"
