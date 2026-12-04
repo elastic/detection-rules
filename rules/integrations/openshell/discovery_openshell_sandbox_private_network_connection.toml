@@ -1,20 +1,21 @@
 [metadata]
-creation_date = "2026/11/24"
+creation_date = "2026/12/04"
 integration = ["openshell"]
 maturity = "production"
 min_stack_comments = "The NVIDIA OpenShell integration requires Elastic Stack 9.4.0 or later."
 min_stack_version = "9.4.0"
-updated_date = "2026/11/24"
+updated_date = "2026/12/04"
 
 [rule]
 author = ["Elastic"]
 description = """
 Identifies a network connection attempt from an OpenShell sandbox to a private, link-local, or loopback address (RFC
-1918, 169.254.0.0/16, 127.0.0.0/8, fc00::/7). OpenShell sandboxes are designed to reach approved external endpoints
-only, so a sandboxed agent addressing internal infrastructure indicates reconnaissance of the host network, an attempt
-to pivot to adjacent services such as the container runtime, gateway, or other sandboxes, or a prompt-injected agent
-following attacker instructions. OpenShell's own synthetic 198.18.0.0/15 range used for policy-resolved destinations is
-excluded. Cloud metadata-service destinations are also excluded because a dedicated higher-confidence rule covers them.
+1918, 169.254.0.0/16, 127.0.0.0/8, fc00::/7, fe80::/10, or ::1). OpenShell sandboxes are designed to reach approved
+external endpoints only, so a sandboxed agent addressing internal infrastructure indicates reconnaissance of the host
+network, an attempt to pivot to adjacent services such as the container runtime, gateway, or other sandboxes, or a
+prompt-injected agent following attacker instructions. OpenShell's own synthetic 198.18.0.0/15 range used for
+policy-resolved destinations is excluded. Cloud metadata-service destinations are also excluded because a dedicated
+higher-confidence rule covers them.
 """
 false_positives = [
     """
@@ -25,9 +26,8 @@ false_positives = [
     """,
 ]
 from = "now-9m"
-index = ["logs-openshell.ocsf-*"]
 interval = "5m"
-language = "kuery"
+language = "esql"
 license = "Elastic License v2"
 name = "OpenShell Sandbox Connection to Private Network Address"
 note = """## Triage and analysis
@@ -69,7 +69,7 @@ the gateway, or other workloads, or attempting to move laterally after being com
 
 This rule requires OpenShell Sandbox Supervisor OCSF audit events collected with the NVIDIA OpenShell integration.
 Enable `ocsf_json_enabled` in the OpenShell settings (globally or per sandbox) so the supervisor writes OCSF JSONL to
-`/var/log/openshell-ocsf.YYYY-MM-DD.log`, make that directory readable by Elastic Agent (for example by mounting the
+`/var/log/openshell-ocsf.YYYY-MM-DD.jsonl`, make that directory readable by Elastic Agent (for example by mounting the
 sandbox `/var/log` on a volume shared with the agent), and add the integration to the agent policy with **Paths** set to
 the mounted location. The integration's ingest pipeline normalizes the OCSF records to ECS, populating `observer.product`,
 `event.*`, `destination.*`, `process.*`, `container.*`, `http.*`, `url.*`, and `rule.*` in the `logs-openshell.ocsf-*`
@@ -90,20 +90,33 @@ tags = [
     "Use Case: Threat Detection",
     "Tactic: Discovery",
     "Tactic: Lateral Movement",
-    "Rule Type: Custom Query (KQL)",
+    "Rule Type: ES|QL",
     "Resources: Investigation Guide",
 ]
 timestamp_override = "event.ingested"
-type = "query"
+type = "esql"
 
 query = '''
-data_stream.dataset : "openshell.ocsf" and event.category : "network" and network.direction : "egress" and
-  event.code : "4001" and event.type : "connection" and event.action : ("allowed" or "denied") and
-  destination.ip : (
-    not ("169.254.169.254" or "169.254.170.2" or "fd00:ec2::254") and
-    ("10.0.0.0/8" or "127.0.0.0/8" or "169.254.0.0/16" or "172.16.0.0/12" or "192.168.0.0/16" or "fc00::/7" or "fe80::/10" or "::1/128") and
-    not "198.18.0.0/15"
+FROM logs-openshell.ocsf-* METADATA _id, _version, _index
+| WHERE data_stream.dataset == "openshell.ocsf"
+  AND MV_CONTAINS(event.category, "network")
+  AND network.direction == "egress"
+  AND event.code == "4001"
+  AND MV_CONTAINS(event.type, "connection")
+  AND event.action IN ("allowed", "denied")
+  AND CIDR_MATCH(
+    destination.ip,
+    "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+    "192.168.0.0/16", "fc00::/7", "fe80::/10", "::1/128"
   )
+  AND NOT CIDR_MATCH(
+    destination.ip,
+    "169.254.169.254/32", "169.254.170.2/32", "169.254.170.23/32",
+    "fd00:ec2::254/128", "fd00:ec2::23/128", "198.18.0.0/15"
+  )
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.action, event.outcome, event.reason,
+    event.severity, container.name, container.id, process.name, process.executable, process.command_line,
+    process.parent.executable, destination.ip, destination.domain, destination.port, rule.name, message
 '''
 
 
@@ -138,9 +151,9 @@ version = "2026.08"
 framework = "MITRE ATLAS"
 
 [rule.threat_mappings.threat.tactic]
-id = "AML.TA0005"
-name = "Execution"
-reference = "https://atlas.mitre.org/tactics/AML.TA0005/"
+id = "AML.TA0008"
+name = "Discovery"
+reference = "https://atlas.mitre.org/tactics/AML.TA0008/"
 
 [rule.investigation_fields]
 field_names = [

@@ -1,10 +1,10 @@
 [metadata]
-creation_date = "2026/11/24"
+creation_date = "2026/12/04"
 integration = ["openshell"]
 maturity = "production"
 min_stack_comments = "The NVIDIA OpenShell integration requires Elastic Stack 9.4.0 or later."
 min_stack_version = "9.4.0"
-updated_date = "2026/11/24"
+updated_date = "2026/12/04"
 
 [rule]
 author = ["Elastic"]
@@ -20,9 +20,8 @@ false_positives = [
     """,
 ]
 from = "now-9m"
-index = ["logs-openshell.ocsf-*"]
 interval = "5m"
-language = "kuery"
+language = "esql"
 license = "Elastic License v2"
 name = "OpenShell High-Risk Security Finding"
 note = """## Triage and analysis
@@ -60,8 +59,8 @@ finding types, while excluding the HTTP authority mismatch covered by a dedicate
 ## Setup
 
 This rule requires OpenShell Sandbox Supervisor OCSF audit events collected with the NVIDIA OpenShell integration.
-Enable `ocsf_json_enabled` in OpenShell, make the OCSF JSONL path readable by Elastic Agent, and configure the
-integration to collect that path into the `logs-openshell.ocsf-*` data stream.
+Enable `ocsf_json_enabled` in OpenShell, make `/var/log/openshell-ocsf.YYYY-MM-DD.jsonl` readable by Elastic Agent, and
+configure the integration to collect that path into the `logs-openshell.ocsf-*` data stream.
 """
 references = [
     "https://docs.nvidia.com/openshell/observability/logging",
@@ -77,16 +76,30 @@ tags = [
     "Data Source: OpenShell",
     "Use Case: Threat Detection",
     "Tactic: Defense Evasion",
-    "Rule Type: Custom Query (KQL)",
+    "Rule Type: ES|QL",
     "Resources: Investigation Guide",
 ]
 timestamp_override = "event.ingested"
-type = "query"
+type = "esql"
 
 query = '''
-data_stream.dataset : "openshell.ocsf" and event.code : "2004" and event.kind : "alert" and
-  (openshell.ocsf.risk_level : ("High" or "Critical") or event.severity >= 4) and
-  not rule.id : "openshell.http.request_authority_mismatch"
+FROM logs-openshell.ocsf-* METADATA _id, _version, _index
+| WHERE data_stream.dataset == "openshell.ocsf"
+  AND event.code == "2004"
+  AND event.kind == "alert"
+  AND (
+    openshell.ocsf.risk_level IN ("High", "Critical")
+    OR event.severity >= 4
+  )
+  AND (
+    rule.id IS NULL
+    OR rule.id != "openshell.http.request_authority_mismatch"
+  )
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.action, event.outcome, event.reason,
+    event.severity, container.name, container.id, process.name, process.executable, process.command_line,
+    destination.domain, destination.ip, destination.port, rule.id, rule.name, rule.description,
+    openshell.ocsf.confidence, openshell.ocsf.risk_level, openshell.ocsf.evidences,
+    openshell.ocsf.remediation.desc, message
 '''
 
 

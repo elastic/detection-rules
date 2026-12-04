@@ -1,10 +1,10 @@
 [metadata]
-creation_date = "2026/11/24"
+creation_date = "2026/12/04"
 integration = ["openshell"]
 maturity = "production"
 min_stack_comments = "The NVIDIA OpenShell integration requires Elastic Stack 9.4.0 or later."
 min_stack_version = "9.4.0"
-updated_date = "2026/11/24"
+updated_date = "2026/12/04"
 
 [rule]
 author = ["Elastic"]
@@ -23,9 +23,8 @@ false_positives = [
     """,
 ]
 from = "now-6m"
-index = ["logs-openshell.ocsf-*"]
 interval = "5m"
-language = "kuery"
+language = "esql"
 license = "Elastic License v2"
 name = "OpenShell Sandbox Denied Connection Burst"
 note = """## Triage and analysis
@@ -33,7 +32,7 @@ note = """## Triage and analysis
 ### Investigating OpenShell Sandbox Denied Connection Burst
 
 The OpenShell Sandbox Supervisor denies any outbound connection that is not permitted by the sandbox's network policy and
-logs each denial as an OCSF network activity event with `event.action: denied`. This threshold rule groups denials by
+logs each denial as an OCSF network activity event with `event.action: denied`. This ES|QL rule groups denials by
 `container.id` and alerts when a single sandbox accumulates at least 25 denied connections spanning at least 10 distinct
 destination hostnames within the rule window. The breadth of hostnames is the signal: an agent probing many hosts is
 mapping the boundary of its policy, which commonly precedes an attempt to find an open egress path for data theft or
@@ -66,7 +65,7 @@ remote control.
 
 This rule requires OpenShell Sandbox Supervisor OCSF audit events collected with the NVIDIA OpenShell integration.
 Enable `ocsf_json_enabled` in the OpenShell settings (globally or per sandbox) so the supervisor writes OCSF JSONL to
-`/var/log/openshell-ocsf.YYYY-MM-DD.log`, make that directory readable by Elastic Agent (for example by mounting the
+`/var/log/openshell-ocsf.YYYY-MM-DD.jsonl`, make that directory readable by Elastic Agent (for example by mounting the
 sandbox `/var/log` on a volume shared with the agent), and add the integration to the agent policy with **Paths** set to
 the mounted location. The integration's ingest pipeline normalizes the OCSF records to ECS, populating `observer.product`,
 `event.*`, `destination.*`, `process.*`, `container.*`, `http.*`, `url.*`, and `rule.*` in the `logs-openshell.ocsf-*`
@@ -86,15 +85,34 @@ tags = [
     "Data Source: OpenShell",
     "Use Case: Threat Detection",
     "Tactic: Discovery",
-    "Rule Type: Threshold",
+    "Rule Type: ES|QL",
     "Resources: Investigation Guide",
 ]
 timestamp_override = "event.ingested"
-type = "threshold"
+type = "esql"
 
 query = '''
-data_stream.dataset : "openshell.ocsf" and event.category : "network" and network.direction : "egress" and
-  event.code : "4001" and event.type : "connection" and event.action : "denied" and destination.domain : *
+FROM logs-openshell.ocsf-*
+| WHERE data_stream.dataset == "openshell.ocsf"
+  AND MV_CONTAINS(event.category, "network")
+  AND network.direction == "egress"
+  AND event.code == "4001"
+  AND MV_CONTAINS(event.type, "connection")
+  AND event.action == "denied"
+  AND destination.domain IS NOT NULL
+| STATS
+    Esql.denied_connection_count = COUNT(*),
+    Esql.unique_destination_domains = COUNT_DISTINCT(destination.domain),
+    Esql.container_names = VALUES(container.name),
+    Esql.destination_domains = VALUES(destination.domain),
+    Esql.destination_ips = VALUES(destination.ip),
+    Esql.destination_ports = VALUES(destination.port),
+    Esql.process_executables = VALUES(process.executable),
+    Esql.event_reasons = VALUES(event.reason)
+  BY container.id
+| WHERE Esql.denied_connection_count >= 25
+  AND Esql.unique_destination_domains >= 10
+| KEEP container.id, Esql.*
 '''
 
 
@@ -117,9 +135,9 @@ version = "2026.08"
 framework = "MITRE ATLAS"
 
 [rule.threat_mappings.threat.tactic]
-id = "AML.TA0005"
-name = "Execution"
-reference = "https://atlas.mitre.org/tactics/AML.TA0005/"
+id = "AML.TA0008"
+name = "Discovery"
+reference = "https://atlas.mitre.org/tactics/AML.TA0008/"
 
 [rule.investigation_fields]
 field_names = [
@@ -138,12 +156,4 @@ field_names = [
     "destination.port",
     "rule.name",
 ]
-
-[rule.threshold]
-field = ["container.id"]
-value = 25
-[[rule.threshold.cardinality]]
-field = "destination.domain"
-value = 10
-
 
