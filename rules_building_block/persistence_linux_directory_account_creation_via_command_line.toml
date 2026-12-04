@@ -3,7 +3,7 @@ bypass_bbr_timing = true
 creation_date = "2026/12/01"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/12/01"
+updated_date = "2026/12/04"
 
 [rule]
 author = ["Elastic"]
@@ -39,8 +39,11 @@ process where host.os.type == "linux" and
   event.type == "start" and
   event.action == "exec" and
   (
-    (process.name == "ldapmodify" and process.args in ("ldapadd", "-a")) or
-    (process.name == "ldapadd" and process.args == "ldapadd") or
+    (
+      process.name == "ldapmodify" and
+      (process.args == "-a" or process.args like ("ldapadd", "*/ldapadd"))
+    ) or
+    process.name == "ldapadd" or
     (
       process.name == "samba-tool" and
       process.args == "user" and

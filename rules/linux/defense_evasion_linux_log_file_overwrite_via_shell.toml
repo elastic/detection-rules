@@ -2,7 +2,7 @@
 creation_date = "2026/12/02"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/12/03"
+updated_date = "2026/12/04"
 
 [rule]
 author = ["Elastic"]
@@ -15,6 +15,33 @@ index = ["logs-endpoint.events.process-*"]
 language = "eql"
 license = "Elastic License v2"
 name = "Linux System Log Overwrite via Shell or Utility"
+note = """## Triage and analysis
+
+### Investigating Linux System Log Overwrite via Shell or Utility
+
+Overwriting or truncating authentication and system logs can remove evidence of malicious activity. This rule detects
+single shell overwrite redirections and direct use of truncate or tee against common Linux log files.
+
+### Possible investigation steps
+
+- Review `process.command_line`, `process.args`, and the process ancestry to identify the target log and initiating user.
+- Determine whether the command followed privilege escalation, suspicious authentication, payload execution, or
+  security-control tampering.
+- Inspect the target log, journald, and centralized log copies to establish what data was removed.
+- Search for the same command line and initiating executable on other hosts.
+
+### False positive analysis
+
+- Approved log maintenance, recovery scripts, or test automation may intentionally reset a log.
+- Exclude only a verified maintenance executable together with its parent or target path; do not exclude the log path
+  globally.
+
+### Response and remediation
+
+- Preserve centralized and journal copies of the affected logs.
+- Isolate the host if the overwrite was unauthorized or associated with other malicious activity.
+- Investigate the initiating account and process tree, then restore logging and rotate affected credentials if needed.
+"""
 risk_score = 21
 rule_id = "c2e3e981-6908-4d7d-949a-4fb008df31a3"
 severity = "low"
@@ -24,6 +51,7 @@ tags = [
     "Use Case: Threat Detection",
     "Tactic: Defense Evasion",
     "Data Source: Elastic Defend",
+    "Resources: Investigation Guide",
     "Rule Type: Event Correlation (EQL)",
     "Platform: Linux",
 ]
@@ -35,10 +63,7 @@ process where host.os.type == "linux" and event.type == "start" and event.action
   (
     process.name in ("bash", "dash", "ash", "sh", "tcsh", "csh", "zsh", "ksh", "fish", "mksh") and
     process.args == "-c" and
-    process.command_line like (
-      "*>*/var/log/auth.log*", "*>*/var/log/secure*", "*>*/var/log/syslog*", "*>*/var/log/messages*"
-    ) and
-    not process.command_line like "*>>*"
+    process.command_line regex """.*[^>]>[ ]*/var/log/(auth\.log|secure|syslog|messages)([^A-Za-z0-9_.-].*)?"""
   ) or
   (
     process.name == "truncate" and

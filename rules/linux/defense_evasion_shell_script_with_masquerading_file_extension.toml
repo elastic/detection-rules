@@ -2,7 +2,7 @@
 creation_date = "2026/12/02"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/12/02"
+updated_date = "2026/12/04"
 
 [rule]
 author = ["Elastic"]
@@ -15,6 +15,32 @@ index = ["logs-endpoint.events.process-*"]
 language = "eql"
 license = "Elastic License v2"
 name = "Shell Script with a Masquerading File Extension"
+note = """## Triage and analysis
+
+### Investigating Shell Script with a Masquerading File Extension
+
+Scripts named with image, media, document, or spreadsheet extensions may be intended to mislead users and analysts
+about their actual content. This rule detects a shell directly executing such a file.
+
+### Possible investigation steps
+
+- Review `process.args`, `process.command_line`, and the process ancestry to identify the disguised file and its origin.
+- Examine the file content, hash, permissions, owner, and creation or download events.
+- Determine whether the file arrived through email, a browser, a collaboration application, or an archive.
+- Look for subsequent persistence, credential access, network connections, or additional payload execution.
+
+### False positive analysis
+
+- Security testing, demonstrations, or unusual development workflows may intentionally execute scripts with misleading
+  extensions.
+- Exclude only a verified file path together with its trusted parent process.
+
+### Response and remediation
+
+- Quarantine the file and isolate the host if execution was unauthorized.
+- Investigate the delivery mechanism and process tree and search for the file hash across the environment.
+- Remove related persistence and reset credentials accessed by the script.
+"""
 risk_score = 47
 rule_id = "b432bc15-997c-4b52-98dc-f306dbcd1d49"
 severity = "medium"
@@ -24,6 +50,7 @@ tags = [
     "Use Case: Threat Detection",
     "Tactic: Defense Evasion",
     "Data Source: Elastic Defend",
+    "Resources: Investigation Guide",
     "Rule Type: Event Correlation (EQL)",
     "Platform: Linux",
 ]

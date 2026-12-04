@@ -2,7 +2,7 @@
 creation_date = "2026/12/02"
 integration = ["endpoint", "auditd_manager", "crowdstrike", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/12/02"
+updated_date = "2026/12/04"
 
 [rule]
 author = ["Elastic"]
@@ -16,14 +16,39 @@ index = [
     "endgame-*",
     "logs-auditd_manager.auditd-*",
     "logs-crowdstrike.fdr*",
-    "logs-endpoint.events.process*",
+    "logs-endpoint.events.process-*",
     "logs-sentinel_one_cloud_funnel.*",
 ]
 language = "eql"
 license = "Elastic License v2"
 name = "Linux Journald Service Disabled"
+note = """## Triage and analysis
+
+### Investigating Linux Journald Service Disabled
+
+The systemd journal records service, authentication, kernel, and application activity. Stopping or disabling
+systemd-journald can reduce visibility and prevent events from being recorded.
+
+### Possible investigation steps
+
+- Review `process.command_line`, `process.args`, and the process ancestry to determine who initiated the service change.
+- Confirm the current state of systemd-journald and inspect systemd service-management logs around the alert.
+- Identify preceding privilege escalation and subsequent log deletion, payload execution, or security-control tampering.
+- Determine whether the activity coincides with approved maintenance or system recovery.
+
+### False positive analysis
+
+- Administrators may restart journald while troubleshooting or changing logging configuration.
+- If recurring activity is approved, exclude the specific management executable and parent process rather than the
+  journald service arguments.
+
+### Response and remediation
+
+- Restart and re-enable systemd-journald if the change was unauthorized.
+- Preserve available logs and investigate the process tree and account responsible for the change.
+- Isolate the host if journald impairment accompanies other defense-evasion or destructive activity.
+"""
 references = [
-    "https://attack.mitre.org/techniques/T1562/001/",
     "https://www.freedesktop.org/software/systemd/man/latest/systemd-journald.service.html",
 ]
 risk_score = 47
@@ -45,6 +70,7 @@ tags = [
     "Data Source: Auditd Manager",
     "Data Source: Crowdstrike",
     "Data Source: SentinelOne",
+    "Resources: Investigation Guide",
     "Rule Type: Event Correlation (EQL)",
     "Platform: Linux",
 ]
@@ -53,7 +79,7 @@ type = "eql"
 
 query = '''
 process where host.os.type == "linux" and event.type == "start" and
-event.action in ("exec", "exec_event", "executed", "ProcessRollup2", "start") and
+event.action in ("exec", "exec_event", "executed", "process_started", "ProcessRollup2", "start") and
 (
   (process.name == "systemctl" and process.args in ("stop", "disable", "kill", "mask")) or
   (process.name == "service" and process.args == "stop") or

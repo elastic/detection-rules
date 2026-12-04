@@ -2,7 +2,7 @@
 creation_date = "2026/12/02"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/12/03"
+updated_date = "2026/12/04"
 
 [rule]
 author = ["Elastic"]
@@ -15,6 +15,34 @@ index = ["logs-endpoint.events.file-*", "logs-endpoint.events.process-*"]
 language = "eql"
 license = "Elastic License v2"
 name = "Linux UFW Configuration File Modification"
+note = """## Triage and analysis
+
+### Investigating Linux UFW Configuration File Modification
+
+UFW configuration files control firewall defaults, persistent rules, and kernel networking settings. Unauthorized
+changes can weaken host protections or permit unwanted network access. The rule uses both file telemetry and process
+commands because successful writes do not always produce a corresponding file event.
+
+### Possible investigation steps
+
+- Review the affected `file.path` or `process.command_line` and identify the setting or rule that changed.
+- Inspect the responsible process, parent process, user, and any preceding privilege escalation.
+- Compare the current UFW configuration with an approved baseline and review package-management activity.
+- Look for subsequent inbound connections, new listeners, or security-control tampering.
+
+### False positive analysis
+
+- Administrators and configuration-management systems may update UFW files during approved firewall changes.
+- Package installation may replace these files. The rule excludes direct writes by dpkg but retains other writers for
+  investigation.
+- Scope any additional exclusions to a verified process and parent or to a specific managed file.
+
+### Response and remediation
+
+- Restore the approved UFW configuration and reload the firewall.
+- Isolate the host if the change enabled unauthorized access or accompanied other malicious activity.
+- Investigate the initiating account and process tree and search for the same modification across the environment.
+"""
 references = [
     "https://manpages.ubuntu.com/manpages/latest/en/man8/ufw-framework.8.html",
 ]
@@ -27,6 +55,7 @@ tags = [
     "Use Case: Threat Detection",
     "Tactic: Defense Evasion",
     "Data Source: Elastic Defend",
+    "Resources: Investigation Guide",
     "Rule Type: Event Correlation (EQL)",
     "Platform: Linux",
 ]
@@ -41,7 +70,8 @@ any where host.os.type == "linux" and
     file.path in (
       "/etc/default/ufw", "/etc/ufw/ufw.conf", "/etc/ufw/sysctl.conf",
       "/etc/ufw/user.rules", "/etc/ufw/user6.rules"
-    )
+    ) and
+    not ?process.executable == "/usr/bin/dpkg"
   ) or
   (
     event.category == "process" and event.type == "start" and event.action == "exec" and

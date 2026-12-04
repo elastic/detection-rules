@@ -3,7 +3,7 @@ bypass_bbr_timing = true
 creation_date = "2026/12/02"
 integration = ["endpoint", "auditd_manager", "crowdstrike", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/12/02"
+updated_date = "2026/12/04"
 
 [rule]
 author = ["Elastic"]
@@ -19,7 +19,7 @@ index = [
     "endgame-*",
     "logs-auditd_manager.auditd-*",
     "logs-crowdstrike.fdr*",
-    "logs-endpoint.events.process*",
+    "logs-endpoint.events.process-*",
     "logs-sentinel_one_cloud_funnel.*",
 ]
 language = "eql"
@@ -53,13 +53,25 @@ type = "eql"
 
 query = '''
 process where host.os.type == "linux" and event.type == "start" and
-event.action in ("exec", "exec_event", "executed", "ProcessRollup2", "start") and
+event.action in ("exec", "exec_event", "executed", "process_started", "ProcessRollup2", "start") and
 process.name in~ (
   "awk", "cat", "cp", "dd", "grep", "head", "less", "more", "mv", "rm", "rsync", "scp", "sed", "shred", "tail",
   "tar", "zip"
 ) and
-process.args like ("/var/mail/*", "/var/spool/mail/*") and
-not process.args like "/var/mail/.config/*"
+(
+  process.args like ("/var/mail/*", "/var/spool/mail/*") or
+  (
+    process.name == "dd" and
+    process.args like (
+      "if=/var/mail/*", "if=/var/spool/mail/*",
+      "of=/var/mail/*", "of=/var/spool/mail/*"
+    )
+  )
+) and
+not (
+  process.args_count == 2 and
+  process.args like "/var/mail/.config/*"
+)
 '''
 
 [[rule.threat]]

@@ -2,7 +2,7 @@
 creation_date = "2026/12/02"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/12/02"
+updated_date = "2026/12/04"
 
 [rule]
 author = ["Elastic"]
@@ -15,6 +15,31 @@ index = ["logs-endpoint.events.process-*"]
 language = "eql"
 license = "Elastic License v2"
 name = "Manual Loading of a Chromium Extension on Linux"
+note = """## Triage and analysis
+
+### Investigating Manual Loading of a Chromium Extension on Linux
+
+Chromium-based browsers can load unpacked extensions from local directories through the load-extension switch.
+Adversaries may use an extension for persistence or to access browser cookies, tokens, and browsing activity.
+
+### Possible investigation steps
+
+- Review `process.args` and `process.command_line` to identify the extension directory and browser profile.
+- Inspect the extension manifest, scripts, permissions, origin, hash, owner, and creation time.
+- Determine whether the browser was launched by a user, development tool, test harness, or unexpected process.
+- Look for browser credential access, outbound network connections, or persistence related to the extension.
+
+### False positive analysis
+
+- Developers and browser-testing frameworks may legitimately load unpacked extensions.
+- Exclude only a verified extension directory together with its trusted launching process or user context.
+
+### Response and remediation
+
+- Remove the extension and terminate the browser session if the loading was unauthorized.
+- Preserve and analyze the extension files and search for their hashes across the environment.
+- Revoke exposed browser sessions or tokens and investigate the delivery and launching process.
+"""
 references = [
     "https://developer.chrome.com/docs/extensions/get-started/tutorial/hello-world#load-unpacked",
 ]
@@ -28,6 +53,7 @@ tags = [
     "Tactic: Persistence",
     "Data Source: Elastic Defend",
     "Threat: Browser Extension Abuse",
+    "Resources: Investigation Guide",
     "Rule Type: Event Correlation (EQL)",
     "Platform: Linux",
 ]
@@ -40,7 +66,7 @@ process.name in (
   "brave", "brave-browser", "chrome", "chromium", "chromium-browser", "google-chrome", "google-chrome-stable",
   "microsoft-edge", "microsoft-edge-stable", "msedge", "opera", "opera-beta", "opera-developer", "vivaldi",
   "vivaldi-bin", "vivaldi-stable"
-) and process.args like "--load-extension=/*"
+) and process.args like "--load-extension=*"
 '''
 
 [[rule.threat]]

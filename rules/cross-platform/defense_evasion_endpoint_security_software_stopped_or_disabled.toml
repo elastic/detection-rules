@@ -2,7 +2,7 @@
 creation_date = "2026/11/10"
 integration = ["endpoint", "auditd_manager", "crowdstrike", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/12/03"
+updated_date = "2026/12/04"
 
 [rule]
 author = ["Elastic"]
@@ -52,8 +52,9 @@ Microsoft Defender, CrowdStrike, or SentinelOne commands that disable protection
 - Vendor uninstallers, upgrade scripts, package scripts, and administrators performing approved maintenance may
   legitimately stop or unload security software. If a recurring executable is confirmed, exclude its full path rather
   than the product service or label.
-- A code-signed, trusted application under `/Applications` or `/Library/PrivilegedHelperTools` that invokes `launchctl` or a vendor utility directly is excluded. Unsigned or untrusted binaries in that folder still match. A shell or Terminal session is not excluded, because the parent in that case is the shell rather than the application.
-- MDM and RMM agents (Jamf, Kandji, Mosyle, Intune, JumpCloud, Addigy, NinjaOne) performing managed removals are excluded; add other management agents in use in your environment by their full executable path.
+- A code-signed, trusted helper under `/Library/PrivilegedHelperTools` is excluded. A shell or Terminal session is not excluded, because an interactive shell is also a common attacker path.
+- MDM and RMM agents from Jamf, Mosyle, Intune, and NinjaOne performing managed removals are excluded; add other
+  management agents in use in your environment by their full executable path.
 - Administrators manually removing a decommissioned product from a terminal will trigger the rule. Treat these as true-positive-benign and close with a note rather than excluding Terminal, since an interactive shell is also the most common attacker path.
 
 ### Response and remediation
@@ -142,12 +143,15 @@ event.action in ("exec", "exec_event", "executed", "process_started", "ProcessRo
   ) or
   (
     (
-      process.name in (
-        "mdatp", "sudo", "bash", "dash", "ash", "sh", "tcsh", "csh", "zsh", "ksh", "mksh", "fish"
-      ) or
-      (process.name == "busybox" and process.args in ("sh", "ash"))
+      process.name == "mdatp" or
+      (
+        (
+          process.name in ("sudo", "bash", "dash", "ash", "sh", "tcsh", "csh", "zsh", "ksh", "mksh", "fish") or
+          (process.name == "busybox" and process.args in ("sh", "ash"))
+        ) and
+        process.args in ("mdatp", "/usr/local/bin/mdatp", "/usr/bin/mdatp", "/opt/microsoft/mdatp/bin/mdatp")
+      )
     ) and
-    process.args in ("mdatp", "/usr/local/bin/mdatp", "/usr/bin/mdatp", "/opt/microsoft/mdatp/bin/mdatp") and
     process.args == "config" and
     (
       (
@@ -187,13 +191,18 @@ event.action in ("exec", "exec_event", "executed", "process_started", "ProcessRo
       ) or
       (process.name == "falconctl" and process.args in ("unload", "uninstall")) or
       (process.name == "sentinelctl" and process.args in ("unload", "unprotect", "uninstall"))
-    ) and
-    not (
+    )
+  )
+) and
+not (
+  host.os.type == "macos" and
+  (
+    (
       ?process.parent.executable like~ "/Library/PrivilegedHelperTools/*" and
       ?process.parent.code_signature.trusted == true
-    ) and
-    not ?process.parent.executable like~ "/usr/local/jamf/bin/jamf" and
-    not ?process.Ext.effective_parent.executable like~ (
+    ) or
+    ?process.parent.executable like~ "/usr/local/jamf/bin/jamf" or
+    ?process.Ext.effective_parent.executable like~ (
       "/usr/local/jamf/bin/jamf",
       "/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfManagementService.app/Contents/MacOS/JamfManagementService",
       "/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfDaemon.app/Contents/MacOS/JamfDaemon",
