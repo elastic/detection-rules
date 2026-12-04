@@ -1,0 +1,159 @@
+[metadata]
+creation_date = "2026/12/03"
+integration = ["aws"]
+maturity = "production"
+updated_date = "2026/12/03"
+min_stack_comments = "Changing min stack to 9.3.0, the latest minimum supported version for 9.X releases."
+min_stack_version = "9.3.0"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies an inline policy added to an IAM role via PutRolePolicy by a user or role that has not been observed doing
+so in this account in the past 7 days. An inline policy embedded directly on a role grants its permissions to anyone
+who can assume that role. Adversaries can abuse this to escalate privileges by embedding a permissive policy on a role
+they can assume (directly or via AssumeRole), including service-execution roles such as Lambda, EC2, or Glue roles,
+without attaching a well-known managed policy such as AdministratorAccess that might draw more attention. This is a New
+Terms rule that uses the "cloud.account.id" and "user.name" fields to check if the combination of the actor identity
+and the PutRolePolicy action has not been seen before.
+"""
+false_positives = [
+    """
+    Identity and platform teams and infrastructure-as-code pipelines occasionally manage role inline policies as part
+    of normal access governance. A user or role performing this action for the first time in the last 7 days may
+    simply be a new administrator or a new automation identity. Verify the principal in
+    `aws.cloudtrail.user_identity.arn`, the targeted role, and the policy document against approved change records.
+    Known administration roles and deployment automation can be excluded after validation.
+    """,
+]
+from = "now-6m"
+index = ["logs-aws.cloudtrail-*"]
+language = "kuery"
+license = "Elastic License v2"
+name = "AWS IAM Inline Policy Added to a Role"
+note = """## Triage and analysis
+
+### Investigating AWS IAM Inline Policy Added to a Role
+
+`PutRolePolicy` embeds an inline permissions policy directly on an IAM role. Because the policy applies to anyone who
+can assume the role, this is an effective way to broadly grant permissions — and, for an adversary, to escalate
+privileges by embedding a permissive policy on a role they already have access to (including service-execution roles),
+or to persist while drawing less attention than attaching a well-known managed policy such as `AdministratorAccess`.
+
+### Possible investigation steps
+
+- Identify the actor in `aws.cloudtrail.user_identity.arn`, `aws.cloudtrail.user_identity.type`, and `aws.cloudtrail.user_identity.session_context.session_issuer.arn`, and review `source.ip` / `user_agent.original` to determine how the change was made.
+- Inspect `aws.cloudtrail.request_parameters` for the targeted `roleName`, the `policyName`, and the `policyDocument` to assess what permissions were granted (look for broad `Action`/`Resource` of `*`, IAM, or data-access permissions).
+- Determine who or what can assume the targeted role (its trust policy) and whether the caller is among them.
+- Confirm whether the change aligns with an approved access request, onboarding, or deployment.
+- Correlate with recent activity by the same principal, such as `AssumeRole`, `UpdateAssumeRolePolicy`, or other IAM modifications that may form an escalation chain.
+
+### False positive analysis
+
+- Approved access governance and infrastructure-as-code may add role inline policies. Confirm the change is expected and exclude known administration roles or automation on `aws.cloudtrail.user_identity.arn` after validation.
+
+### Response and remediation
+
+- If the change is unauthorized, remove the inline policy from the role (`DeleteRolePolicy`) and review all activity performed under the role while the policy was in place.
+- Rotate or restrict credentials for the principal if compromise is suspected, and constrain `iam:PutRolePolicy` to a small set of trusted administrators.
+"""
+references = [
+    "https://docs.aws.amazon.com/IAM/latest/UserGuide/access_policies_managed-vs-inline.html",
+    "https://docs.aws.amazon.com/IAM/latest/APIReference/API_PutRolePolicy.html",
+    "https://rhinosecuritylabs.com/aws/aws-privilege-escalation-methods-mitigation/",
+]
+risk_score = 47
+rule_id = "dbb205f1-2dfa-4e8b-9dfc-bd955b2aeffe"
+severity = "medium"
+tags = [
+    "Domain: Cloud",
+    "Domain: Identity",
+    "Data Source: AWS",
+    "Data Source: Amazon Web Services",
+    "Data Source: AWS IAM",
+    "Use Case: Threat Detection",
+    "Tactic: Privilege Escalation",
+    "Tactic: Persistence",
+    "Resources: Investigation Guide",
+    "Rule Type: New Terms",
+    "Platform: AWS",
+    "Data Source: AWS CloudTrail",
+    "Service: AWS IAM",
+]
+timestamp_override = "event.ingested"
+type = "new_terms"
+
+query = '''
+data_stream.dataset: "aws.cloudtrail"
+    and event.provider: "iam.amazonaws.com"
+    and event.action: "PutRolePolicy"
+    and event.outcome: "success"
+    and not aws.cloudtrail.user_identity.type: "AWSService"
+    and not aws.cloudtrail.user_identity.invoked_by: ("cloudformation.amazonaws.com" or "servicecatalog.amazonaws.com")
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+[[rule.threat.technique.subtechnique]]
+id = "T1098.003"
+name = "Additional Cloud Roles"
+reference = "https://attack.mitre.org/techniques/T1098/003/"
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+[[rule.threat.technique.subtechnique]]
+id = "T1098.003"
+name = "Additional Cloud Roles"
+reference = "https://attack.mitre.org/techniques/T1098/003/"
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
+
+[rule.alert_suppression]
+group_by = ["cloud.account.id", "user.name"]
+missing_fields_strategy = "suppress"
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 24
+
+[rule.investigation_fields]
+field_names = [
+    "@timestamp",
+    "user.name",
+    "user_agent.original",
+    "source.ip",
+    "aws.cloudtrail.user_identity.arn",
+    "aws.cloudtrail.user_identity.type",
+    "aws.cloudtrail.user_identity.access_key_id",
+    "aws.cloudtrail.user_identity.session_context.session_issuer.arn",
+    "aws.cloudtrail.request_parameters",
+    "aws.cloudtrail.response_elements",
+    "event.action",
+    "event.outcome",
+    "cloud.account.id",
+    "cloud.region",
+]
+
+[rule.new_terms]
+field = "new_terms_fields"
+value = ["cloud.account.id", "user.name"]
+[[rule.new_terms.history_window_start]]
+field = "history_window_start"
+value = "now-7d"
