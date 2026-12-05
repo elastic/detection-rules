@@ -4,7 +4,7 @@ integration = ["endpoint"]
 maturity = "production"
 min_stack_comments = "ES|QL inline stats became generally available in 9.3.0 and MV_INTERSECTION is in preview since 9.3."
 min_stack_version = "9.4.0"
-updated_date = "2026/12/03"
+updated_date = "2026/12/05"
 
 [rule]
 author = ["Elastic", "Manu Jawahar"]
@@ -88,9 +88,8 @@ FROM logs-endpoint.events.process-* METADATA _id, _version, _index
 // pip / pip3 / python -m pip / uv / poetry / setup.py (Python ecosystem)
 | EVAL is_pkg_install = CASE(
     (process.parent.name LIKE "python*" OR process.parent.name LIKE "pip*" OR process.parent.name IN ("uv", "poetry")) AND (
-      parent_cmdline_lower LIKE "*pip install*" OR
-      parent_cmdline_lower LIKE "*pip3 install*" OR
-      parent_cmdline_lower LIKE "*-m pip install*" OR
+      // pip, pip3, pip3.12, python -m pip, with global options before "install"
+      parent_cmdline_lower RLIKE """.*pip[0-9.]* (.* )?install( .*)?""" OR
       parent_cmdline_lower LIKE "*setup.py install*" OR
       parent_cmdline_lower LIKE "*setup.py develop*" OR
       parent_cmdline_lower LIKE "*uv pip install*" OR
@@ -106,16 +105,9 @@ FROM logs-endpoint.events.process-* METADATA _id, _version, _index
 | EVAL is_download = CASE(
     process.name IN ("curl", "wget") AND
     cmdline_lower LIKE "*http*" AND
-    process.args_count <= 6 AND
-    NOT (
-      cmdline_lower LIKE "*169.254.169.254*" OR
-      cmdline_lower LIKE "*localhost*" OR
-      cmdline_lower LIKE "*127.0.0.1*" OR
-      cmdline_lower LIKE "*files.pythonhosted.org*" OR
-      cmdline_lower LIKE "*pypi.org*" OR
-      cmdline_lower LIKE "*github.com/*/releases/download/*" OR
-      cmdline_lower LIKE "*huggingface.co*"
-    ),
+    // Exclusions match the URL's host (right after the scheme), not any substring
+    NOT cmdline_lower RLIKE """.*https?://(localhost|127\.0\.0\.1|169\.254\.169\.254|files\.pythonhosted\.org|pypi\.org|huggingface\.co)([:/ ].*)?""" AND
+    NOT cmdline_lower RLIKE """.*https?://github\.com/[^/ ]+/[^/ ]+/releases/download/.*""",
     true, false
   )
 
@@ -125,7 +117,7 @@ FROM logs-endpoint.events.process-* METADATA _id, _version, _index
 | EVAL all_entity_id = CASE(is_pkg_install, process.parent.entity_id, "null")
 
 // Collect all package install entity_ids per host
-| INLINE STATS all_pkg_entity_ids = VALUES(all_entity_id), all_pkg_cmdline = VALUES(process.parent.command_line) WHERE all_entity_id != "null" by host.id
+| INLINE STATS all_pkg_entity_ids = VALUES(all_entity_id), all_pkg_cmdline = VALUES(process.parent.command_line) WHERE all_entity_id != "null" by data_stream.namespace, host.id
 
 // Find which package install entity_ids appear in this process's ancestry
 | EVAL Esql.pkg_ancestor_ids = MV_INTERSECTION(all_pkg_entity_ids, process.Ext.ancestry)
