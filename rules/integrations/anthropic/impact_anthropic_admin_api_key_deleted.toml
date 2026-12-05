@@ -2,7 +2,7 @@
 creation_date = "2026/09/12"
 integration = ["anthropic"]
 maturity = "production"
-updated_date = "2026/09/25"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -70,7 +70,7 @@ query = '''
 from logs-anthropic.audit-* metadata _id, _version, _index
 | where
     data_stream.dataset == "anthropic.audit" and
-    mv_contains(event.category, "iam") and
+    locate(concat(",", mv_concat(event.category, ","), ","), ",iam,") > 0 and
     event.action == "admin_api_key_deleted"
 | keep _id, _version, _index, @timestamp, event.*, organization.*, user.*, source.*, user_agent.*, anthropic.audit.*, data_stream.*
 '''
@@ -113,4 +113,3 @@ field_names = [
     "user_agent.original",
     "anthropic.audit.actor.type",
 ]
-

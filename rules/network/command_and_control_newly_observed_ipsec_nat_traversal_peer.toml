@@ -2,7 +2,7 @@
 creation_date = "2020/02/18"
 integration = ["network_traffic", "panw", "pfsense", "zeek"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -48,8 +48,8 @@ query = '''
 FROM packetbeat-*, auditbeat-*, filebeat-*, logs-network_traffic.flow-*, logs-panw.panos*, logs-pfsense.log-*, logs-zeek.connection-* METADATA _id
 | WHERE (
     data_stream.dataset IN ("network_traffic.flow", "zeek.connection")
-    OR MV_CONTAINS(event.category, "network")
-    OR MV_CONTAINS(event.category, "network_traffic")
+    OR LOCATE(CONCAT(",", MV_CONCAT(event.category, ","), ","), ",network,") > 0
+    OR LOCATE(CONCAT(",", MV_CONCAT(event.category, ","), ","), ",network_traffic,") > 0
   )
   AND network.transport == "udp"
   AND source.port == 4500
@@ -153,4 +153,3 @@ reference = "https://attack.mitre.org/techniques/T1573/"
 id = "TA0011"
 name = "Command and Control"
 reference = "https://attack.mitre.org/tactics/TA0011/"
-

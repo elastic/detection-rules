@@ -2,7 +2,7 @@
 creation_date = "2026/09/16"
 integration = ["anthropic"]
 maturity = "production"
-updated_date = "2026/09/25"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -73,7 +73,7 @@ query = '''
 from logs-anthropic.audit-*
 | where
     data_stream.dataset == "anthropic.audit" and
-    mv_contains(event.category, "file") and
+    locate(concat(",", mv_concat(event.category, ","), ","), ",file,") > 0 and
     event.action == "claude_chat_snapshot_created" and
     event.outcome == "success" and
     user.email is not null
@@ -158,4 +158,3 @@ field_names = [
 [rule.alert_suppression.duration]
 unit = "h"
 value = 24
-

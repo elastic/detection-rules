@@ -2,7 +2,7 @@
 creation_date = "2026/09/12"
 integration = ["anthropic"]
 maturity = "production"
-updated_date = "2026/09/25"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -72,7 +72,7 @@ query = '''
 from logs-anthropic.audit-* metadata _id, _version, _index
 | where
     data_stream.dataset == "anthropic.audit" and
-    mv_contains(event.category, "configuration") and
+    locate(concat(",", mv_concat(event.category, ","), ","), ",configuration,") > 0 and
     event.action == "org_magic_link_second_factor_toggled" and
     anthropic.audit.enabled == false
 | keep _id, _version, _index, @timestamp, event.*, organization.*, user.*, source.*, user_agent.*, anthropic.audit.*, data_stream.*
@@ -120,4 +120,3 @@ field_names = [
     "source.ip",
     "user_agent.original",
 ]
-

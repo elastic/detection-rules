@@ -2,7 +2,7 @@
 creation_date = "2026/09/16"
 integration = ["anthropic"]
 maturity = "production"
-updated_date = "2026/09/25"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -74,7 +74,7 @@ query = '''
 from logs-anthropic.audit-* metadata _id, _version, _index
 | where
     data_stream.dataset == "anthropic.audit" and
-    mv_contains(event.category, "iam") and
+    locate(concat(",", mv_concat(event.category, ","), ","), ",iam,") > 0 and
     event.action == "org_user_invite_sent" and
     event.outcome == "success"
 | keep _id, _version, _index, @timestamp, event.*, organization.*, user.*, related.*, source.*, user_agent.*, anthropic.audit.*, data_stream.*
@@ -132,4 +132,3 @@ field_names = [
     "source.ip",
     "user_agent.original",
 ]
-

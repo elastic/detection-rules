@@ -2,7 +2,7 @@
 creation_date = "2026/06/12"
 integration = ["network_traffic"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -154,7 +154,7 @@ from logs-network_traffic.tls*
       tls.detailed.client_hello.extensions.application_layer_protocol_negotiation == "acme-tls/1" and
       tls.established == false
     ) or (
-      CONTAINS(TO_LOWER(tls.detailed.client_hello.extensions._unparsed_), "alpn") and
+      LOCATE(TO_LOWER(tls.detailed.client_hello.extensions._unparsed_), "alpn") > 0 and
       tls.detailed.alert_types in ("decode_error", "illegal_parameter")
     )
   )
@@ -198,4 +198,3 @@ reference = "https://attack.mitre.org/techniques/T1499/002/"
 id = "TA0040"
 name = "Impact"
 reference = "https://attack.mitre.org/tactics/TA0040/"
-
