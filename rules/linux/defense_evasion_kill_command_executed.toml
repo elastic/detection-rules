@@ -2,14 +2,14 @@
 creation_date = "2025/02/21"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/04"
 
 [rule]
 author = ["Elastic"]
 description = """
-This rule detects the execution of kill, pkill, and killall commands on Linux systems. These commands are used to terminate
-processes on a system. Attackers may use these commands to kill security tools or other processes to evade detection or
-disrupt system operations.
+This rule detects the execution of kill, pkill, and killall commands on Linux systems. These commands are used to
+terminate processes on a system. Attackers may use these commands to kill security tools or other processes to evade
+detection or disrupt system operations.
 """
 from = "now-9m"
 index = ["logs-endpoint.events.process*"]
@@ -85,13 +85,12 @@ tags = [
     "Tactic: Defense Evasion",
     "Data Source: Elastic Defend",
     "Resources: Investigation Guide",
-    "Noise: Low",
-    "Performance: Normal",
     "Rule Type: New Terms",
     "Platform: Linux",
 ]
 timestamp_override = "event.ingested"
 type = "new_terms"
+
 query = '''
 event.category:process and host.os.type:linux and event.type:start and event.action:exec and
 process.name:(kill or pkill or killall) and not (
@@ -99,78 +98,81 @@ process.name:(kill or pkill or killall) and not (
   process.parent.command_line:"runc init" or
   process.parent.executable:(
     "/usr/lib/systemd/systemd" or "/usr/local/qualys/cloud-agent/bin/qualys-cloud-agent" or "/bin/xargs" or
-    "/usr/bin/xargs" or "/usr/bin/sudo" or "/usr/sbin/safe_asterisk" or "/usr/local/manageengine/uems_agent/bin/dcservice" or
+    "/usr/bin/xargs" or "/usr/sbin/safe_asterisk" or "/usr/local/manageengine/uems_agent/bin/dcservice" or
     "/lib/systemd/systemd" or "/opt/nessus_agent/sbin/nessuscli" or "/etc/rubrik/start_stop_bootstrap.sh" or
-    "/usr/local/manageengine/uems_agent/bin/dcpatchscan")
+    "/usr/local/manageengine/uems_agent/bin/dcpatchscan") or
+  (process.parent.executable:"/usr/bin/sudo" and not (process.name:killall and process.args:(cron or crond)))
 )
 '''
-[[rule.threat]]
-framework = "MITRE ATT&CK"
 
-[[rule.threat.technique]]
-id = "T1562"
-name = "Impair Defenses"
-reference = "https://attack.mitre.org/techniques/T1562/"
-
-[[rule.threat.technique.subtechnique]]
-id = "T1562.001"
-name = "Disable or Modify Tools"
-reference = "https://attack.mitre.org/techniques/T1562/001/"
-
-[[rule.threat.technique.subtechnique]]
-id = "T1562.006"
-name = "Indicator Blocking"
-reference = "https://attack.mitre.org/techniques/T1562/006/"
-
-[[rule.threat.technique]]
-id = "T1564"
-name = "Hide Artifacts"
-reference = "https://attack.mitre.org/techniques/T1564/"
-
-[[rule.threat.technique.subtechnique]]
-id = "T1564.001"
-name = "Hidden Files and Directories"
-reference = "https://attack.mitre.org/techniques/T1564/001/"
-
-[rule.threat.tactic]
-id = "TA0005"
-name = "Defense Evasion"
-reference = "https://attack.mitre.org/tactics/TA0005/"
 
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-[[rule.threat.technique]]
-id = "T1059"
-name = "Command and Scripting Interpreter"
-reference = "https://attack.mitre.org/techniques/T1059/"
+  [rule.threat.tactic]
+  name = "Defense Evasion"
+  id = "TA0005"
+  reference = "https://attack.mitre.org/tactics/TA0005/"
 
-[[rule.threat.technique.subtechnique]]
-id = "T1059.004"
-name = "Unix Shell"
-reference = "https://attack.mitre.org/techniques/T1059/004/"
+  [[rule.threat.technique]]
+  name = "Impair Defenses"
+  id = "T1562"
+  reference = "https://attack.mitre.org/techniques/T1562/"
 
-[rule.threat.tactic]
-id = "TA0002"
-name = "Execution"
-reference = "https://attack.mitre.org/tactics/TA0002/"
+    [[rule.threat.technique.subtechnique]]
+    name = "Disable or Modify Tools"
+    id = "T1562.001"
+    reference = "https://attack.mitre.org/techniques/T1562/001/"
+
+    [[rule.threat.technique.subtechnique]]
+    name = "Indicator Blocking"
+    id = "T1562.006"
+    reference = "https://attack.mitre.org/techniques/T1562/006/"
+
+  [[rule.threat.technique]]
+  name = "Hide Artifacts"
+  id = "T1564"
+  reference = "https://attack.mitre.org/techniques/T1564/"
+
+    [[rule.threat.technique.subtechnique]]
+    name = "Hidden Files and Directories"
+    id = "T1564.001"
+    reference = "https://attack.mitre.org/techniques/T1564/001/"
 
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-[[rule.threat.technique]]
-id = "T1489"
-name = "Service Stop"
-reference = "https://attack.mitre.org/techniques/T1489/"
+  [rule.threat.tactic]
+  name = "Execution"
+  id = "TA0002"
+  reference = "https://attack.mitre.org/tactics/TA0002/"
 
-[rule.threat.tactic]
-id = "TA0040"
-name = "Impact"
-reference = "https://attack.mitre.org/tactics/TA0040/"
+  [[rule.threat.technique]]
+  name = "Command and Scripting Interpreter"
+  id = "T1059"
+  reference = "https://attack.mitre.org/techniques/T1059/"
+
+    [[rule.threat.technique.subtechnique]]
+    name = "Unix Shell"
+    id = "T1059.004"
+    reference = "https://attack.mitre.org/techniques/T1059/004/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+  [rule.threat.tactic]
+  name = "Impact"
+  id = "TA0040"
+  reference = "https://attack.mitre.org/tactics/TA0040/"
+
+  [[rule.threat.technique]]
+  name = "Service Stop"
+  id = "T1489"
+  reference = "https://attack.mitre.org/techniques/T1489/"
+
 [rule.new_terms]
 field = "new_terms_fields"
 value = ["host.id", "process.parent.executable"]
-
 [[rule.new_terms.history_window_start]]
 field = "history_window_start"
 value = "now-5d"
