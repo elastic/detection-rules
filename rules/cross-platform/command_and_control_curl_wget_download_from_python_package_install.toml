@@ -1,0 +1,191 @@
+[metadata]
+creation_date = "2026/12/03"
+integration = ["endpoint"]
+maturity = "production"
+min_stack_comments = "ES|QL inline stats became generally available in 9.3.0 and MV_INTERSECTION is in preview since 9.3."
+min_stack_version = "9.4.0"
+updated_date = "2026/12/05"
+
+[rule]
+author = ["Elastic", "Manu Jawahar"]
+description = """
+Detects curl or wget downloading over HTTP(S) when the process ancestry includes a Python package install (pip, pip3,
+python -m pip, uv, poetry, or setup.py install/develop). Malicious PyPI packages commonly run code from setup.py or a
+build backend at install time that fetches a second stage with a download utility before the user ever imports the
+package.
+"""
+from = "now-9m"
+language = "esql"
+license = "Elastic License v2"
+name = "Curl or Wget Download Activity from Python Package Install"
+note = """## Triage and analysis
+
+### Investigating Curl or Wget Download Activity from Python Package Install
+
+curl or wget retrieved a remote HTTP(S) resource in a process tree that includes a Python package install. Building or
+installing a source distribution runs the package's setup.py or build backend, so a malicious package can execute
+arbitrary commands at install time. Fetching a second stage with a download utility is a common first step.
+
+### Possible investigation steps
+
+- Review `all_pkg_cmdline` for the install command and identify the package name, version, and index (PyPI, a private
+  index, a Git URL, or a local path).
+- Inspect `process.command_line` for the URL, the output path (`-o`, `-O`, `--output`), and whether the download is
+  piped to a shell or interpreter.
+- Correlate the same `host.id` and `user.name` for newly written files, outbound connections, and other children of
+  the install tree, such as shells, credential file reads, or persistence changes.
+- Check whether the package was recently published or is one character away from a popular package name
+  (typosquatting).
+
+### False positive analysis
+
+- Some legitimate packages download prebuilt binaries or data with curl or wget during a source build. Confirm the
+  package, publisher, and destination URL before excluding.
+- Scope exceptions to a known package command line, host, or user. Do not broadly exclude pip, Python, curl, or wget.
+
+### Response and remediation
+
+- If malicious, isolate the host, stop the install and download process tree, and remove the package and any dropped
+  files.
+- Rotate credentials and tokens available to that user or build environment, including PyPI tokens, cloud keys, and
+  SSH keys.
+- Block the package and related domains, and hunt for the same `all_pkg_cmdline` and download command line on other
+  hosts.
+"""
+references = [
+    "https://attack.mitre.org/techniques/T1195/001/",
+    "https://www.elastic.co/blog/shai-hulud-worm-npm-supply-chain-compromise",
+]
+risk_score = 47
+rule_id = "35058fbb-7a5e-41b7-bd08-0180ea129f0f"
+severity = "medium"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "OS: macOS",
+    "Platform: Linux",
+    "Platform: macOS",
+    "Use Case: Threat Detection",
+    "Tactic: Command and Control",
+    "Tactic: Execution",
+    "Tactic: Initial Access",
+    "Data Source: Elastic Defend",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Threat: Supply Chain",
+    "Threat: Download Tool Abuse",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+
+| WHERE KQL(""" host.os.type:("linux" or "macos") AND event.action:exec """)
+
+| EVAL parent_cmdline_lower = TO_LOWER(process.parent.command_line)
+
+// pip / pip3 / python -m pip / uv / poetry / setup.py (Python ecosystem)
+| EVAL is_pkg_install = CASE(
+    (process.parent.name LIKE "python*" OR process.parent.name LIKE "pip*" OR process.parent.name IN ("uv", "poetry")) AND (
+      // pip, pip3, pip3.12, python -m pip, with global options before "install"
+      parent_cmdline_lower RLIKE """.*pip[0-9.]* (.* )?install( .*)?""" OR
+      parent_cmdline_lower LIKE "*setup.py install*" OR
+      parent_cmdline_lower LIKE "*setup.py develop*" OR
+      parent_cmdline_lower LIKE "*uv pip install*" OR
+      parent_cmdline_lower LIKE "*uv add*" OR
+      parent_cmdline_lower LIKE "*poetry install*" OR
+      parent_cmdline_lower LIKE "*poetry add*"
+    ), true,
+    false
+  )
+
+| EVAL cmdline_lower = TO_LOWER(process.command_line)
+
+| EVAL is_download = CASE(
+    process.name IN ("curl", "wget") AND
+    cmdline_lower LIKE "*http*" AND
+    // Exclusions match the URL's host (right after the scheme), not any substring
+    NOT cmdline_lower RLIKE """.*https?://(localhost|127\.0\.0\.1|169\.254\.169\.254|files\.pythonhosted\.org|pypi\.org|huggingface\.co)([:/ ].*)?""" AND
+    NOT cmdline_lower RLIKE """.*https?://github\.com/[^/ ]+/[^/ ]+/releases/download/.*""",
+    true, false
+  )
+
+| WHERE process.Ext.ancestry IS NOT NULL AND (is_download OR is_pkg_install)
+
+// Capture entity_ids for package install parent processes
+| EVAL all_entity_id = CASE(is_pkg_install, process.parent.entity_id, "null")
+
+// Collect all package install entity_ids per host
+| INLINE STATS all_pkg_entity_ids = VALUES(all_entity_id), all_pkg_cmdline = VALUES(process.parent.command_line) WHERE all_entity_id != "null" by data_stream.namespace, host.id
+
+// Find which package install entity_ids appear in this process's ancestry
+| EVAL Esql.pkg_ancestor_ids = MV_INTERSECTION(all_pkg_entity_ids, process.Ext.ancestry)
+
+// curl or wget download descended from a Python package install process
+| WHERE Esql.pkg_ancestor_ids IS NOT NULL AND is_download
+
+| KEEP _id, _version, _index, data_stream.namespace, host.id, host.name, user.name, process.entity_id, process.executable, process.command_line, process.parent.executable, process.parent.command_line, all_pkg_cmdline
+'''
+
+setup = """## Setup
+
+This rule is designed for data generated by [Elastic Defend](https://www.elastic.co/security/endpoint-security), which provides native endpoint detection and response, along with event enrichments designed to work with our detection rules.
+
+Setup instructions: https://ela.st/install-elastic-defend
+"""
+
+[rule.investigation_fields]
+field_names = [
+    "host.id",
+    "host.name",
+    "user.name",
+    "process.executable",
+    "process.command_line",
+    "process.parent.executable",
+    "process.parent.command_line",
+]
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1105"
+name = "Ingress Tool Transfer"
+reference = "https://attack.mitre.org/techniques/T1105/"
+
+[rule.threat.tactic]
+id = "TA0011"
+name = "Command and Control"
+reference = "https://attack.mitre.org/tactics/TA0011/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1059"
+name = "Command and Scripting Interpreter"
+reference = "https://attack.mitre.org/techniques/T1059/"
+[[rule.threat.technique.subtechnique]]
+id = "T1059.006"
+name = "Python"
+reference = "https://attack.mitre.org/techniques/T1059/006/"
+
+[rule.threat.tactic]
+id = "TA0002"
+name = "Execution"
+reference = "https://attack.mitre.org/tactics/TA0002/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1195"
+name = "Supply Chain Compromise"
+reference = "https://attack.mitre.org/techniques/T1195/"
+[[rule.threat.technique.subtechnique]]
+id = "T1195.001"
+name = "Compromise Software Dependencies and Development Tools"
+reference = "https://attack.mitre.org/techniques/T1195/001/"
+
+[rule.threat.tactic]
+id = "TA0001"
+name = "Initial Access"
+reference = "https://attack.mitre.org/tactics/TA0001/"
