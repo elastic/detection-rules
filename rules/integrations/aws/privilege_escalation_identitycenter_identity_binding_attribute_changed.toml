@@ -1,0 +1,159 @@
+[metadata]
+creation_date = "2026/09/17"
+integration = ["aws"]
+maturity = "production"
+updated_date = "2026/09/17"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects an identity-binding attribute (such as userName, emails, or externalId) being changed on an IAM Identity Center
+user. A trusted token issuer or SAML federation resolves an external claim against that attribute, so whoever can write
+it decides which Identity Center identity an external assertion maps to; rebinding it to a value the actor controls turns
+a legitimate assertion into a token for the rebound identity, without altering any policy, assignment or permission set.
+CloudTrail masks the new value but records the attribute path, which is the signal this rule uses, and changes to
+attributes no claim resolves against do not match.
+"""
+false_positives = [
+    """
+    Ordinary directory maintenance changes these attributes: a user's surname changes, an email address is corrected, or
+    a joiner-mover-leaver process rewrites userName to a new convention. These are legitimate and, in a directory of any
+    size, routine. The deciding evidence is whether the change was requested through your identity management process
+    and whether the new value corresponds to a real mailbox or account the user controls. Pay closest attention to
+    changes whose new value the actor could also control at the identity provider.
+    """,
+    """
+    Bulk directory migrations rewrite the binding attribute for many users at once and will produce one alert per user.
+    Suppress by identity store for the duration of a planned migration rather than exempting the behavior permanently.
+    """,
+]
+from = "now-15m"
+index = ["logs-aws.cloudtrail-*"]
+interval = "10m"
+language = "kuery"
+license = "Elastic License v2"
+name = "AWS Identity Center Federated Identity Attribute Rebound"
+note = """## Triage and analysis
+
+### Investigating AWS Identity Center Federated Identity Attribute Rebound
+
+Detects an identity-binding attribute being changed on an IAM Identity Center user. A trusted token issuer resolves an external claim against a named Identity Store attribute, commonly the provider's email claim against Identity Center userName, and SAML federation resolves a subject the same way.
+
+### Possible investigation steps
+
+- Read the attribute path first. It names which attribute was rewritten. `userName` is the attribute a trusted token issuer most commonly resolves its claim against, so a change there directly alters which Identity Center identity external assertions map to. `emails` and `externalId` are used by other issuer and provisioning configurations.
+- Establish what resolves against it. Enumerate the instance's trusted token issuers and read each `IdentityStoreAttributePath`; that is the definitive list of attributes that control assertion mapping in your environment. If nothing resolves against the changed attribute, the change is directory maintenance rather than a rebind.
+- Compare the actor against the target. The alert reports the principal that made the change and the Identity Store user it was made on. A principal rewriting the binding attribute of an account other than its own, particularly a privileged account, is the shape of a takeover; an identity-management automation doing it as part of a documented process is not.
+- Recover the new value out of band. CloudTrail masks `operations.attributeValue`, so resolve the current state with `aws identitystore describe-user --user-id` and compare it against what the directory should hold. Determine whether the new value is one the actor could assert at the identity provider.
+
+### False positive analysis
+
+- Ordinary directory maintenance changes these attributes: a user's surname changes, an email address is corrected, or a joiner-mover-leaver process rewrites userName to a new convention. These are legitimate and, in a directory of any size, routine. The deciding evidence is whether the change was requested through your identity management process and whether the new value corresponds to a real mailbox or account the user controls. Pay closest attention to changes whose new value the actor could also control at the identity provider.
+- Bulk directory migrations rewrite the binding attribute for many users at once and will produce one alert per user. Suppress by identity store for the duration of a planned migration rather than exempting the behavior permanently.
+
+### Response and remediation
+
+- Remediate by restoring the correct attribute value. Note that tokens already minted against the rebound identity remain valid until they expire, so revoke active sessions for that subject as well as correcting the attribute.
+"""
+references = [
+    "https://docs.aws.amazon.com/singlesignon/latest/IdentityStoreAPIReference/API_UpdateUser.html",
+    "https://docs.aws.amazon.com/singlesignon/latest/userguide/using-apps-with-trusted-token-issuer.html",
+    "https://docs.aws.amazon.com/singlesignon/latest/APIReference/API_CreateTrustedTokenIssuer.html",
+    "https://www.elastic.co/docs/reference/integrations/aws/cloudtrail",
+    "https://www.cisa.gov/news-events/cybersecurity-advisories/aa23-320a",
+]
+risk_score = 47
+rule_id = "b111266e-f338-5f85-8fa8-aaeadd6f8daa"
+setup = """## Setup
+
+This rule reads the AWS integration CloudTrail data stream `logs-aws.cloudtrail-*`.
+
+- Collect management write events from the Identity Center owner account.
+- Keep the integration's default Keyword and Flattened event-information setting; it is what stores the request and response payloads these queries read.
+- No custom pipeline, mappings, registry, enrich policy or lookup index is required. The standard Fleet final pipeline may remove `event.original`; these queries do not use it.
+- Verified on Elasticsearch 9.6.0 with AWS integration 8.1.3.
+- CloudTrail masks operations.attributeValue but records operations.attributePath, so the rule matches on the path and the new value must be recovered with identitystore describe-user.
+"""
+severity = "medium"
+tags = [
+    "Domain: Cloud",
+    "Platform: AWS",
+    "Data Source: AWS",
+    "Data Source: Amazon Web Services",
+    "Data Source: AWS CloudTrail",
+    "Service: AWS IAM Identity Center",
+    "Tactic: Privilege Escalation",
+    "Tactic: Persistence",
+    "Rule Type: Custom Query (KQL)",
+    "Use Case: Identity and Access Audit",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Profile: Beta",
+]
+timestamp_override = "event.ingested"
+type = "query"
+
+query = '''
+data_stream.dataset: "aws.cloudtrail" and
+event.outcome: "success" and
+event.provider: ("identitystore.amazonaws.com" or "sso-directory.amazonaws.com") and
+(
+    event.action: "UpdateUserName" or
+    (
+        event.action: "UpdateUser" and
+        aws.cloudtrail.request_parameters: (
+            *userName* or *emails* or *externalId*
+        )
+    )
+)
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1556"
+name = "Modify Authentication Process"
+reference = "https://attack.mitre.org/techniques/T1556/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1556.007"
+name = "Hybrid Identity"
+reference = "https://attack.mitre.org/techniques/T1556/007/"
+
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
+
+[rule.alert_suppression]
+group_by = ["aws.cloudtrail.request_id"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = [
+    "@timestamp",
+    "event.action",
+    "aws.cloudtrail.request_id",
+    "aws.cloudtrail.user_identity.arn",
+    "aws.cloudtrail.user_identity.session_context.session_issuer.arn",
+    "aws.cloudtrail.request_parameters",
+]
+
+[rule.alert_suppression.duration]
+unit = "m"
+value = 20
+

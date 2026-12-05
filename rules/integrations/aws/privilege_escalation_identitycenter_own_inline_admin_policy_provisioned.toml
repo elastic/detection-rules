@@ -1,0 +1,181 @@
+[metadata]
+creation_date = "2026/09/08"
+integration = ["aws"]
+maturity = "production"
+min_stack_comments = "ES|QL FIELD_EXTRACT: Technical Preview since 9.5, no GA. JSON_EXTRACT GA 9.5. Verified on 9.6.0."
+min_stack_version = "9.6.0"
+updated_date = "2026/09/08"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects an IAM Identity Center permission-set session writing an unconditional administrator inline policy (an Allow
+statement on Action * and Resource *) to a permission set and then creating an IAM user within 30 minutes, with the
+native session, reserved role, onBehalfOf user and identity-store attribution agreeing across both actions. Granting an
+all-actions inline policy and immediately exercising IAM user creation is a self-escalation pattern: the session widens
+its own entitlement and uses it. A policy carrying conditions, NotAction, NotResource, or mixed statements is not treated
+as unconditional administrator access and does not match.
+"""
+false_positives = [
+    """
+    An approved emergency or security test in which an SSO role confirms an IAM user-creation denial, grants itself an
+    administrator inline policy, and retries the same user creation successfully.
+    """,
+]
+from = "now-125m"
+interval = "10m"
+language = "esql"
+license = "Elastic License v2"
+name = "AWS Identity Center Role Escalated Its Own Inline Policy"
+note = """## Triage and analysis
+
+### Investigating AWS Identity Center Role Escalated Its Own Inline Policy
+
+Detects an IAM Identity Center permission-set session writing an unconditional administrator inline policy (Allow on Action * and Resource *) to a permission set and then creating an IAM user within 30 minutes. The native session, reserved role, onBehalfOf user and identity-store attribution must agree across both actions.
+
+### Possible investigation steps
+
+- Recover the `PutInlinePolicyToPermissionSet` that wrote the administrator inline policy and the subsequent `CreateUser`, using `Esql.change_request` and `aws.cloudtrail.request_id`. Confirm the inline document is a single flat Allow on Action * and Resource *; JSON parsing rejects conditions, NotAction/NotResource and mixed statements, so a match means an unconditional administrator grant.
+- Confirm both actions share the same identity. The native session ARN, reserved-role issuer, onBehalfOf user and identity store must match, and both must land in the same recipient account; AWS forwarding can change the access-key ID, so attribution relies on the preserved identity tuple rather than the key. An administrator widening a permission set for someone else, who then creates the user, is a different scenario worth noting.
+- Use `aws.cloudtrail.request_id` for the `CreateUser` event and `Esql.change_request` for the inline-policy event to recover source IP, user agent and any additional context from the original CloudTrail records.
+- Review the created IAM user (`Esql.target_user`) and whether access keys, a login profile or policies were attached to it afterward. The inline administrator policy on the permission set means the session already holds all-actions access; the new IAM user is standalone persistence outside the Identity Center model.
+- Verify the actor's authority and any approved change record. Authorized emergency self-escalation or security testing can match. The 30-minute behavior window and AWS event-time ordering mean late or missing CloudTrail delivery can cause a missed detection; account for delivery latency when investigating.
+
+### False positive analysis
+
+- An approved emergency or security test in which an SSO role confirms an IAM user-creation denial, grants itself an administrator inline policy, and retries the same user creation successfully.
+
+### Response and remediation
+
+- Use the source request IDs to recover original CloudTrail events. Confirm the actor's authority and the change request before remediation. If the sequence is unexplained, preserve evidence, contain the acting credentials, and remove unwanted access through established incident-response procedures.
+"""
+references = [
+    "https://docs.aws.amazon.com/singlesignon/latest/APIReference/API_PutInlinePolicyToPermissionSet.html",
+    "https://docs.aws.amazon.com/singlesignon/latest/APIReference/API_ProvisionPermissionSet.html",
+    "https://docs.aws.amazon.com/singlesignon/latest/userguide/referencingpermissionsets.html",
+    "https://docs.aws.amazon.com/singlesignon/latest/userguide/sso-cloudtrail-use-cases.html",
+    "https://github.com/HackTricks-wiki/hacktricks-cloud/blob/74335dc4ee4248d4c10c69a5698341121bd2183d/src/pentesting-cloud/aws-security/aws-privilege-escalation/aws-sso-and-identitystore-privesc/README.md",
+    "https://www.cloudquery.io/blog/aws-priv-esc-identity-center",
+]
+risk_score = 73
+rule_id = "d46f0d3e-de51-5e9e-b93e-2ca43cd0fa6f"
+setup = """## Setup
+
+This rule reads the AWS integration CloudTrail data stream `logs-aws.cloudtrail-*`.
+
+- Collect management read and write events from the Identity Center owner account, and from the member accounts the rules correlate into.
+- Keep the integration's default Keyword and Flattened event-information setting; it is what stores the request and response payloads these queries read.
+- No custom pipeline, mappings, registry, enrich policy or lookup index is required. The standard Fleet final pipeline may remove `event.original`; these queries do not use it.
+- Verified on Elasticsearch 9.6.0 with AWS integration 8.1.3.
+- This rule reads Identity Center attribution fields that the AWS integration only maps from version 7.4.0 onward: aws.cloudtrail.user_identity.on_behalf_of.user_id, aws.cloudtrail.user_identity.on_behalf_of.identity_store_arn and aws.cloudtrail.user_identity.credential_id. On an earlier integration those fields are absent and the rule cannot match, so AWS integration 7.4.0 or later is required rather than recommended.
+
+Queries order stages by AWS event time, so measure CloudTrail delivery latency in your environment before shortening any lookback."""
+severity = "high"
+tags = [
+    "Domain: Cloud",
+    "Platform: AWS",
+    "Data Source: AWS",
+    "Data Source: Amazon Web Services",
+    "Data Source: AWS CloudTrail",
+    "Service: AWS IAM Identity Center",
+    "Tactic: Privilege Escalation",
+    "Rule Type: ES|QL",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Profile: Beta",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-aws.cloudtrail-*
+| WHERE data_stream.dataset == "aws.cloudtrail"
+    AND event.outcome == "success"
+    AND aws.cloudtrail.recipient_account_id IS NOT NULL
+    AND aws.cloudtrail.request_id IS NOT NULL
+    AND ((event.provider == "sso.amazonaws.com" AND event.action == "PutInlinePolicyToPermissionSet")
+      OR (event.provider == "iam.amazonaws.com" AND event.action == "CreateUser"))
+| EVAL Esql_priv.actor = aws.cloudtrail.user_identity.arn,
+    Esql_priv.actor_role = aws.cloudtrail.user_identity.session_context.session_issuer.arn,
+    Esql.permission_set = FIELD_EXTRACT(aws.cloudtrail.flattened.request_parameters, "permissionSetArn"),
+    Esql.target_user = FIELD_EXTRACT(aws.cloudtrail.flattened.response_elements, "user.arn"),
+    Esql.document = FIELD_EXTRACT(aws.cloudtrail.flattened.request_parameters, "inlinePolicy"),
+    Esql.user_id = aws.cloudtrail.user_identity.on_behalf_of.user_id,
+    Esql.identity_store = aws.cloudtrail.user_identity.on_behalf_of.identity_store_arn
+| EVAL Esql.statements = JSON_EXTRACT(Esql.document, "Statement")
+| EVAL Esql.statement = CASE(
+    Esql.statements RLIKE "\\[ *\\{[^{}]*\\} *\\]", JSON_EXTRACT(Esql.statements, "[0]"),
+    Esql.statements RLIKE "\\{[^{}]*\\}", Esql.statements)
+| EVAL Esql.is_admin = JSON_EXTRACT(Esql.statement, "Effect") == "Allow"
+    AND JSON_EXTRACT(Esql.statement, "Action") == "*"
+    AND JSON_EXTRACT(Esql.statement, "Resource") == "*"
+    AND NOT Esql.statement LIKE "*NotAction*"
+    AND NOT Esql.statement LIKE "*NotResource*"
+    AND NOT Esql.statement LIKE "*Condition*"
+| EVAL Esql.change = CASE(event.action == "PutInlinePolicyToPermissionSet" AND Esql.is_admin == true
+        AND Esql.permission_set IS NOT NULL AND Esql_priv.actor IS NOT NULL
+        AND Esql_priv.actor_role IS NOT NULL AND Esql.user_id IS NOT NULL AND Esql.identity_store IS NOT NULL,
+      CONCAT(TO_STRING(TO_LONG(@timestamp)), "|", aws.cloudtrail.request_id, "|", Esql.permission_set, "|",
+        Esql_priv.actor, "|", Esql_priv.actor_role, "|", Esql.user_id, "|", Esql.identity_store)),
+    Esql.use = CASE(event.action == "CreateUser" AND Esql.target_user IS NOT NULL
+        AND Esql_priv.actor IS NOT NULL AND Esql.user_id IS NOT NULL AND Esql.identity_store IS NOT NULL
+        AND Esql_priv.actor_role RLIKE "arn:[^:]+:iam::[0-9]{12}:role/aws-reserved/sso[.]amazonaws[.]com/([a-z0-9-]+/)?AWSReservedSSO_.+_[0-9a-f]{16}",
+      CONCAT(TO_STRING(TO_LONG(@timestamp)), "|", aws.cloudtrail.request_id, "|", Esql.target_user, "|",
+        Esql_priv.actor, "|", Esql_priv.actor_role, "|", Esql.user_id, "|", Esql.identity_store))
+| STATS Esql.changes = VALUES(Esql.change), Esql.uses = VALUES(Esql.use)
+    BY aws.cloudtrail.recipient_account_id
+| MV_EXPAND Esql.uses
+| DISSECT Esql.uses "%{Esql.use_ms}|%{Esql.use_request}|%{Esql.target_user}|%{Esql_priv.actor}|%{Esql_priv.actor_role}|%{Esql.user_id}|%{Esql.identity_store}"
+| EVAL @timestamp = TO_DATETIME(TO_LONG(Esql.use_ms))
+| MV_EXPAND Esql.changes
+| DISSECT Esql.changes "%{Esql.change_ms}|%{Esql.change_request}|%{Esql.permission_set_arn}|%{Esql_priv.change_actor}|%{Esql.change_role}|%{Esql.change_user}|%{Esql.change_store}"
+| EVAL Esql.changed_at = TO_DATETIME(TO_LONG(Esql.change_ms))
+| WHERE Esql.changed_at < @timestamp AND Esql.changed_at >= @timestamp - 30 minutes
+    AND Esql_priv.change_actor == Esql_priv.actor
+    AND Esql.change_role == Esql_priv.actor_role
+    AND Esql.change_user == Esql.user_id
+    AND Esql.change_store == Esql.identity_store
+| EVAL aws.cloudtrail.request_id = Esql.use_request
+| KEEP @timestamp, aws.cloudtrail.request_id,
+    Esql.permission_set_arn, Esql.target_user, Esql.changed_at, Esql.change_request,
+    Esql_priv.actor_role
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+[[rule.threat.technique.subtechnique]]
+id = "T1098.003"
+name = "Additional Cloud Roles"
+reference = "https://attack.mitre.org/techniques/T1098/003/"
+
+
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+
+[rule.alert_suppression]
+group_by = ["aws.cloudtrail.request_id"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = [
+    "@timestamp",
+    "aws.cloudtrail.request_id",
+    "Esql.permission_set_arn",
+    "Esql_priv.actor_role",
+    "Esql.target_user",
+    "Esql.changed_at",
+    "Esql.change_request",
+]
+
+[rule.alert_suppression.duration]
+unit = "m"
+value = 130
+
