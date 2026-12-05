@@ -1,0 +1,88 @@
+[metadata]
+bypass_bbr_timing = true
+creation_date = "2026/12/02"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/02"
+
+[rule]
+author = ["Elastic"]
+building_block_type = "default"
+description = """
+Identifies sudo -l or a file viewing or copy utility reading the sudoers configuration on macOS. Adversaries list the
+commands the current user may run as root, or read the sudoers rules directly, to find a path to privilege escalation.
+Administrators review the same configuration, so each match produces a building block signal for correlation.
+"""
+from = "now-9m"
+index = ["logs-endpoint.events.process-*"]
+language = "eql"
+license = "Elastic License v2"
+name = "Sudo Privileges or Sudoers File Enumeration"
+references = [
+    "https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1087.001/T1087.001.md",
+    "https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1548.003/T1548.003.md",
+]
+risk_score = 21
+rule_id = "a6609880-fd19-44d0-950d-33f081ac8864"
+severity = "low"
+tags = [
+    "Domain: Endpoint",
+    "OS: macOS",
+    "Use Case: Threat Detection",
+    "Tactic: Discovery",
+    "Tactic: Privilege Escalation",
+    "Data Source: Elastic Defend",
+    "Rule Type: BBR",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: macOS",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
+  (
+    /* a command after -l only checks whether that command is allowed, which installers such as Homebrew do */
+    (process.name == "sudo" and process.args in ("-l", "-ll", "--list") and process.args_count == 2) or
+    (process.name in ("cat", "less", "more", "head", "tail", "strings", "cp", "ditto") and
+     process.args like ("/etc/sudoers", "/private/etc/sudoers", "/usr/local/etc/sudoers",
+                        "/etc/sudoers.d/*", "/private/etc/sudoers.d/*"))
+  )
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1087"
+name = "Account Discovery"
+reference = "https://attack.mitre.org/techniques/T1087/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1087.001"
+name = "Local Account"
+reference = "https://attack.mitre.org/techniques/T1087/001/"
+
+[rule.threat.tactic]
+id = "TA0007"
+name = "Discovery"
+reference = "https://attack.mitre.org/tactics/TA0007/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1548"
+name = "Abuse Elevation Control Mechanism"
+reference = "https://attack.mitre.org/techniques/T1548/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1548.003"
+name = "Sudo and Sudo Caching"
+reference = "https://attack.mitre.org/techniques/T1548/003/"
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
