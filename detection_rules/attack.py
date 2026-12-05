@@ -753,6 +753,7 @@ def convert_threat_to_version(  # noqa: PLR0912, PLR0913, PLR0915
 
             new_subs: list[dict[str, Any]] = []
             promoted: list[dict[str, str]] = []
+            cross_parent_subs: dict[str, dict[str, Any]] = {}
             for sub in cast("list[dict[str, Any]]", technique.get("subtechnique") or []):
                 sub_id = str(sub.get("id", ""))
                 sub_name = str(sub.get("name", sub_id))
@@ -765,10 +766,41 @@ def convert_threat_to_version(  # noqa: PLR0912, PLR0913, PLR0915
                 if "." not in sub_dest["id"]:
                     promoted.append(sub_dest)
                     continue
-                new_subs.append({"id": sub_dest["id"], "name": sub_dest["name"], "reference": sub_dest["reference"]})
+
+                sub_entry = {"id": sub_dest["id"], "name": sub_dest["name"], "reference": sub_dest["reference"]}
+                target_parent_id = sub_dest["id"].split(".", 1)[0]
+                target_parent = lookups.technique_lookup.get(target_parent_id) if lookups is not None else None
+                if target_parent_id != tech_dest["id"] and target_parent is not None:
+                    parent_ref = next(
+                        (
+                            ref
+                            for ref in target_parent.get("external_references", [])
+                            if ref.get("source_name") == "mitre-attack"
+                        ),
+                        {},
+                    )
+                    parent_url = parent_ref.get(
+                        "url", f"https://attack.mitre.org/techniques/{target_parent_id}/"
+                    )
+                    parent = {
+                        "id": target_parent_id,
+                        "name": target_parent["name"],
+                        "reference": parent_url if parent_url.endswith("/") else parent_url + "/",
+                    }
+                    grouped = cross_parent_subs.setdefault(
+                        target_parent_id, {"technique": parent, "subtechnique": []}
+                    )
+                    grouped["subtechnique"].append(sub_entry)
+                else:
+                    new_subs.append(sub_entry)
 
             for dest in (tech_dest, *promoted):
                 built = _technique_entry(dest, new_subs if dest is tech_dest else None)
+                for tactic_for_tech in _tactics_for_technique(built["id"], built["name"], tactic_dest):
+                    _merge_technique(_get_or_create(tactic_for_tech), built)
+
+            for group in cross_parent_subs.values():
+                built = _technique_entry(group["technique"], group["subtechnique"])
                 for tactic_for_tech in _tactics_for_technique(built["id"], built["name"], tactic_dest):
                     _merge_technique(_get_or_create(tactic_for_tech), built)
 
