@@ -2,7 +2,7 @@
 creation_date = "2026/04/03"
 integration = ["aws"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -107,17 +107,14 @@ FROM logs-aws.cloudtrail-*
 | WHERE event.provider == "ec2.amazonaws.com" 
     and event.outcome == "success"
     and aws.cloudtrail.user_identity.type != "AWSService"
-    and not (
-      user_agent.original like "*Terraform*"
-      or user_agent.original like "*Ansible*"
-      or user_agent.original like "*Pulumi*"
-    ) and not source.address in ("cloudformation.amazonaws.com", "servicecatalog.amazonaws.com")
+    and not source.address in ("cloudformation.amazonaws.com", "servicecatalog.amazonaws.com")
     and
   (
    event.action in ("StopInstances", "StartInstances") or 
    (event.action == "ModifyInstanceAttribute" and aws.cloudtrail.request_parameters like "*userData=*")
    )
-| grok aws.cloudtrail.request_parameters """instanceId=(?<Esql.instance_id>[^,}\]]+)"""
+| grok aws.cloudtrail.request_parameters """instanceId=(?<Esql_priv.instance_id>[^,}\]]+)"""
+| RENAME Esql_priv.instance_id AS Esql.instance_id
 | STATS Esql.event_action_unique_count = COUNT_DISTINCT(event.action), 
         Esql.event_action_values = VALUES(event.action) by Esql.instance_id, user.name, cloud.account.id, Esql.time_bucket = DATE_TRUNC(5 minute, @timestamp) , user_agent.original, source.ip, source.as.organization.name, source.geo.country_name
 | where Esql.event_action_unique_count == 3
@@ -167,3 +164,8 @@ field_names = [
   "source.ip",
   "Esql.time_bucket",
 ]
+
+[rule.alert_suppression]
+group_by = ["Esql.instance_id", "user.name", "cloud.account.id"]
+duration = { value = 1, unit = "h" }
+missing_fields_strategy = "doNotSuppress"

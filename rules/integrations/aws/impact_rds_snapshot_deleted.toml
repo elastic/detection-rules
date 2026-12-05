@@ -2,7 +2,7 @@
 creation_date = "2024/06/29"
 integration = ["aws"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -76,7 +76,7 @@ This rule detects successful snapshot deletions and configuration changes that d
 - **Automated backup and housekeeping tools**
   - Backup or housekeeping services may manage snapshots and retention. This rule already excludes typical `backup.amazonaws.com` events, but you should:
     - Identify any additional in-house or third-party automation roles.
-    - Tune the rule with exceptions based on `user_agent.original`, `aws.cloudtrail.user_identity.arn`, or known service roles.
+    - Tune the rule with narrowly scoped exceptions based on the exact account and `aws.cloudtrail.user_identity.arn`.
 
 ### Response and remediation
 
@@ -154,7 +154,7 @@ any where data_stream.dataset == "aws.cloudtrail"
         (event.action == "ModifyDBInstance" and stringContains(aws.cloudtrail.request_parameters, "backupRetentionPeriod=0"))
     )
     and not (
-        user_agent.original == "backup.amazonaws.com" 
+        aws.cloudtrail.user_identity.invoked_by == "backup.amazonaws.com"
         and source.address == "backup.amazonaws.com"
     )
 '''

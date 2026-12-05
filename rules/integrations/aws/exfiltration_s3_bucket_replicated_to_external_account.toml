@@ -2,7 +2,7 @@
 creation_date = "2024/07/12"
 integration = ["aws"]
 maturity = "production"
-updated_date = "2026/10/06"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -147,7 +147,6 @@ info where data_stream.dataset == "aws.cloudtrail"
    and event.action == "PutBucketReplication"
    and event.outcome == "success"
    and stringContains(aws.cloudtrail.request_parameters, "Account=")
-   and not user_agent.original like~ ("*Terraform*", "*Pulumi*")
 '''
 
 
@@ -191,3 +190,7 @@ field_names = [
     "aws.cloudtrail.request_parameters",
 ]
 
+[rule.alert_suppression]
+group_by = ["cloud.account.id", "user.name", "event.action"]
+duration = { value = 1, unit = "h" }
+missing_fields_strategy = "doNotSuppress"
