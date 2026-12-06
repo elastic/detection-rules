@@ -23,6 +23,11 @@ false_positives = [
     narrowing it. This is worth alerting on regardless, because an application left in that state is an impersonation
     path open to every principal in AWS. Treat it as a misconfiguration to correct rather than an exception to add.
     """,
+    """
+    When a policy mixes Allow and Deny statements, the principals of all statements are evaluated together, so a principal
+    that appears only in a Deny statement can be reported. These alerts carry Esql.policy_shape "allow_and_deny_review";
+    check which statement names the reported principal before acting. Policy conditions are not evaluated.
+    """,
 ]
 from = "now-15m"
 interval = "10m"
@@ -97,27 +102,27 @@ FROM logs-aws.cloudtrail-* METADATA _id, _version, _index
     AND event.outcome == "success"
 | EVAL Esql.app = FIELD_EXTRACT(aws.cloudtrail.flattened.request_parameters, "applicationArn"),
     Esql_priv.actor = COALESCE(aws.cloudtrail.user_identity.session_context.session_issuer.arn, aws.cloudtrail.user_identity.arn),
-    Esql.principals = COALESCE(
-        FIELD_EXTRACT(aws.cloudtrail.flattened.request_parameters, "authenticationMethod.iam.actorPolicy.Statement.Principal.AWS"),
-        FIELD_EXTRACT(aws.cloudtrail.flattened.request_parameters, "authenticationMethod.iam.actorPolicy.Statement.Principal")
-    ),
+    Esql.principals_aws = FIELD_EXTRACT(aws.cloudtrail.flattened.request_parameters, "authenticationMethod.iam.actorPolicy.Statement.Principal.AWS"),
+    Esql.principals_string = FIELD_EXTRACT(aws.cloudtrail.flattened.request_parameters, "authenticationMethod.iam.actorPolicy.Statement.Principal"),
+    Esql.principals = COALESCE(MV_APPEND(Esql.principals_aws, Esql.principals_string), Esql.principals_aws, Esql.principals_string),
     Esql.effect = MV_CONCAT(FIELD_EXTRACT(aws.cloudtrail.flattened.request_parameters, "authenticationMethod.iam.actorPolicy.Statement.Effect"), ","),
     Esql.actions = MV_CONCAT(FIELD_EXTRACT(aws.cloudtrail.flattened.request_parameters, "authenticationMethod.iam.actorPolicy.Statement.Action"), ",")
 | WHERE FIELD_EXTRACT(aws.cloudtrail.flattened.request_parameters, "authenticationMethodType") == "IAM"
     AND Esql.app IS NOT NULL
     AND Esql.effect LIKE "*Allow*"
     AND (Esql.actions == "*" OR Esql.actions LIKE ("*sso-oauth:CreateTokenWithIAM*", "*sso-oauth:**"))
+| EVAL Esql.policy_shape = CASE(Esql.effect == "Allow", "allow_only", "allow_and_deny_review")
 | EVAL Esql.app_account = REPLACE(Esql.app, "^arn:aws[a-z-]*:sso::([0-9]{12}):.*$", "$1")
 | MV_EXPAND Esql.principals
 | EVAL Esql.exposure = CASE(
     Esql.principals == "*", "any_aws_principal",
-    Esql.principals RLIKE "arn:aws[a-z-]*:iam::[0-9]{12}:root", "entire_account",
+    Esql.principals RLIKE "arn:aws[a-z-]*:iam::[0-9]{12}:root" OR Esql.principals RLIKE "[0-9]{12}", "entire_account",
     Esql.principals RLIKE "arn:aws[a-z-]*:(iam|sts)::[0-9]{12}:.+"
       AND REPLACE(Esql.principals, "^arn:aws[a-z-]*:(?:iam|sts)::([0-9]{12}):.*$", "$1") != Esql.app_account,
       "cross_account",
     "scoped")
 | WHERE Esql.exposure != "scoped"
-| KEEP @timestamp, _id, _version, _index, Esql.app, Esql.principals, Esql.exposure,
+| KEEP @timestamp, _id, _version, _index, Esql.app, Esql.principals, Esql.exposure, Esql.policy_shape,
     Esql_priv.actor, Esql.app_account, cloud.account.id, cloud.region, source.ip, user_agent.original
 '''
 
@@ -150,6 +155,7 @@ field_names = [
     "Esql.app",
     "Esql.principals",
     "Esql.exposure",
+    "Esql.policy_shape",
     "Esql_priv.actor",
     "Esql.app_account",
     "cloud.region",
