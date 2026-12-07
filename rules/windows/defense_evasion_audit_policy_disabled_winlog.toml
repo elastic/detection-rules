@@ -4,7 +4,7 @@ integration = ["windows", "system"]
 maturity = "production"
 min_stack_comments = "ES|QL inline stats became generally available in 9.3.0, MV_CONTAINS is in preview since 9.2."
 min_stack_version = "9.4.0"
-updated_date = "2026/11/07"
+updated_date = "2026/12/07"
 
 [rule]
 author = ["Elastic"]
@@ -83,8 +83,6 @@ from logs-windows.forwarded*, logs-system.security* metadata _id, _version, _ind
     MV_CONTAINS(winlog.event_data.AuditPolicyChangesDescription, "Success removed") or
     MV_CONTAINS(winlog.event_data.AuditPolicyChangesDescription, "Success Added")
   ) and
-  // Exclude GPO refresh: simultaneous success+failure removal is policy reapplication, not targeted evasion
-  NOT MV_CONTAINS(winlog.event_data.AuditPolicyChangesDescription, "Failure removed") and
   winlog.event_data.SubCategory in (
     "Logon",
     "Audit Policy Change",
@@ -92,7 +90,9 @@ from logs-windows.forwarded*, logs-system.security* metadata _id, _version, _ind
     "Other System Events",
     "Security Group Management",
     "User Account Management"
-  )
+  ) and
+  // Exclude machine accounts (computer$) under SYSTEM context — Group Policy refresh on DCs
+  NOT (winlog.event_data.SubjectUserSid == "S-1-5-18" and winlog.event_data.SubjectUserName like "*$")
 
 // Latest "Success Added" for this computer and subcategory in the lookback.
 | eval Esql.is_restore = MV_CONTAINS(winlog.event_data.AuditPolicyChangesDescription, "Success Added")
