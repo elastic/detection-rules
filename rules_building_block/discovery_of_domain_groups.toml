@@ -50,9 +50,14 @@ process where host.os.type == "linux" and
     process.name in ("ldapsearch", "dscacheutil") or
     (process.name == "dscl" and process.command_line like "*-list*") or
     (
-      process.name like "python*" and
-      process.command_line like~ "*/ldapdomaindump*" and
-      process.args in ("-u", "--username")
+      (
+        process.name == "ldapdomaindump" or
+        (process.name like "python*" and (
+          process.command_line like~ "*/ldapdomaindump*" or
+          process.args in ("ldapdomaindump", "ldapdomaindump.py")
+        ))
+      ) and
+      (process.args in ("-u", "--username") or process.args like "--username=*")
     )
   ) and not (
     process.name == "ldapsearch" and
