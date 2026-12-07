@@ -39,7 +39,7 @@ The Linux audit system records security-relevant events according to rules loade
 - Examine process.parent.name, process.parent.command_line and the wider process tree to determine whether the command was started from an interactive shell, a script, a remote session or a management tool.
 - Verify the current audit state on the host with `auditctl -s` (the enabled field) and `auditctl -l` (the loaded rules).
 - Look for activity on the same host shortly after the alert, such as credential access, persistence, privilege escalation or log deletion, that the adversary may have wanted to hide from auditing.
-- Check whether the rules were reloaded afterwards, for example with `augenrules --load` or `auditctl -R`, which indicates a legitimate rule refresh rather than tampering.
+- Check whether the rules were reloaded afterwards, for example with `augenrules --load` or `auditctl -R`, and compare the reloaded rules with the approved baseline for the host. A reload on its own does not show the change was legitimate, because an adversary can load a weakened ruleset or restore the rules after the activity they wanted to hide. Confirm that the change was authorized.
 - Correlate with other alerts for the same host or user to identify a broader intrusion.
 
 ### False positive analysis
@@ -107,7 +107,7 @@ process where host.os.type == "linux" and event.type == "start" and
   process.name == "auditctl" and (
     process.args == "-D" or
     process.args == "-e0" or
-    (process.args == "-e" and process.args == "0")
+    process.command_line like ("* -e 0", "* -e 0 *")
   )
 '''
 
