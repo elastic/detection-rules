@@ -94,23 +94,16 @@ tags = [
     "Tactic: Defense Evasion",
     "Data Source: Elastic Defend",
     "Resources: Investigation Guide",
-    "Noise: Medium",
     "Rule Type: Event Correlation (EQL)",
     "Platform: Linux",
 ]
 timestamp_override = "event.ingested"
 type = "eql"
-
 query = '''
 file where host.os.type == "linux" and event.action == "creation" and file.extension == "pth" and
 file.path like (
-  "/usr/local/lib/python*/dist-packages/*", 
-  "/usr/lib/python*/dist-packages/*",
-  "/usr/local/lib/python*/site-packages/*",
-  "/usr/lib/python*/site-packages/*",
-  "/home/*/.local/lib/python*/site-packages/*",
-  "/opt/*/lib/python*/site-packages/*",
-  "*/lib/python*/site-packages/*"
+  "*/lib*/python*/site-packages/*",
+  "*/lib*/python*/dist-packages/*"
 ) and process.executable != null and not (
   process.executable in (
     "/usr/bin/restic", "/usr/bin/pacman", "/usr/bin/dockerd",  "/usr/bin/podman", "/usr/bin/pamac-daemon",
