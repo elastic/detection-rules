@@ -1,0 +1,171 @@
+[metadata]
+creation_date = "2026/12/04"
+integration = ["aws"]
+maturity = "production"
+updated_date = "2026/12/04"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies a successful Amazon Bedrock model invocation (InvokeModel, InvokeModelWithResponseStream, Converse, or
+ConverseStream) whose user_agent.original carries an AI coding agent, AI CLI, or AI SDK/orchestration-framework
+client token (for example claude-code, cursor, or langchain). This is a broad, best-effort catalog of known AI
+client and AI SDK/orchestration-framework product and package names; most have not been directly observed in
+telemetry and are included based on public product/package naming conventions rather than confirmed wire format.
+Their presence on Bedrock invocation calls is worth surfacing regardless of source network, since stolen or leaked
+AWS credentials can be replayed from a developer's own machine, a compromised host inside the account's VPC, or
+attacker-controlled infrastructure outside it, to run inference against the account's foundation models at the
+account owner's expense, a pattern publicly reported as "LLMjacking".
+"""
+false_positives = [
+    """
+    A developer or automation host legitimately using an AI coding agent, AI CLI tool, or AI SDK/orchestration
+    framework to call Bedrock directly as part of normal development, testing, or production agent workloads.
+    Validate the caller identity and whether this usage pattern is expected before escalating.
+    """,
+]
+from = "now-9m"
+language = "esql"
+license = "Elastic License v2"
+name = "AWS Bedrock Model Invocation by AI Client"
+note = """## Triage and analysis
+
+### Investigating AWS Bedrock Model Invocation by AI Client
+
+Amazon Bedrock is typically invoked from an application backend rather than directly by an interactive AI coding
+agent, AWS MCP Server session, AI CLI tool, or AI SDK/orchestration framework (identified by `user_agent.original`).
+This rule flags a successful `InvokeModel`/`InvokeModelWithResponseStream`/`Converse`/`ConverseStream` call carrying
+a broad, best-effort list of known client tokens. Most have not been directly observed in live telemetry; they are
+included on a product/package-naming basis and should be validated against your own environment's traffic. This is
+a common signature of "LLMjacking": an attacker with stolen or leaked AWS credentials running inference against the
+account's models, generating cost and potentially extracting model outputs, whether replayed from their own
+infrastructure or from a host they have already compromised inside the account.
+
+### Possible investigation steps
+
+- Review `aws.cloudtrail.user_identity.arn`, `aws.cloudtrail.user_identity.access_key_id`, and whether the credential is long-term (`AKIA*`) or temporary (`ASIA*`).
+- Review `source.ip`/`source.geo.country_name`/`source.as.organization.name` to determine whether this is a known developer, automation host, or compromised infrastructure.
+- Check for a preceding `ListFoundationModels`/`GetFoundationModel` call from the same principal or source IP, which would indicate model-discovery/recon before invocation.
+- Review Bedrock cost and usage for the account/region in the surrounding time window for anomalous spend or volume.
+- Determine how this credential could have been obtained: check recent credential creation (`CreateAccessKey`), exposed source code or CI logs, or a compromised host with access to the credential.
+
+### False positive analysis
+
+- A developer or automation host legitimately using an AI coding agent, AI CLI tool, or AI SDK/orchestration framework to call Bedrock directly. Validate against known usage patterns and exclude known identities/hosts after confirmation.
+
+### Response and remediation
+
+- If unauthorized, immediately deactivate/rotate the access key or role credentials used and review all Bedrock activity performed with it.
+- Restrict Bedrock model invocation to callers within the account's own VPC via a resource policy, VPC endpoint, or IAM condition on `aws:SourceVpce`/`aws:SourceIp`.
+- Review billing/cost anomaly alerts for Bedrock usage to estimate the scope of unauthorized inference.
+"""
+references = [
+    "https://docs.aws.amazon.com/bedrock/latest/userguide/logging-using-cloudtrail.html",
+    "https://sysdig.com/blog/llmjacking-stolen-cloud-credentials-used-in-new-ai-attack/",
+]
+risk_score = 47
+rule_id = "63c1be49-1e9f-4874-bf23-55a4e1c6f22e"
+severity = "medium"
+tags = [
+    "Domain: Cloud",
+    "Domain: GenAI",
+    "Data Source: AWS",
+    "Data Source: AWS CloudTrail",
+    "Data Source: Amazon Web Services",
+    "Use Case: Identity and Access Audit",
+    "Resources: Investigation Guide",
+    "Tactic: Impact",
+    "Rule Type: ES|QL",
+    "Platform: AWS",
+    "Service: AWS Bedrock",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-aws.cloudtrail-* metadata _id, _version, _index
+| where event.dataset == "aws.cloudtrail" and event.outcome == "success" and
+    event.provider == "bedrock.amazonaws.com" and
+    event.action in ("InvokeModel", "InvokeModelWithResponseStream", "Converse", "ConverseStream") and
+    aws.cloudtrail.user_identity.type != "AWSService" and
+    user_agent.original like (
+      "*aws-mcp.amazonaws.com*", "*claude-code*", "*codex_exec*", "*chatgpt-desktop*", "*GeminiCLI*",
+      "*cursor-agent*", "*cursor*", "*copilot*", "*windsurf*", "*cline*", "*aider*",
+      "*codeium*", "*tabnine*", "*amazon-q*", "*amazonq*", "*q-developer*", "*q-cli*",
+      "*devin*", "*replit*", "*opencode*", "*jetbrains-ai*", "*junie*",
+      "*bolt.new*", "*lovable*", "*factory-ai*", "*openhands*", "*smol-developer*",
+      "*strands-agents*", "*langchain*", "*llamaindex*", "*litellm*", "*dspy*", "*crewai*",
+      "*autogen*", "*semantic-kernel*", "*haystack*", "*anthropic-sdk*", "*cohere-go*"
+    )
+| keep _id, _version, _index, @timestamp, event.action, event.provider, event.outcome,
+    aws.cloudtrail.user_identity.arn, aws.cloudtrail.user_identity.type,
+    aws.cloudtrail.user_identity.access_key_id, user.name, user_agent.original,
+    source.ip, source.geo.country_name, source.as.organization.name,
+    cloud.account.id, cloud.region, data_stream.namespace,
+    aws.cloudtrail.request_id, aws.cloudtrail.request_parameters
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1496"
+name = "Resource Hijacking"
+reference = "https://attack.mitre.org/techniques/T1496/"
+
+[rule.threat.tactic]
+id = "TA0040"
+name = "Impact"
+reference = "https://attack.mitre.org/tactics/TA0040/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1078"
+name = "Valid Accounts"
+reference = "https://attack.mitre.org/techniques/T1078/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1078.004"
+name = "Cloud Accounts"
+reference = "https://attack.mitre.org/techniques/T1078/004/"
+
+[rule.threat.tactic]
+id = "TA0001"
+name = "Initial Access"
+reference = "https://attack.mitre.org/tactics/TA0001/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.08"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0012"
+name = "Valid Accounts"
+reference = "https://atlas.mitre.org/techniques/AML.T0012/"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0012"
+name = "Privilege Escalation"
+reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
+
+[rule.investigation_fields]
+field_names = [
+    "@timestamp",
+    "user.name",
+    "user_agent.original",
+    "source.ip",
+    "source.geo.country_name",
+    "source.as.organization.name",
+    "aws.cloudtrail.user_identity.arn",
+    "aws.cloudtrail.user_identity.type",
+    "aws.cloudtrail.user_identity.access_key_id",
+    "event.action",
+    "event.provider",
+    "event.outcome",
+    "cloud.account.id",
+    "cloud.region",
+    "data_stream.namespace",
+    "aws.cloudtrail.request_id",
+    "aws.cloudtrail.request_parameters",
+]

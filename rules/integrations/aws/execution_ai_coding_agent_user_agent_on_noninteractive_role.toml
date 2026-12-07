@@ -1,0 +1,155 @@
+[metadata]
+creation_date = "2026/12/04"
+integration = ["aws"]
+maturity = "production"
+updated_date = "2026/12/04"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies a successful AWS CloudTrail API call whose user_agent.original carries an AI coding agent or AI SDK/
+orchestration-framework client token (for example claude-code, cursor, copilot, or langchain) while the calling
+identity is a non-console AssumedRole session backed by a compute role. This is a broad, best-effort catalog of
+known AI coding-agent and AI SDK/orchestration-framework product and package names; most have not been directly
+observed in telemetry and are included based on public product/package naming conventions rather than confirmed
+wire format. These client tokens are expected on an interactive developer session, not on a non-interactive
+compute role's temporary credentials. This mismatch indicates the AI coding agent tooling is running on
+infrastructure other than a developer workstation, consistent with an AI exploitation framework (for example,
+ARTEX, CyberStrikeAI, or Cairn-class tooling) driving AWS activity after gaining access to a compute resource, or
+stolen/replayed credentials being used from attacker-controlled infrastructure.
+"""
+false_positives = [
+    """
+    A legitimate CI/CD runner, build agent, or sandboxed development environment that bundles an AI coding assistant
+    and happens to run under a compute role. Validate the caller ARN and whether the role is expected to be used
+    this way before escalating.
+    """,
+]
+from = "now-9m"
+language = "esql"
+license = "Elastic License v2"
+name = "AWS AI Coding Agent Client Used from a Non-Interactive Role"
+note = """## Triage and analysis
+
+### Investigating AWS AI Coding Agent Client Used from a Non-Interactive Role
+
+AI coding agent and AI SDK/orchestration-framework clients identify themselves in `user_agent.original` and are expected to call AWS APIs from an interactive developer session, using a human/SSO identity or a locally assumed role. This rule flags a broad, best-effort list of known client tokens appearing on a non-console `AssumedRole` session issued by a Role (for example, an EC2 instance profile or other compute role) — a combination that suggests the agent tooling itself is running on infrastructure the legitimate owner does not control, or expect. Most of these tokens have not been directly observed in live telemetry; they are included on a product/package-naming basis and should be validated against your own environment's traffic.
+
+### Possible investigation steps
+
+- Review `aws.cloudtrail.user_identity.arn` and `aws.cloudtrail.user_identity.session_context.session_issuer.arn` to identify the compute role and the resource that assumed it.
+- Review `source.ip`/`source.geo.country_name`/`source.as.organization.name` to determine whether this is a known, expected network for that compute resource.
+- Inspect `aws.cloudtrail.request_parameters` and the full sequence of actions taken under this access key in the surrounding time window to assess intent and impact.
+- Determine how the compute resource backing this role was reached (exposed service, SSRF, exploited application, or an insider running agent tooling under a service role it should not have access to) to scope the initial access vector.
+
+### False positive analysis
+
+- A CI/CD runner or ephemeral sandbox that legitimately bundles an AI coding assistant under a compute role. Validate and exclude known automation roles after confirmation.
+
+### Response and remediation
+
+- If unauthorized, rotate/revoke the compute role's credentials and isolate the underlying compute resource for forensic review.
+- Identify and remediate how the role's credentials came to be used by AI coding agent tooling, whether through an internet-facing exposure, a compromised internal host, or unauthorized insider use.
+- Review all CloudTrail activity performed under this access key for further impact.
+"""
+references = [
+    "https://cloud.google.com/blog/topics/threat-intelligence/artex-and-friends-enter-agentic-offensive-frameworks",
+    "https://www.microsoft.com/en-us/security/blog/2026/10/21/storm-0940-uses-artex-agentic-ai-connectwise-supply-chain-compromise/",
+]
+risk_score = 73
+rule_id = "e096a07c-631f-43cd-b101-58bcd4d243b6"
+severity = "high"
+tags = [
+    "Domain: Cloud",
+    "Domain: GenAI",
+    "Data Source: AWS",
+    "Data Source: AWS CloudTrail",
+    "Data Source: Amazon Web Services",
+    "Use Case: Identity and Access Audit",
+    "Resources: Investigation Guide",
+    "Tactic: Execution",
+    "Rule Type: ES|QL",
+    "Platform: AWS",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-aws.cloudtrail-* metadata _id, _version, _index
+| where event.dataset == "aws.cloudtrail" and event.outcome == "success" and
+    (
+      user_agent.original like (
+        "*claude-code*", "*codex_exec*", "*chatgpt-desktop*", "*cursor-agent*", "*cursor*",
+        "*copilot*", "*windsurf*", "*cline*", "*aider*", "*codeium*", "*tabnine*",
+        "*amazon-q*", "*amazonq*", "*q-developer*", "*q-cli*", "*devin*", "*replit*",
+        "*opencode*", "*jetbrains-ai*", "*junie*", "*bolt.new*", "*lovable*",
+        "*factory-ai*", "*openhands*", "*smol-developer*", "*strands-agents*",
+        "*langchain*", "*llamaindex*", "*litellm*", "*dspy*", "*crewai*", "*autogen*",
+        "*semantic-kernel*", "*haystack*", "*anthropic-sdk*", "*cohere-go*"
+      )
+    ) and
+    aws.cloudtrail.session_credential_from_console is null and
+    aws.cloudtrail.user_identity.type == "AssumedRole" and
+    aws.cloudtrail.user_identity.session_context.session_issuer.type == "Role"
+| keep _id, _version, _index, @timestamp, event.action, event.provider, event.outcome,
+    aws.cloudtrail.user_identity.arn, aws.cloudtrail.user_identity.type,
+    aws.cloudtrail.user_identity.session_context.session_issuer.arn,
+    aws.cloudtrail.user_identity.access_key_id, user.name, user_agent.original,
+    source.ip, source.geo.country_name, source.as.organization.name,
+    cloud.account.id, cloud.region, data_stream.namespace,
+    aws.cloudtrail.request_id, aws.cloudtrail.request_parameters
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1078"
+name = "Valid Accounts"
+reference = "https://attack.mitre.org/techniques/T1078/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1078.004"
+name = "Cloud Accounts"
+reference = "https://attack.mitre.org/techniques/T1078/004/"
+
+[rule.threat.tactic]
+id = "TA0002"
+name = "Execution"
+reference = "https://attack.mitre.org/tactics/TA0002/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.08"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0012"
+name = "Valid Accounts"
+reference = "https://atlas.mitre.org/techniques/AML.T0012/"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0012"
+name = "Privilege Escalation"
+reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
+
+[rule.investigation_fields]
+field_names = [
+    "@timestamp",
+    "user.name",
+    "user_agent.original",
+    "source.ip",
+    "source.geo.country_name",
+    "source.as.organization.name",
+    "aws.cloudtrail.user_identity.arn",
+    "aws.cloudtrail.user_identity.type",
+    "aws.cloudtrail.user_identity.session_context.session_issuer.arn",
+    "aws.cloudtrail.user_identity.access_key_id",
+    "event.action",
+    "event.provider",
+    "event.outcome",
+    "cloud.account.id",
+    "cloud.region",
+    "data_stream.namespace",
+    "aws.cloudtrail.request_id",
+    "aws.cloudtrail.request_parameters",
+]
