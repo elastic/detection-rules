@@ -23,7 +23,7 @@ note = """## Triage and analysis
 > **Disclaimer**:
 > This investigation guide was created using generative AI technology and has been reviewed to improve its accuracy and relevance. While every effort has been made to ensure its quality, we recommend validating the content and adapting it to suit your specific environment and operational needs.
 
-### Investigating Pluggable Authentication Module or Configuration Creation
+### Investigating Pluggable Authentication Module or Configuration Modification
 
 Pluggable Authentication Modules (PAM) are integral to Linux systems, managing authentication tasks. Adversaries may exploit PAM by creating or altering its modules or configurations to gain persistence or capture credentials. The detection rule identifies suspicious activities by monitoring file operations in PAM directories, excluding legitimate processes, thus highlighting potential unauthorized modifications.
 
@@ -70,7 +70,6 @@ tags = [
     "Tactic: Persistence",
     "Data Source: Elastic Defend",
     "Resources: Investigation Guide",
-    "Noise: Medium",
     "Rule Type: Event Correlation (EQL)",
     "Platform: Linux",
 ]
@@ -84,7 +83,7 @@ file where host.os.type == "linux" and event.action in ("creation", "rename") an
     "/lib/x86_64-linux-gnu/security/*", "/usr/lib/x86_64-linux-gnu/security/*"
   ) and file.extension == "so") or
   (file.path like "/etc/pam.d/*" and file.extension == null) or
-  (file.path like "/etc/security/pam_*" or file.path == "/etc/pam.conf") or
+  file.path == "/etc/pam.conf" or
   (
     event.action == "creation" and file.name like "pam_*.so" and not file.path like (
       "/lib/security/*", "/lib64/security/*", "/usr/lib/security/*", "/usr/lib64/security/*",
