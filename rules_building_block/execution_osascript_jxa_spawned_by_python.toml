@@ -1,0 +1,77 @@
+[metadata]
+creation_date = "2026/12/07"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/07"
+
+[rule]
+author = ["Elastic"]
+building_block_type = "default"
+description = """
+Identifies the first time a Python interpreter spawns osascript to run a JavaScript for Automation (JXA) payload on a
+macOS host. Adversaries and Python-based implants use JXA to interact with applications, the Objective-C bridge and the
+shell while blending in with native scripting. Developer tooling and AI coding agents also drive applications through JXA
+from Python, so each new parent interpreter per host produces a building block signal for correlation.
+"""
+from = "now-119m"
+index = ["logs-endpoint.events.process-*"]
+interval = "60m"
+language = "kuery"
+license = "Elastic License v2"
+name = "JavaScript for Automation Execution via Python"
+references = [
+    "https://github.com/MythicAgents/medusa",
+    "https://developer.apple.com/library/archive/releasenotes/InterapplicationCommunication/RN-JavaScriptForAutomation/Articles/Introduction.html",
+]
+risk_score = 21
+rule_id = "547c5d8e-bb4a-40a5-80a2-1bc0e3facf36"
+severity = "low"
+tags = [
+    "Domain: Endpoint",
+    "OS: macOS",
+    "Use Case: Threat Detection",
+    "Tactic: Execution",
+    "Rule Type: BBR",
+    "Data Source: Elastic Defend",
+    "Rule Type: New Terms",
+    "Platform: macOS",
+]
+timestamp_override = "event.ingested"
+type = "new_terms"
+
+query = '''
+event.category:process and host.os.type:macos and event.type:start and event.action:exec and
+process.name:osascript and process.parent.name:(python* or Python*) and
+process.args:"-l" and process.args:(JavaScript* or javascript*)
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1059"
+name = "Command and Scripting Interpreter"
+reference = "https://attack.mitre.org/techniques/T1059/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1059.006"
+name = "Python"
+reference = "https://attack.mitre.org/techniques/T1059/006/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1059.007"
+name = "JavaScript"
+reference = "https://attack.mitre.org/techniques/T1059/007/"
+
+[rule.threat.tactic]
+id = "TA0002"
+name = "Execution"
+reference = "https://attack.mitre.org/tactics/TA0002/"
+
+[rule.new_terms]
+field = "new_terms_fields"
+value = ["host.id", "process.parent.executable"]
+[[rule.new_terms.history_window_start]]
+field = "history_window_start"
+value = "now-7d"
