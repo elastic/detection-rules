@@ -2,13 +2,13 @@
 creation_date = "2023/02/22"
 integration = ["endpoint", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/12/02"
+updated_date = "2026/12/07"
 
 [rule]
 author = ["Elastic"]
 description = """
-Adversaries may attempt to disable the iptables or firewall service in an attempt to affect how a host is allowed to
-receive or send network traffic.
+Adversaries may attempt to disable iptables, nftables, or a firewall service in an attempt to affect how a host is
+allowed to receive or send network traffic.
 """
 from = "now-9m"
 index = ["endgame-*", "logs-endpoint.events.process*", "logs-sentinel_one_cloud_funnel.*"]
@@ -22,7 +22,7 @@ note = """## Triage and analysis
 
 ### Investigating Attempt to Disable IPTables or Firewall
 
-Firewalls like IPTables on Linux systems are crucial for controlling network traffic and protecting against unauthorized access. Adversaries may attempt to disable these firewalls to bypass security measures and facilitate malicious activities. The detection rule identifies suspicious processes that attempt to disable or stop firewall services, such as using commands to flush IPTables rules or halt firewall services, indicating potential defense evasion tactics.
+Firewalls like iptables and nftables on Linux systems are crucial for controlling network traffic and protecting against unauthorized access. Adversaries may attempt to disable these firewalls to bypass security measures and facilitate malicious activities. The detection rule identifies suspicious processes that attempt to disable or stop firewall services, such as using commands to flush iptables or nftables rules or halt firewall services, indicating potential defense evasion tactics.
 
 ### Possible investigation steps
 
@@ -104,6 +104,7 @@ process where host.os.type == "linux" and event.type == "start" and event.action
     (
      process.name like "python*" and process.args in ("/usr/sbin/ufw", "/usr/bin/ufw", "/sbin/ufw") and process.args == "disable"
     ) or
+    (process.name == "nft" and process.args == "flush" and process.args == "ruleset" and process.args_count == 3) or
     (
       process.name in (
         "iptables", "ip6tables", "iptables-nft", "ip6tables-nft", "iptables-legacy",
@@ -123,8 +124,8 @@ process where host.os.type == "linux" and event.type == "start" and event.action
       (process.name == "systemctl" and process.args in ("disable", "stop", "kill", "mask"))
     ) and
     process.args in (
-      "firewalld", "ip6tables", "iptables", "ufw",
-      "firewalld.service", "ip6tables.service", "iptables.service", "ufw.service"
+      "firewalld", "ip6tables", "iptables", "nftables", "ufw",
+      "firewalld.service", "ip6tables.service", "iptables.service", "nftables.service", "ufw.service"
     )
   )
 )
