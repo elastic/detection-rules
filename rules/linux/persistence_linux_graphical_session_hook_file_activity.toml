@@ -2,7 +2,7 @@
 creation_date = "2026/10/23"
 integration = ["endpoint", "crowdstrike", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/10/23"
+updated_date = "2026/12/08"
 
 [rule]
 author = ["Elastic"]
@@ -163,6 +163,17 @@ file where host.os.type == "linux" and event.type != "deletion" and
     "/root/.xsessionrc",
     "/home/*/.config/systemd/user/graphical-session.target.wants/*",
     "/root/.config/systemd/user/graphical-session.target.wants/*"
+  ) and not (
+    file.path like (
+      "/etc/X11/*", "/etc/gdm/*", "/etc/gdm3/*", "/etc/lightdm/*", "/etc/sddm*", "/usr/share/sddm/*"
+    ) and process.executable in (
+      "/usr/bin/dpkg", "/usr/bin/apt", "/usr/bin/apt-get", "/usr/bin/rpm", "/usr/bin/yum", "/usr/bin/dnf",
+      "/usr/bin/dnf5", "/usr/bin/microdnf", "/sbin/apk", "/usr/sbin/apk", "/usr/bin/pacman",
+      "/usr/lib/snapd/snapd", "/usr/libexec/packagekitd", "/usr/bin/puppet",
+      "/opt/puppetlabs/puppet/bin/puppet", "/usr/bin/chef-client", "/usr/bin/cf-agent",
+      "/var/cfengine/bin/cf-agent", "/usr/bin/salt", "/usr/bin/salt-call", "/usr/bin/ansible",
+      "/usr/bin/ansible-playbook"
+    )
   )
 '''
 
