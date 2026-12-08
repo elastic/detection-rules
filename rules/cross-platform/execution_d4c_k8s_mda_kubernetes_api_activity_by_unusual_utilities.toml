@@ -4,7 +4,7 @@ integration = ["cloud_defend", "kubernetes"]
 maturity = "production"
 min_stack_comments = "Defend for Containers integration was re-introduced in 9.3.0"
 min_stack_version = "9.4.0"
-updated_date = "2026/11/03"
+updated_date = "2026/12/08"
 
 [rule]
 author = ["Elastic"]
@@ -91,7 +91,7 @@ sequence with maxspan=1s
   container.id like "*" and
   /* Covered by the rule "Direct Interactive Kubernetes API Request by Common Utilities" */
   not (
-     process.name in ("wget", "curl", "openssl", "socat", "ncat", "kubectl") or
+     process.name in ("wget", "curl", "openssl", "socat", "socat2", "ncat", "kubectl") or
      (
        /* Account for tools that execute utilities as a subprocess, in this case the target utility name will appear as a process arg */
        process.name in ("bash", "dash", "sh", "tcsh", "csh", "zsh", "ksh", "fish", "busybox") and
@@ -100,7 +100,7 @@ sequence with maxspan=1s
          "ssl_client", "/bin/ssl_client", "/usr/bin/ssl_client", "/usr/local/bin/ssl_client",
          "curl", "/bin/curl", "/usr/bin/curl", "/usr/local/bin/curl",
          "openssl", "/bin/openssl", "/usr/bin/openssl", "/usr/local/bin/openssl",
-         "socat", "/bin/socat", "/usr/bin/socat", "/usr/local/bin/socat",
+         "socat", "socat2", "/bin/socat", "/usr/bin/socat", "/usr/local/bin/socat", "/bin/socat2", "/usr/bin/socat2", "/usr/local/bin/socat2",
          "ncat", "/bin/ncat", "/usr/bin/ncat", "/usr/local/bin/ncat",
          "kubectl", "/bin/kubectl", "/usr/bin/kubectl", "/usr/local/bin/kubectl"
        ) and
