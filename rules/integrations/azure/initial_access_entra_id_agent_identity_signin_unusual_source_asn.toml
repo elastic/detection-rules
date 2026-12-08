@@ -2,14 +2,13 @@
 creation_date = "2026/11/25"
 integration = ["azure"]
 maturity = "production"
-updated_date = "2026/11/25"
+updated_date = "2026/12/08"
 
 [rule]
 author = ["Elastic"]
 description = """
 Identifies a Microsoft Entra agent identity (child of an agent identity blueprint) authenticating where the agent and
-source autonomous system number (ASN) together have not appeared in recent history. Agent identities authenticate
-through the blueprint token-exchange flow and normally originate from a fixed runtime egress. A first-seen network path
+source autonomous system number (ASN) together have not appeared in recent history. A first-seen network path
 for an agent identity can indicate a leaked blueprint credential being used from attacker infrastructure to mint child
 tokens, or an agent being driven from outside its intended runtime.
 """
@@ -36,16 +35,17 @@ note = """## Triage and analysis
 
 This rule matches successful **ServicePrincipalSignInLogs** events where the acting identity is a child agent identity
 (`azure.signinlogs.properties.agent.agent_type` is `agenticAppInstance`) and the pair
-`azure.signinlogs.properties.app_id` + `source.as.number` has not been seen in the history window. This is a first-seen
-network path for the agent, not proof of compromise by itself.
+`azure.signinlogs.properties.app_id` + `source.as.number` has not been seen in the ten-day history window.
+Check whether the agent previously used a different ASN. Its first sign-in also matches, even if it has never
+changed networks. Sign-ins from organizations identified as Microsoft by the query are excluded.
 
 #### Possible investigation steps
 
 - Identify the agent and its blueprint using `azure.signinlogs.properties.app_id` and
   `azure.signinlogs.properties.agent.parent_app_id` (the parent blueprint client ID).
 - Review `source.ip`, `source.as.organization.name`, and `source.geo.*` against the agent's expected runtime and egress.
-- Check for a preceding blueprint sign-in with a new credential (`agent.agent_type:agentIdentityBlueprintPrincipal` for the
-  same `parent_app_id`), which would indicate the two-stage token exchange with a possibly leaked credential.
+- For a fleet agent, match its `azure.signinlogs.properties.agent.parent_app_id` to the blueprint principal's
+  `azure.signinlogs.properties.app_id`. Check whether the blueprint used a new credential before the child sign-in.
 - Review the resource the agent accessed (`azure.signinlogs.properties.resource_display_name`) and whether it matches the
   agent's intended function.
 - Pivot on `azure.signinlogs.properties.agent.parent_app_id` to see whether multiple sibling agents authenticated from the
