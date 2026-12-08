@@ -2,7 +2,7 @@
 creation_date = "2026/10/20"
 integration = ["endpoint", "crowdstrike", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/10/23"
+updated_date = "2026/12/08"
 
 [rule]
 author = ["Elastic"]
@@ -16,7 +16,6 @@ false_positives = [
 ]
 from = "now-9m"
 index = [
-    "auditbeat-*",
     "endgame-*",
     "logs-crowdstrike.fdr*",
     "logs-endpoint.events.file*",
@@ -54,7 +53,9 @@ stage a profile for later loading with `apparmor_parser`.
 
 ### False positive analysis
 
-- AppArmor, application, container, virtualization, and security packages commonly install or update profiles.
+- AppArmor, application, container, virtualization, and security packages commonly install or update profiles. Exact
+  package-manager writes to package-managed profile, abstraction, and tunable paths are excluded. Local overrides and
+  profile-state links remain visible.
 - Administrators may add local overrides or reload profiles while deploying applications or troubleshooting denied
   access.
 - Configuration-management and image-building systems may enforce organization-specific policies. Confirm the artifact
@@ -78,11 +79,11 @@ risk_score = 21
 rule_id = "ead57786-2f51-4d9f-ae36-b9604ae3327c"
 setup = """## Setup
 
-This rule requires Linux file event data from Elastic Defend, CrowdStrike Falcon FileVantage/FIM through FDR,
-SentinelOne Cloud Funnel, or the Auditbeat file_integrity module. Elastic Defend currently reports creation, rename,
-and deletion, but not in-place Linux modifications. For CrowdStrike, collect FileIntegrityMonitorRuleMatched events for
-the paths covered by this rule. Validate SentinelOne Linux file-event emission in your deployment. When using Auditbeat,
-configure file_integrity to watch the paths covered by this rule.
+This rule requires Linux file event data from Elastic Defend, CrowdStrike Falcon FileVantage/FIM through FDR, or
+SentinelOne Cloud Funnel. Elastic Defend currently reports creation, rename, and deletion, but not in-place Linux
+modifications. For CrowdStrike, collect FileIntegrityMonitorRuleMatched events for the paths covered by this rule.
+Validate SentinelOne Linux file-event emission in your deployment. Auditbeat file-integrity and Elastic FIM coverage is
+handled by the separate FIM rule `192657ba-ab0e-4901-89a2-911d611eee98`.
 
 ### Elastic Defend Integration Setup
 Elastic Defend is integrated into the Elastic Agent using Fleet. Upon configuration, the integration allows the Elastic
@@ -124,7 +125,31 @@ timestamp_override = "event.ingested"
 type = "eql"
 query = '''
 file where host.os.type == "linux" and event.type != "deletion" and
-  file.path like "/etc/apparmor.d/*"
+  file.path like "/etc/apparmor.d/*" and not (
+    process.executable in (
+      "/bin/dpkg",
+      "/usr/bin/dpkg",
+      "/bin/rpm",
+      "/usr/bin/rpm",
+      "/bin/yum",
+      "/usr/bin/yum",
+      "/bin/dnf",
+      "/usr/bin/dnf",
+      "/bin/microdnf",
+      "/usr/bin/microdnf",
+      "/bin/pacman",
+      "/usr/bin/pacman",
+      "/sbin/apk",
+      "/usr/sbin/apk",
+      "/usr/bin/zypper",
+      "/usr/sbin/zypper"
+    ) and not
+    file.path like (
+      "/etc/apparmor.d/local/*",
+      "/etc/apparmor.d/disable/*",
+      "/etc/apparmor.d/force-complain/*"
+    )
+  )
 '''
 
 [[rule.threat]]
