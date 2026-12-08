@@ -2,7 +2,7 @@
 creation_date = "2026/10/20"
 integration = ["endpoint", "crowdstrike", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/10/23"
+updated_date = "2026/12/08"
 
 [rule]
 author = ["Elastic"]
@@ -50,8 +50,9 @@ invoked.
 
 ### False positive analysis
 
-- Sudo package installation and upgrades legitimately write shared objects in plugin directories and may update
-  `/etc/sudo.conf`.
+- Sudo package installation and upgrades legitimately write shared objects in plugin directories. The rule excludes
+  plugin-directory writes from exact package-manager executable paths, but intentionally continues to alert on
+  `/etc/sudo.conf` changes.
 - Approved configuration-management and system-imaging tools may enforce sudo configuration or deploy third-party
   plugins. Confirm the change against an authorized deployment record before creating an exception.
 - Third-party security, auditing, and session-recording products may install legitimate sudo plugins. Validate the
@@ -132,6 +133,33 @@ file where host.os.type == "linux" and event.type != "deletion" and
     "/usr/local/libexec/sudo/*",
     "/usr/local/lib/sudo/*",
     "/usr/local/lib64/sudo/*"
+  ) and not (
+    file.path like (
+      "/usr/libexec/sudo/*",
+      "/usr/lib/sudo/*",
+      "/usr/lib64/sudo/*",
+      "/usr/local/libexec/sudo/*",
+      "/usr/local/lib/sudo/*",
+      "/usr/local/lib64/sudo/*"
+    ) and
+    process.executable in (
+      "/bin/dpkg",
+      "/usr/bin/dpkg",
+      "/bin/rpm",
+      "/usr/bin/rpm",
+      "/bin/yum",
+      "/usr/bin/yum",
+      "/bin/dnf",
+      "/usr/bin/dnf",
+      "/bin/microdnf",
+      "/usr/bin/microdnf",
+      "/bin/pacman",
+      "/usr/bin/pacman",
+      "/sbin/apk",
+      "/usr/sbin/apk",
+      "/usr/bin/zypper",
+      "/usr/sbin/zypper"
+    )
   )
 '''
 
