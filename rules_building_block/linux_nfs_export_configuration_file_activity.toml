@@ -2,7 +2,8 @@
 creation_date = "2026/10/20"
 integration = ["endpoint", "crowdstrike", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/10/23"
+bypass_bbr_timing = true
+updated_date = "2026/12/08"
 
 [rule]
 author = ["Elastic"]
@@ -17,7 +18,6 @@ false_positives = [
 ]
 from = "now-9m"
 index = [
-    "auditbeat-*",
     "endgame-*",
     "logs-crowdstrike.fdr*",
     "logs-endpoint.events.file*",
@@ -79,11 +79,10 @@ risk_score = 21
 rule_id = "7ed3d1ba-747a-41de-a99a-d69958a48de5"
 setup = """## Setup
 
-This rule requires Linux file event data from Elastic Defend, CrowdStrike Falcon FileVantage/FIM through FDR,
-SentinelOne Cloud Funnel, or the Auditbeat file_integrity module. Elastic Defend currently reports creation, rename,
-and deletion, but not in-place Linux modifications. For CrowdStrike, collect FileIntegrityMonitorRuleMatched events for
-the paths covered by this rule. Validate SentinelOne Linux file-event emission in your deployment. When using Auditbeat,
-configure file_integrity to watch the paths covered by this rule.
+This rule requires Linux file event data from Elastic Defend, CrowdStrike Falcon FileVantage/FIM through FDR, or
+SentinelOne Cloud Funnel. Elastic Defend currently reports creation, rename, and deletion, but not in-place Linux
+modifications. For CrowdStrike, collect FileIntegrityMonitorRuleMatched events for the paths covered by this rule.
+Validate SentinelOne Linux file-event emission in your deployment.
 
 ### Elastic Defend Integration Setup
 Elastic Defend is integrated into the Elastic Agent using Fleet. Upon configuration, the integration allows the Elastic
@@ -108,17 +107,18 @@ For more information, refer to the
 [Elastic Defend documentation](https://www.elastic.co/guide/en/security/current/install-endpoint.html).
 """
 severity = "low"
+building_block_type = "default"
 tags = [
     "Domain: Endpoint",
     "OS: Linux",
     "Use Case: Threat Detection",
-    "Tactic: Collection",
     "Data Source: Elastic Defend",
     "Data Source: Elastic Endgame",
     "Data Source: Crowdstrike",
     "Data Source: SentinelOne",
     "Resources: Investigation Guide",
     "Rule Type: Event Correlation (EQL)",
+    "Rule Type: BBR",
     "Platform: Linux",
 ]
 timestamp_override = "event.ingested"
@@ -130,16 +130,3 @@ file where host.os.type == "linux" and event.type != "deletion" and
     "/etc/exports.d/*.exports"
   )
 '''
-
-[[rule.threat]]
-framework = "MITRE ATT&CK"
-
-[[rule.threat.technique]]
-id = "T1039"
-name = "Data from Network Shared Drive"
-reference = "https://attack.mitre.org/techniques/T1039/"
-
-[rule.threat.tactic]
-id = "TA0009"
-name = "Collection"
-reference = "https://attack.mitre.org/tactics/TA0009/"
