@@ -215,6 +215,7 @@ EXPECTED_RULE_TAGS = [
     "Data Source: Network Traffic",
     "Data Source: Okta",
     "Data Source: Okta System Logs",
+    "Data Source: OpenShell",
     "Data Source: OpenAI ChatGPT Enterprise",
     "Data Source: PAN-OS",
     "Data Source: PowerShell Logs",
@@ -324,6 +325,7 @@ EXPECTED_RULE_TAGS = [
     "Service: Azure Functions",
     "Service: Azure Key Vault",
     "Service: Azure OpenAI",
+    "Service: Azure Resource Manager",
     "Service: Azure Storage",
     "Service: GCP BigQuery",
     "Service: GCP Cloud Functions",
@@ -357,6 +359,7 @@ EXPECTED_RULE_TAGS = [
     "Tactic: Reconnaissance",
     "Tactic: Resource Development",
     "Tactic: Stealth",
+    "Threat: Agentic Offensive Frameworks",
     "Threat: AiTM Phishing",
     "Threat: BPFDoor",
     "Threat: Browser Extension Abuse",
@@ -470,7 +473,7 @@ EXPECTED_RULE_TAGS = [
 ]
 
 
-MACHINE_LEARNING_PACKAGES = ["LMD", "DGA", "DED", "ProblemChild", "Beaconing", "PAD"]
+MACHINE_LEARNING_PACKAGES = ["LMD", "DGA", "DED", "ProblemChild", "Beaconing", "PAD", "security_ai"]
 
 CodeString = NewType("CodeString", str)
 Markdown = NewType("Markdown", CodeString)
