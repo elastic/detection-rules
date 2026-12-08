@@ -103,16 +103,10 @@ query = '''
 sequence by host.id, process.entity_id with maxspan=15s
   [network where event.type == "start" and host.os.type == "linux" and
      event.action in ("connection_attempted", "connection_accepted") and
-     (
-       process.name : ("bash", "dash", "sh", "tcsh", "csh", "zsh", "ksh", "fish", "mksh", "ash", "socat") or
-       (process.name == "busybox" and process.args : ("bash", "dash", "sh", "ksh", "mksh", "ash"))
-     ) and destination.ip != null and
+     process.name : ("bash", "dash", "sh", "tcsh", "csh", "zsh", "ksh", "fish", "mksh", "ash", "socat") and destination.ip != null and
      not cidrmatch(destination.ip, "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "::1")]
   [process where event.type == "start" and host.os.type == "linux" and event.action == "exec" and
-     (
-       process.name in ("bash", "dash", "sh", "tcsh", "csh", "zsh", "ksh", "fish", "mksh", "ash") or
-       (process.name == "busybox" and process.args in ("bash", "dash", "sh", "ksh", "mksh", "ash"))
-     ) and (
+     process.name in ("bash", "dash", "sh", "tcsh", "csh", "zsh", "ksh", "fish", "mksh", "ash") and (
        (process.args : ("-i", "-il", "-li", "-l")) or (process.parent.name == "socat" and process.parent.args : "*exec*")
    )]
 '''
