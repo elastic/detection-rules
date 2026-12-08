@@ -3,16 +3,16 @@ creation_date = "2025/06/19"
 integration = ["endpoint", "crowdstrike", "sentinel_one_cloud_funnel", "cloud_defend"]
 maturity = "production"
 min_stack_comments = "Defend for Containers integration was re-introduced in 9.3.0"
-min_stack_version = "9.3.0"
-updated_date = "2026/09/18"
+min_stack_version = "9.4.0"
+updated_date = "2026/11/30"
 
 [rule]
 author = ["Elastic"]
 description = """
-This rule detects potential kubectl network configuration modification activity by monitoring for process events
-where the kubectl command is executed with arguments that suggest an attempt to modify network configurations in
-Kubernetes. This could indicate an adversary trying to manipulate network settings for malicious purposes, such as
-establishing unauthorized access or exfiltrating data.
+This rule detects kubectl port-forward, proxy or expose commands that expose Kubernetes workloads or the Kubernetes API
+beyond the local loopback interface, weaken the kubectl proxy request filtering, or are executed from within a
+container or from a suspicious parent location. Adversaries may abuse these commands to tunnel traffic into the
+cluster, expose internal services or the API server to the network, or establish unauthorized access paths.
 """
 from = "now-9m"
 index = [
@@ -44,11 +44,10 @@ Kubectl is a command-line tool for interacting with Kubernetes clusters, allowin
 
 ### False positive analysis
 
-- Legitimate administrative tasks using kubectl port-forward or proxy commands can trigger the rule. To manage this, create exceptions for known administrative scripts or users who frequently perform these tasks.
-- Automated scripts or cron jobs that use kubectl for network configuration changes may cause false positives. Identify these scripts and exclude their specific command patterns or parent processes from the rule.
-- Development environments where developers frequently use kubectl for testing purposes might generate alerts. Consider excluding specific user accounts or directories associated with development activities.
-- Continuous integration/continuous deployment (CI/CD) pipelines that utilize kubectl for deployment processes can be a source of false positives. Exclude the CI/CD tool's process names or execution paths from the rule.
-- Temporary directories like /tmp or /var/tmp used by legitimate applications for kubectl operations can trigger alerts. Review and whitelist these specific applications or their execution contexts.
+- Developers or administrators may intentionally bind `kubectl port-forward` or `kubectl proxy` to `0.0.0.0` to share access with other hosts, for example on a jump host or a shared development VM. Validate the user and host, and create exceptions for known jump hosts or user accounts with a documented need.
+- Platform teams may use `kubectl expose --type=NodePort` or `--type=LoadBalancer` during legitimate service provisioning. Prefer exceptions scoped to the specific automation user, host, or command line rather than to the subcommand.
+- Some CI/CD runners and operator containers legitimately run kubectl inside a container. The rule already excludes common runner and workflow entrypoints (GitLab Runner, GitHub Actions runners, Buildkite, Argo Workflows, Tekton, Jenkins agents). For other in-house tooling, exclude by `container.image.name`, `orchestrator.resource.name` or `process.entry_leader.executable` rather than by `container.id`, which changes on every run.
+- Executions from `/tmp`, `/dev/shm` or hidden parents are rarely legitimate; investigate these before considering any exception.
 
 ### Response and remediation
 
@@ -60,7 +59,7 @@ Kubectl is a command-line tool for interacting with Kubernetes clusters, allowin
 - Escalate the incident to the security operations team for further investigation and to determine if additional systems or data have been affected.
 - Implement enhanced monitoring and logging for kubectl activities and network configuration changes to detect and respond to similar threats more effectively in the future.
 """
-risk_score = 21
+risk_score = 47
 rule_id = "877cc04a-3320-411d-bbe9-53266fa5e107"
 setup = """## Setup
 
@@ -87,7 +86,7 @@ For more details on Elastic Agent configuration settings, refer to the [helper g
 - To complete the integration, select "Add Elastic Agent to your hosts" and continue to the next section to install the Elastic Agent on your hosts.
 For more details on Elastic Defend refer to the [helper guide](https://www.elastic.co/guide/en/security/current/install-endpoint.html).
 """
-severity = "low"
+severity = "medium"
 tags = [
     "Domain: Endpoint",
     "Domain: Containers",
@@ -102,9 +101,7 @@ tags = [
     "Data Source: SentinelOne",
     "Data Source: Elastic Defend for Containers",
     "Resources: Investigation Guide",
-    "Noise: High",
-    "Performance: Normal",
-    "Profile: Aggressive",
+    "Profile: Recommended",
     "Rule Type: Event Correlation (EQL)",
     "Platform: Linux",
     "Platform: macOS",
@@ -115,17 +112,37 @@ type = "eql"
 query = '''
 process where host.os.type in ("linux", "macos") and event.type == "start" and
 event.action in ("exec", "exec_event", "start", "ProcessRollup2") and
-process.name == "kubectl" and (
-  process.args == "port-forward" and process.args like "*:*" or
-  process.args in ("proxy", "expose")
-) and (
-  process.parent.name in ("bash", "dash", "sh", "tcsh", "csh", "zsh", "ksh", "fish") or
+process.name == "kubectl" and
+process.args in ("port-forward", "proxy", "expose") and
+(
+  /* exposure beyond loopback or weakened proxy request filtering */
+  process.args like (
+    "--address=0.0.0.0", "--address=*,0.0.0.0*", "0.0.0.0", "--address=::", "::",
+    "--accept-hosts=*", "--disable-filter*", "--accept-paths=*",
+    "--type=NodePort", "--type=LoadBalancer", "NodePort", "LoadBalancer",
+    "--external-ip*"
+  ) or
+
+  /* kubectl tunneling from within a container, excluding common CI/CD runner and workflow entrypoints */
   (
-    process.parent.executable like (
-      "/tmp/*", "/private/tmp/*", "/var/tmp/*", "/private/var/tmp/*", "/dev/shm/*", "/root/*", "/home/*", "/Users/*"
-    ) or
-    process.parent.name like (".*", "*.sh", "python*")
-  )
+    (
+      event.dataset == "cloud_defend.process" or
+      ?process.entry_leader.entry_meta.type == "container"
+    ) and
+    not process.parent.name in (
+      "gitlab-runner", "gitlab-runner-helper", "Runner.Worker", "Runner.Listener", "buildkite-agent",
+      "argoexec", "entrypoint", "jenkins-agent", "helm", "skaffold", "tilt", "make"
+    ) and
+    not process.parent.executable like (
+      "/tekton/bin/*", "/var/run/argo/*", "/home/runner/bin/*", "/builds/*", "/home/jenkins/agent/*"
+    )
+  ) or
+
+  /* executed from staging or hidden locations */
+  process.parent.executable like (
+    "/tmp/*", "/private/tmp/*", "/var/tmp/*", "/private/var/tmp/*", "/dev/shm/*", "/run/*", "/var/run/*"
+  ) or
+  process.parent.name like ".*"
 )
 '''
 
