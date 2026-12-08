@@ -1,15 +1,19 @@
 [metadata]
+bypass_bbr_timing = true
 creation_date = "2026/10/20"
 integration = ["endpoint", "crowdstrike", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/10/23"
+updated_date = "2026/12/08"
 
 [rule]
 author = ["Elastic"]
+building_block_type = "default"
 description = """
 Detects non-deletion file activity involving startup configuration for interactive Linux tools such as Bash completion,
 Vim, GDB, tmux, and GNU Screen. These files may contain commands, scripts, plugins, or directives that execute when a
 user starts the associated tool. Adversaries may abuse these trusted initialization paths to establish persistence.
+This building block separates user-controlled startup files from package-heavy system paths. Known package writers are
+excluded only from the system-path branch so matching user startup activity remains available for correlation.
 """
 false_positives = [
     "Legitimate tool installation, plugin deployment, user customization, and configuration-management activity.",
@@ -117,6 +121,7 @@ tags = [
     "Data Source: Crowdstrike",
     "Data Source: SentinelOne",
     "Resources: Investigation Guide",
+    "Rule Type: BBR",
     "Rule Type: Event Correlation (EQL)",
     "Platform: Linux",
 ]
@@ -124,21 +129,12 @@ timestamp_override = "event.ingested"
 type = "eql"
 query = '''
 file where host.os.type == "linux" and event.type != "deletion" and
-  file.path like (
-    "/etc/bash_completion",
-    "/etc/bash_completion.d/*",
-    "/usr/share/bash-completion/completions/*",
-    "/usr/local/share/bash-completion/completions/*",
+  (
+   file.path like (
     "/home/*/.bash_completion",
     "/root/.bash_completion",
     "/home/*/.local/share/bash-completion/completions/*",
     "/root/.local/share/bash-completion/completions/*",
-    "/etc/vimrc",
-    "/etc/vim/vimrc",
-    "/etc/vim/vimrc.local",
-    "/etc/vim/vimrc.d/*",
-    "/usr/share/vim/vim*/plugin/*.vim",
-    "/usr/local/share/vim/vim*/plugin/*.vim",
     "/home/*/.vimrc",
     "/root/.vimrc",
     "/home/*/.vim/plugin/*.vim",
@@ -152,17 +148,36 @@ file where host.os.type == "linux" and event.type != "deletion" and
     "/root/.gdbinit",
     "/home/*/.config/gdb/gdbinit",
     "/root/.config/gdb/gdbinit",
-    "/etc/tmux.conf",
-    "/etc/tmux/*.conf",
-    "/usr/local/etc/tmux.conf",
     "/home/*/.tmux.conf",
     "/root/.tmux.conf",
     "/home/*/.config/tmux/tmux.conf",
     "/root/.config/tmux/tmux.conf",
-    "/etc/screenrc",
-    "/usr/local/etc/screenrc",
     "/home/*/.screenrc",
     "/root/.screenrc"
+   ) or
+   (
+    file.path like (
+      "/etc/bash_completion",
+      "/etc/bash_completion.d/*",
+      "/usr/share/bash-completion/completions/*",
+      "/usr/local/share/bash-completion/completions/*",
+      "/etc/vimrc",
+      "/etc/vim/vimrc",
+      "/etc/vim/vimrc.local",
+      "/etc/vim/vimrc.d/*",
+      "/usr/share/vim/vim*/plugin/*.vim",
+      "/usr/local/share/vim/vim*/plugin/*.vim",
+      "/etc/gdbinit",
+      "/etc/gdb/gdbinit",
+      "/etc/gdb/gdbinit.d/*",
+      "/etc/tmux.conf",
+      "/etc/tmux/*.conf",
+      "/usr/local/etc/tmux.conf",
+      "/etc/screenrc",
+      "/usr/local/etc/screenrc"
+    ) and
+    not process.name in ("dpkg", "snap-update-ns")
+   )
   )
 '''
 
