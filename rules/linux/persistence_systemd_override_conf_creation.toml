@@ -2,7 +2,7 @@
 creation_date = "2026/06/05"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/01"
 
 [rule]
 author = ["Elastic"]
@@ -95,7 +95,7 @@ tags = [
 timestamp_override = "event.ingested"
 type = "eql"
 query = '''
-file where host.os.type == "linux" and event.action in ("rename", "creation") and
+file where host.os.type == "linux" and event.action in ("rename", "creation") and process.executable != null and
 file.extension == "conf" and file.path like (
   "/etc/systemd/system/*.d/*.conf", "/etc/systemd/user/*.d/*.conf", "/usr/local/lib/systemd/system/*.d/*.conf",
   "/lib/systemd/system/*.d/*.conf", "/usr/lib/systemd/system/*.d/*.conf", "/usr/lib/systemd/user/*.d/*.conf",
@@ -109,8 +109,11 @@ not process.executable in (
   "/usr/bin/dpkg-divert", "/bin/dpkg-divert", "/sbin/apk", "/usr/sbin/apk", "/usr/local/sbin/apk", "/usr/bin/dnf5",
   "/usr/bin/apt", "/usr/bin/puppet", "/bin/puppet", "/opt/puppetlabs/puppet/bin/puppet", "/usr/bin/pacman",
   "/usr/bin/chef-client", "/bin/chef-client", "/usr/bin/pamac-daemon", "/bin/pamac-daemon", "/usr/local/bin/dockerd",
-  "/usr/bin/crio", "/usr/bin/podman", "/usr/bin/tdnf", "/usr/bin/apk",
-  "/usr/libexec/netplan/generate", "/usr/lib/systemd/system-generators/netplan"
+  "/usr/bin/crio", "/usr/bin/podman", "/usr/bin/tdnf", "/usr/bin/apk", "/usr/lib/systemd/systemd", "/usr/bin/sleep", 
+  "/usr/libexec/netplan/generate", "/usr/lib/systemd/system-generators/netplan", "/usr/bin/gpg2", "/bin/logger", 
+  "/opt/puppetlabs/puppet/bin/ruby", "/usr/local/logscale-collector/logscale-collector-update", 
+  "/opt/veeam/transport/veeamtransport", "/usr/libexec/netplan/generate", "/usr/bin/qemu-aarch64",
+  "/usr/lib/systemd/system-generators/netplan", "/usr/libexec/postfix/pickup", "/lib/systemd/systemd"
 )
 '''
 
