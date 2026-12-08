@@ -2,7 +2,7 @@
 creation_date = "2021/11/22"
 integration = ["endpoint", "windows", "system", "m365_defender", "sentinel_one_cloud_funnel", "crowdstrike"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/08"
 
 [rule]
 author = ["Austin Songer"]
@@ -31,7 +31,7 @@ note = """## Triage and analysis
 
 PowerShell is one of the main tools system administrators use for automation, report routines, and other tasks. This makes it available for use in various environments, and creates an attractive way for attackers to execute code.
 
-Attackers can try to cover their tracks by clearing PowerShell console history. PowerShell has two different ways of logging commands: the built-in history and the command history managed by the PSReadLine module. This rule looks for the execution of commands that can clear the built-in PowerShell logs or delete the `ConsoleHost_history.txt` file.
+Attackers can try to cover their tracks by clearing PowerShell console history. PowerShell has two different ways of logging commands: the built-in history and the command history managed by the PSReadLine module. This rule looks for commands that clear the built-in history, delete or empty the `ConsoleHost_history.txt` file, or disable saving PSReadLine history.
 
 #### Possible investigation steps
 
@@ -113,7 +113,7 @@ process where host.os.type == "windows" and event.type == "start" and
   (
     process.command_line : "*Clear-History*" or
     (
-      process.command_line : ("*Remove-Item*", "* rm *") and
+      process.command_line : ("*Remove-Item*", "* rm *", "*Clear-Content*", "* clc *", "*\"clc *", "*'clc *") and
       process.command_line : ("*ConsoleHost_history.txt*", "*(Get-PSReadlineOption).HistorySavePath*")
     ) or
     (process.command_line : "*Set-PSReadlineOption*" and process.command_line : "*SaveNothing*")
