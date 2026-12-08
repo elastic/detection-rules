@@ -7,9 +7,12 @@ updated_date = "2026/12/04"
 [rule]
 author = ["Elastic"]
 description = """
-Identifies attempts to stop or disable endpoint security software on Linux or macOS through service managers,
-launchctl, or vendor command-line utilities. Adversaries may impair these tools before deploying payloads or
-performing follow-on activity to avoid detection and prevention.
+Identifies attempts to unload, boot out or disable the launch daemons and agents of third-party endpoint
+detection and response (EDR) software, consumer antivirus and endpoint telemetry or device-control tools
+via launchctl, or to disable protection through a vendor command-line utility (mdatp, falconctl, sentinelctl).
+Adversaries disable these tools prior to deploying payloads or performing actions on objective in order to
+avoid detection and prevention.
+On Linux, the rule also detects service-manager operations that stop or disable endpoint security software.
 """
 from = "now-9m"
 index = [
@@ -30,28 +33,26 @@ note = """## Triage and analysis
 
 ### Investigating Endpoint Security Software Stopped or Disabled
 
-Endpoint security software commonly runs as a system service on Linux or a launch daemon on macOS. An adversary with
-administrative rights can stop or disable these services, unload their launch daemons, or weaken protection through a
-vendor CLI. This rule detects service-manager operations, launchctl activity targeting known security products, and
-Microsoft Defender, CrowdStrike, or SentinelOne commands that disable protection.
+On macOS, EDR sensors, consumer antivirus agents, and endpoint telemetry or device-control tools run as launch daemons registered under `/Library/LaunchDaemons`. An adversary with administrative rights can stop them with `launchctl unload` or `launchctl bootout`, or disable protection through the vendor CLI (for example `mdatp config real-time-protection --value disabled` or `falconctl unload`). This rule alerts when such a command targets a known vendor label and the responsible process is not a known MDM agent, uninstaller or package install script.
+
+On Linux, endpoint security software commonly runs as a system service. An adversary with administrative rights can
+stop or disable these services through service managers before performing follow-on activity.
 
 ### Possible investigation steps
 
-- Review `process.command_line` to identify which product, service, label, or utility was targeted and whether the
-  operation would have succeeded.
+- Review `process.command_line` to identify which vendor label or utility was targeted and whether the command would have succeeded (unload requires root).
 - Inspect `process.parent.executable` and `process.Ext.effective_parent.executable` to determine whether the action came from an interactive terminal, a script, a remote session (SSH, RMM) or an application.
 - On Linux, confirm the service state and review systemd or init logs. On macOS, confirm whether the launch daemon is
   still loaded. Check the vendor console to determine whether the sensor went offline.
-- Check for a vendor uninstall or upgrade on the same host in the surrounding minutes and correlate it with package
-  manager logs or approved change records.
+- Check for a vendor uninstall or upgrade on the same host in the surrounding minutes (package install logs, `installer` or `pkgutil` activity, change tickets).
 - Look for preceding privilege escalation (`sudo`, `osascript ... with administrator privileges`) and for follow-on activity after the unload: new launch agents or daemons, downloads via `curl`, archive or credential access, outbound connections.
 - Confirm with the vendor console whether the sensor on this host went offline at the time of the alert.
 
 ### False positive analysis
 
-- Vendor uninstallers, upgrade scripts, package scripts, and administrators performing approved maintenance may
-  legitimately stop or unload security software. If a recurring executable is confirmed, exclude its full path rather
-  than the product service or label.
+- Vendor uninstallers, upgrade scripts and `package_script_service` legitimately unload their own daemons. If a specific uninstaller path is observed, add it to the parent or effective-parent exclusions rather than excluding the vendor label.
+- On Linux, vendor uninstallers, package scripts, and approved maintenance may legitimately stop security software.
+  If a recurring executable is confirmed, exclude its full path rather than the product service or label.
 - A code-signed, trusted helper under `/Library/PrivilegedHelperTools` is excluded. A shell or Terminal session is not excluded, because an interactive shell is also a common attacker path.
 - MDM and RMM agents from Jamf, Mosyle, Intune, and NinjaOne performing managed removals are excluded; add other
   management agents in use in your environment by their full executable path.
@@ -60,8 +61,9 @@ Microsoft Defender, CrowdStrike, or SentinelOne commands that disable protection
 ### Response and remediation
 
 - Isolate the host if the unload was not part of a sanctioned change and the security sensor is confirmed offline.
-- Restart and re-enable the affected service or launch daemon, restore vendor protection settings, and verify that the
-  sensor reports healthy in its management console.
+- Reload the affected daemon (`launchctl bootstrap system /Library/LaunchDaemons/<label>.plist`) or re-enable protection through the vendor console, and verify the sensor reports healthy.
+- On Linux, restart and re-enable the affected service and verify that the sensor reports healthy in its management
+  console.
 - Investigate how administrative privileges were obtained and whether other defenses (Gatekeeper, SIP, TCC, Elastic Agent) were tampered with on the same host.
 - Collect the process tree, shell history and any dropped files for the responsible process and search the environment for the same command line on other hosts.
 - Reset credentials for the user account involved if the activity originated from a compromised session.
@@ -217,20 +219,20 @@ not (
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-  [rule.threat.tactic]
-  name = "Defense Evasion"
-  id = "TA0005"
-  reference = "https://attack.mitre.org/tactics/TA0005/"
+[[rule.threat.technique]]
+id = "T1562"
+name = "Impair Defenses"
+reference = "https://attack.mitre.org/techniques/T1562/"
 
-  [[rule.threat.technique]]
-  name = "Impair Defenses"
-  id = "T1562"
-  reference = "https://attack.mitre.org/techniques/T1562/"
+[[rule.threat.technique.subtechnique]]
+id = "T1562.001"
+name = "Disable or Modify Tools"
+reference = "https://attack.mitre.org/techniques/T1562/001/"
 
-    [[rule.threat.technique.subtechnique]]
-    name = "Disable or Modify Tools"
-    id = "T1562.001"
-    reference = "https://attack.mitre.org/techniques/T1562/001/"
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
 
 [[rule.threat]]
 framework = "MITRE ATT&CK"
