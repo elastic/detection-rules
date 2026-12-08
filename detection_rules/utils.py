@@ -71,6 +71,13 @@ def dict_hash(obj: dict[Any, Any]) -> str:
     return hashlib.sha256(raw_bytes).hexdigest()
 
 
+def strip_index_expression(index: str) -> str:
+    """Strip cross-cluster prefixes and component selectors from an index pattern."""
+    # CCS uses a single colon and selectors a double colon. Index names cannot contain `:`.
+    # e.g. remote:logs-*::failures -> logs-*
+    return index.strip().split("::", 1)[0].strip().split(":", 1)[-1]
+
+
 def ensure_list_of_strings(value: str | list[str]) -> list[str]:
     """Ensure or convert a value is a list of strings."""
     if isinstance(value, str):
@@ -438,7 +445,11 @@ def load_json_from_branch(repo: Repository, file_path: str, branch: str) -> dict
         raise ValueError("Receive a list instead of a single value")  # noqa: TRY004
 
     content_file = content_files
-    content = content_file.decoded_content
+    if content_file.encoding == "base64":
+        content = content_file.decoded_content
+    else:
+        # the contents API returns no content (encoding "none") for files over 1 MB; the blob API serves up to 100 MB
+        content = base64.b64decode(repo.get_git_blob(content_file.sha).content)
     data = content.decode("utf-8")
     return json.loads(data)
 
