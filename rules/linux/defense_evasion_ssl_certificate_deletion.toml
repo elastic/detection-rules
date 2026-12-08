@@ -2,7 +2,7 @@
 creation_date = "2024/08/28"
 integration = ["endpoint", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/01"
 
 [rule]
 author = ["Elastic"]
@@ -96,13 +96,16 @@ timestamp_override = "event.ingested"
 type = "eql"
 query = '''
 file where host.os.type == "linux" and event.type == "deletion" and process.executable != null and
-file.path : "/etc/ssl/certs/*" and file.extension in ("pem", "crt") and
+file.path like "/etc/ssl/certs/*" and file.extension in ("pem", "crt") and
 not (
+  (process.name in ("rm", "gnurm") and file.extension == "pem") or
   process.name in ("dockerd", "pacman") or
   process.executable in (
-    "/kaniko/executor", "/usr/sbin/update-ca-certificates", "/usr/bin/gnurm", "/usr/bin/podman",
-    "/usr/local/bin/executor", "/opt/kaniko/executor", "/.envbuilder/bin/envbuilder", "/opt/kaspersky/kesl/libexec/kesl"
-  )
+    "/kaniko/executor", "/usr/sbin/update-ca-certificates", "/usr/bin/podman", "/usr/lib/systemd/systemd",
+    "/usr/local/bin/executor", "/opt/kaniko/executor", "/.envbuilder/bin/envbuilder", "/opt/kaspersky/kesl/libexec/kesl",
+    "/usr/sbin/sshd", "/lib/systemd/systemd", "/dev/.buildkit_qemu_emulator"
+  ) or
+  (process.executable like "/opt/saltstack/salt/bin/python*" and file.path == "/etc/ssl/certs/salt-master.crt")
 )
 '''
 
@@ -141,3 +144,8 @@ reference = "https://attack.mitre.org/techniques/T1485/"
 id = "TA0040"
 name = "Impact"
 reference = "https://attack.mitre.org/tactics/TA0040/"
+
+[rule.alert_suppression]
+group_by = ["host.id"]
+duration = { unit = "h", value = 1 }
+missing_fields_strategy = "suppress"
