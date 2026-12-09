@@ -7,48 +7,47 @@ updated_date = "2026/12/09"
 [rule]
 author = ["Elastic"]
 description = """
-Identifies an application adding user sponsors to five or more distinct Microsoft Entra service principals in the
-rule's lookback window. This can surface bulk agent onboarding by an unexpected blueprint, but adding a sponsor to
-existing identities produces the same signal. The alert does not establish that the targets are agents or newly created.
+Identifies a Microsoft Entra agent identity blueprint principal creating five or more distinct service principals with
+initial sponsorship in the rule's lookback window. An attacker operating a compromised or consented third-party
+blueprint could provision a fleet of agent identities for persistence or to spread activity across identities.
+The alert identifies provisioning; it does not establish credential theft, external ownership, or subsequent use.
 """
 false_positives = [
     """
-    Fleet onboarding and sponsor maintenance on existing identities can both reach the threshold. Compare the acting
-    application's service principal ID and affected targets with the approved change.
+    Approved fleet deployments can reach the threshold. Compare the blueprint and newly provisioned targets with
+    the deployment record.
     """,
 ]
 from = "now-65m"
 interval = "1h"
 language = "esql"
 license = "Elastic License v2"
-name = "Entra ID Application Added Sponsors to Multiple Service Principals"
+name = "Entra ID Multiple Agent Identities Created by a Blueprint Principal"
 note = """## Triage and analysis
 
-### Investigating Entra ID Application Added Sponsors to Multiple Service Principals
+### Investigating Entra ID Multiple Agent Identities Created by a Blueprint Principal
 
-`Esql.agent_identity_count` counts distinct service principal target IDs in successful `Add user sponsor` events
-for one initiating application. It is not a creation count. Multiple sponsors on the same target count once.
+The rule requires a successful blueprint principal sign-in and pairs successful creation and sponsor audits by tenant,
+initiating service principal, target object ID and request correlation ID. Repeated events for one target count once.
+Sponsor changes on existing targets do not qualify. Both audit and sign-in telemetry must arrive within the lookback.
 
 #### Possible investigation steps
 
-- Identify the acting application from `azure.auditlogs.properties.initiated_by.app.servicePrincipalId`. If it might be
-  a blueprint, check sign-ins for the same principal ID and agent type `agentIdentityBlueprintPrincipal`.
-- Use `Esql.agent_identity_names` and `Esql.sponsor_ids` to identify the affected targets and sponsors. For each target
-  ID, check for a successful `Add service principal` audit with the same tenant, actor and correlation ID. A paired
-  `Update service principal` instead is consistent with maintenance. Verify the target's directory type separately.
-- If the actor is a blueprint, determine whether it is owned by this tenant or by an external organization (service principal
-  `appOwnerOrganizationId`), which would indicate a consented third-party blueprint.
-- If unexpected identities were created, review their sign-ins and Microsoft Graph activity for data access.
+- Use the tenant, creator service principal ID and target IDs in the alert to confirm the new identities' directory type
+  and parent blueprint. The creation audit alone can label a verified blueprint actor `notAgentic`.
+- Check the blueprint's `appOwnerOrganizationId` and tenant consent record. External ownership is not itself evidence
+  of compromise. For a tenant-owned blueprint, review recent credential changes and unexpected authentication.
+- Look for subsequent successful sign-ins and resource operations by distinct children. Separate provisioning from
+  evidence that several children were actually used, and compare the activity with the authorized deployment.
 
 ### False positive analysis
 
-- Confirm with the owner whether the burst was an approved deployment or a sponsor change on an existing fleet.
+- Confirm with the owner whether the burst was an approved fleet deployment.
 
 ### Response and remediation
 
-- For unauthorized sponsor changes, restore the approved sponsor relationships and review the acting application's
-  permissions. Do not delete existing identities based on this alert alone. If separate evidence confirms unauthorized
-  creation or blueprint compromise, contain the affected principal and review its credentials and consent.
+- If unauthorized creation is confirmed, contain the affected blueprint and newly created identities, review blueprint
+  credentials and tenant consent, and scope downstream activity before removing identities.
 """
 references = [
     "https://www.proofpoint.com/us/blog/threat-insight/BluePhishing-Initial-Access-via-Third-Party-Agent-Blueprint-Consent",
@@ -65,6 +64,7 @@ tags = [
     "Data Source: Azure",
     "Data Source: Microsoft Entra ID",
     "Data Source: Microsoft Entra ID Audit Logs",
+    "Data Source: Microsoft Entra ID Sign-In Logs",
     "Use Case: Identity and Access Audit",
     "Use Case: Threat Detection",
     "Tactic: Persistence",
@@ -76,21 +76,31 @@ timestamp_override = "event.ingested"
 type = "esql"
 
 query = '''
-from logs-azure.auditlogs-* metadata _id, _version, _index
-| where data_stream.dataset == "azure.auditlogs"
-    and azure.auditlogs.operation_name == "Add user sponsor"
-    and event.outcome in ("success", "Success")
+from logs-azure.auditlogs-*, logs-azure.signinlogs-* metadata _id, _version, _index
+| where azure.tenant_id is not null and (
+  (data_stream.dataset == "azure.auditlogs" and event.outcome in ("success", "Success")
+    and azure.auditlogs.operation_name in ("Add service principal", "Add user sponsor")
+    and azure.correlation_id is not null
     and `azure.auditlogs.properties.target_resources.0.type` == "ServicePrincipal"
-    and azure.auditlogs.properties.initiated_by.app.servicePrincipalId is not null
+    and `azure.auditlogs.properties.target_resources.0.id` is not null
+    and azure.auditlogs.properties.initiated_by.app.servicePrincipalId is not null)
+  or (data_stream.dataset == "azure.signinlogs"
+    and azure.signinlogs.properties.agent.agent_type == "agentIdentityBlueprintPrincipal"
+    and azure.signinlogs.properties.status.error_code == 0
+    and azure.signinlogs.properties.service_principal_id is not null))
+| eval Esql.azure_service_principal_id = coalesce(azure.auditlogs.properties.initiated_by.app.servicePrincipalId,
+                                                  azure.signinlogs.properties.service_principal_id)
+| stats Esql.audit_operation_count_distinct = count_distinct(azure.auditlogs.operation_name),
+        Esql.blueprint_signin_count = count(*) where data_stream.dataset == "azure.signinlogs"
+  by azure.tenant_id, Esql.azure_service_principal_id, azure.correlation_id, `azure.auditlogs.properties.target_resources.0.id`
+| where Esql.audit_operation_count_distinct == 2 or Esql.blueprint_signin_count > 0
 | stats
-    Esql.agent_identity_count = count_distinct(`azure.auditlogs.properties.target_resources.0.id`),
-    Esql.agent_identity_names = values(`azure.auditlogs.properties.target_resources.0.display_name`),
-    Esql.sponsor_ids = values(`azure.auditlogs.properties.target_resources.0.modified_properties.0.new_value`),
-    Esql.first_seen = min(@timestamp),
-    Esql.last_seen = max(@timestamp)
-  by azure.auditlogs.properties.initiated_by.app.servicePrincipalId
-| where Esql.agent_identity_count >= 5
-| keep azure.auditlogs.properties.initiated_by.app.servicePrincipalId, Esql.agent_identity_count, Esql.agent_identity_names, Esql.sponsor_ids, Esql.first_seen, Esql.last_seen
+    Esql.agent_identity_count = count_distinct(`azure.auditlogs.properties.target_resources.0.id`) where Esql.audit_operation_count_distinct == 2,
+    Esql.azure_auditlogs_target_id_values = values(`azure.auditlogs.properties.target_resources.0.id`) where Esql.audit_operation_count_distinct == 2,
+    Esql.blueprint_signin_count_sum = sum(Esql.blueprint_signin_count)
+  by azure.tenant_id, Esql.azure_service_principal_id
+| where Esql.agent_identity_count >= 5 and Esql.blueprint_signin_count_sum > 0
+| keep azure.tenant_id, Esql.azure_service_principal_id, Esql.agent_identity_count, Esql.azure_auditlogs_target_id_values, Esql.blueprint_signin_count_sum
 '''
 
 
