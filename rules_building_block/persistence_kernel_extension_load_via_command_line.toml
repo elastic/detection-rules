@@ -39,7 +39,12 @@ type = "eql"
 query = '''
 process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
   (process.name in ("kextload", "kextutil") or (process.name == "kmutil" and process.args == "load")) and
-  not process.args like ("/System/Library/*", "com.apple.*")
+  /* the exclusion only applies to a single extension so that an Apple path cannot hide a second one */
+  not (
+    process.args like "/System/Library/*" and
+    ((process.name in ("kextload", "kextutil") and process.args_count == 2) or
+     (process.name == "kmutil" and process.args_count == 4))
+  )
 '''
 
 

@@ -39,7 +39,11 @@ query = '''
 process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
   (
     /* a command after -l only checks whether that command is allowed, which installers such as Homebrew do */
-    (process.name == "sudo" and process.args in ("-l", "-ll", "--list") and process.args_count == 2) or
+    (process.name == "sudo" and process.args in ("-l", "-ll", "--list", "-nl", "-ln") and
+     (process.args_count == 2 or
+      (process.args_count == 3 and process.args in ("-n", "--non-interactive")) or
+      (process.args_count == 4 and process.args in ("-U", "--other-user")) or
+      (process.args_count == 5 and process.args in ("-U", "--other-user") and process.args in ("-n", "--non-interactive")))) or
     (process.name in ("cat", "less", "more", "head", "tail", "strings", "cp", "ditto") and
      process.args like ("/etc/sudoers", "/private/etc/sudoers", "/usr/local/etc/sudoers",
                         "/etc/sudoers.d/*", "/private/etc/sudoers.d/*"))
