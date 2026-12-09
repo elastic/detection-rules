@@ -1,0 +1,179 @@
+[metadata]
+creation_date = "2026/12/09"
+integration = ["iis", "network_traffic"]
+maturity = "production"
+min_stack_comments = "Requires ES|QL JSON_EXTRACT on _source to read fields that exist in only one of the data sources."
+min_stack_version = "9.4.0"
+updated_date = "2026/12/09"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies HTTP requests to IIS web servers carrying a VB.NET code injection payload, which may indicate an attempt to
+exploit NemesIIS (CVE-2026-142748), a pre-authentication remote code execution flaw in ASP.NET Framework.
+"""
+false_positives = [
+    "Legitimate requests containing the same Unicode characters, such as pasted code samples or documentation text.",
+]
+from = "now-6m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "Potential NemesIIS Code Injection Request (CVE-2026-142748)"
+note = """## Triage and analysis
+
+### Investigating Potential NemesIIS Code Injection Request (CVE-2026-142748)
+
+An alert is an HTTP request whose decoded target holds a line or paragraph separator next to a quote character. NemesIIS
+payloads use that pair to end a string and start new code in the VB.NET source that ASP.NET generates from the request
+path. A match does not show that the destination is vulnerable or that code ran.
+
+#### Possible investigation steps
+
+- Does `request_target` contain injected VB.NET code?
+  - Why: the quote closes a string in the generated source and the separator starts a new line, so a real payload shows
+    code structure between them.
+  - Focus: `request_target`, `http.request.method`, and `user_agent.original`.
+  - Implication: escalate when the decoded target has code-like content, for example a process-launch call. A cookieless
+    token such as "(X(A))", a parent-directory segment, or a "/Windows/WinSxS/" route raises suspicion, but their absence
+    does not lower it. Lower suspicion when the characters sit in quoted text with no code structure.
+
+- Is the destination IIS with ASP.NET Framework, and is it patched?
+  - Why: only ASP.NET Framework on IIS is affected, and ASP.NET Core is not. Legacy path handling, which the documented
+    traversal relies on, applies when an application targets a framework below 4.6.2.
+  - Focus: `destination.ip` and `destination.port`, plus `host.name` on IIS records. On network records `host.name`
+    names the sensor, not the target.
+  - Implication: escalate when the destination is IIS hosting ASP.NET Framework applications without the .NET Framework
+    updates released December 8, 2026 for this CVE. Lower suspicion when it is confirmed to be ASP.NET Core or a non-IIS
+    server.
+
+- Did IIS and network records both log this request, and what did they return?
+  - Why: one request can appear in both sources, and the status code does not show whether the payload was processed,
+    because page instantiation can run before an error is returned.
+  - Focus: `data_stream.dataset`, `http.response.status_code`, `@timestamp`, and `source.ip`.
+  - Implication: treat 200, 400, and 404 the same. Do not close on an error status.
+
+- Did the IIS worker process compile or launch anything after the request?
+  - Why: a processed payload makes the worker (`w3wp.exe`) compile generated source and load the resulting assembly, and
+    injected code can start child processes. Compilation and assembly loads alone occur in normal ASP.NET operation.
+  - Focus: Elastic Defend process events on the IIS host in the minutes after `@timestamp`: `process.parent.name`,
+    `process.name`, and `process.command_line`.
+  - Hint: also check library events for generated ASP.NET assembly loads by the worker, and existing alerts on IIS worker
+    child processes.
+  - Implication: escalate when `w3wp.exe` starts "cmd.exe", PowerShell, or another shell or discovery utility after the
+    request. Compiler activity or an assembly load alone only shows the request was processed.
+
+- Is the source an approved scanner or an authorized test?
+  - Focus: `source.ip`, `user_agent.original`, and change records for the test window.
+  - Implication: close as an authorized test only when source, window, and target match an approved test and the worker
+    shows no unexpected child process. Otherwise continue.
+
+- Did the source send similar requests to other hosts?
+  - Focus: the same `source.ip` across IIS access, IIS error, and network HTTP records, comparing `request_target` shapes
+    and `destination.ip`.
+  - Implication: expand scope when the source targets several IIS hosts or repeats the request with variations.
+
+- Escalate when `request_target` holds injected code, the destination is an unpatched IIS ASP.NET Framework host, or the
+  worker launched a shell or discovery utility. Close only when the characters are non-attack text or an approved test is
+  confirmed.
+
+### False positive analysis
+
+- Documentation, security write-ups, pasted code samples, or logged exploit examples can place the same characters in a
+  request. Confirm the target has no code structure and the worker shows no related child process or assembly load.
+- Approved vulnerability scanning of IIS hosts can send the same request. Confirm `source.ip` and `user_agent.original`
+  against the test window. Build exceptions from the approved scanner's `source.ip` and `user_agent.original`, not from
+  the characters, host, or URL alone.
+
+### Response and remediation
+
+- If confirmed benign, record the evidence: source, test window or non-code content, and no worker child activity.
+- If suspicious but unconfirmed, preserve the IIS access and error log lines, the network HTTP records, the worker
+  process tree, and generated ASP.NET assemblies on the host. Confirm patch state.
+- If confirmed malicious, preserve the `w3wp.exe` process tree and generated ASP.NET artifacts, then isolate the IIS
+  host and block the source at the edge. Rotate secrets the application pool could read, including connection strings and
+  ASP.NET machine keys.
+- Install the .NET Framework updates for CVE-2026-142748 released December 8, 2026, matching the installed branch and
+  operating system. Review applications that target a framework below 4.6.2, and limit internet exposure of IIS hosts
+  that cannot be patched.
+"""
+references = [
+    "https://www.slcyber.io/research/nemesiis-writeup",
+    "https://www.vulncheck.com/blog/cve-2026-142748-nemesiis",
+]
+risk_score = 73
+rule_id = "453b8642-dd4d-453d-a78e-692ccc2c3b56"
+setup = """## Setup
+
+This rule requires at least one of the following sources:
+
+- Elastic IIS integration, collecting access logs (`logs-iis.access-*`) and error logs (`logs-iis.error-*`)
+- Elastic Network Packet Capture with the HTTP protocol enabled (`logs-network_traffic.http-*`), on a sensor that observes
+  plaintext HTTP to the IIS servers
+
+Encrypted HTTPS traffic is not visible to the network sensor, so IIS logs give the most reliable coverage. The
+investigation steps also use Elastic Defend process and library events from the IIS host.
+"""
+severity = "high"
+tags = [
+    "Domain: Web",
+    "Tactic: Initial Access",
+    "Use Case: Threat Detection",
+    "Data Source: IIS",
+    "Data Source: Network Packet Capture",
+    "Rule Type: ES|QL",
+    "Vuln: CVE-2026-142748",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-iis.access-*, logs-iis.error-*, logs-network_traffic.http-* METADATA _id, _version, _index, _source
+// Prefilter separators and encoded request tokens; inspect raw requests without an indexed original/full URL.
+| WHERE QSTR(
+    CONCAT("/.*(%0[aAdD]|%[cC]2%85|%[eE]2%80%[aA][89]|[", URL_DECODE("%0A%0D%C2%85%E2%80%A8%E2%80%A9"), "]).*/ OR *%25* OR _ignored:url.* OR request:((e2 AND 80 AND (a8* OR a9*)) OR (c2 AND 85*) OR (25e2 AND 2580 AND (25a8* OR 25a9*)) OR (25c2 AND 2585*) OR 250a* OR 250d*) OR (_exists_:request AND NOT (_exists_:url.original OR _exists_:url.full))"),
+    {"default_field": "url.*", "lenient": true}
+  )
+// Read source fields; remove the final HTTP framing CR before decoding the request fallback.
+| EVAL request_target = COALESCE(
+    JSON_EXTRACT(_source, "url.original"),
+    REPLACE(MV_FIRST(SPLIT(JSON_EXTRACT(_source, "request"), "\n")), "\r\\z", ""),
+    JSON_EXTRACT(_source, "url.full")
+  )
+// Decode up to two layers; preserve the first result if a second decode fails.
+| EVAL decoded_request_target = URL_DECODE(request_target)
+| EVAL decoded_request_target = COALESCE(URL_DECODE(decoded_request_target), decoded_request_target)
+// Match a VB.NET line terminator plus a quote; URL_DECODE keeps the rule ASCII.
+| WHERE (
+      LOCATE(decoded_request_target, URL_DECODE("%0A")) > 0 OR
+      LOCATE(decoded_request_target, URL_DECODE("%0D")) > 0 OR
+      LOCATE(decoded_request_target, URL_DECODE("%C2%85")) > 0 OR
+      LOCATE(decoded_request_target, URL_DECODE("%E2%80%A8")) > 0 OR
+      LOCATE(decoded_request_target, URL_DECODE("%E2%80%A9")) > 0
+    ) AND
+    (
+      LOCATE(decoded_request_target, URL_DECODE("%22")) > 0 OR
+      LOCATE(decoded_request_target, URL_DECODE("%E2%80%9C")) > 0 OR
+      LOCATE(decoded_request_target, URL_DECODE("%E2%80%9D")) > 0 OR
+      LOCATE(decoded_request_target, URL_DECODE("%EF%BC%82")) > 0
+    )
+| KEEP @timestamp, host.name, source.ip, destination.ip, destination.port, http.request.method, http.response.status_code, user_agent.original, data_stream.dataset, request_target, _id, _version, _index
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1190"
+name = "Exploit Public-Facing Application"
+reference = "https://attack.mitre.org/techniques/T1190/"
+
+
+[rule.threat.tactic]
+id = "TA0001"
+name = "Initial Access"
+reference = "https://attack.mitre.org/tactics/TA0001/"
+
+[rule.investigation_fields]
+field_names = ["host.name", "source.ip", "destination.ip", "http.response.status_code", "request_target"]
+
