@@ -7,18 +7,15 @@ updated_date = "2026/12/02"
 [rule]
 author = ["Elastic"]
 description = """
-Identifies a single parent process on macOS starting ping, ping6 or netcat against many different targets in a short
-period. Adversaries without a dedicated scanner on the host loop over an address range or a port list with built-in
-utilities to find live systems and open services before moving laterally.
+Identifies the same parent executable on a macOS host starting ping, netcat or similar utilities against many different
+targets in a short period. Adversaries without a dedicated scanner on the host loop over an address range or a port
+list with built-in utilities to find live systems and open services before moving laterally. ES|QL rules have limited
+fields available in their alert documents. Review the original process events to aid in the investigation.
 """
 from = "now-9m"
-index = ["logs-endpoint.events.process-*"]
-language = "kuery"
+language = "esql"
 license = "Elastic License v2"
 name = "Potential Network Sweep via Ping or Netcat on macOS"
-references = [
-    "https://github.com/redcanaryco/atomic-red-team/blob/master/atomics/T1018/T1018.md",
-]
 risk_score = 47
 rule_id = "acbf8f9c-5aa2-4925-9dc0-6a4b8467aff0"
 setup = """## Setup
@@ -54,34 +51,53 @@ tags = [
     "Tactic: Discovery",
     "Data Source: Elastic Defend",
     "Resources: Investigation Guide",
-    "Rule Type: Threshold",
+    "Rule Type: ES|QL",
     "Platform: macOS",
 ]
 timestamp_override = "event.ingested"
-type = "threshold"
+type = "esql"
 
 query = '''
-event.category:process and host.os.type:macos and event.type:start and event.action:exec and
-process.name:(ping or ping6 or nc or ncat or netcat or nping or hping3)
+from logs-endpoint.events.process-* metadata _id, _index, _version
+| where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
+    process.name in ("ping", "ping6", "nc", "ncat", "netcat", "nping", "hping3", "socat")
+| grok process.command_line """.*\b(?<Esql.target_ip>(?:[0-9]{1,3}\.){3}[0-9]{1,3})\b"""
+| grok process.command_line """.*\s(?<Esql.target_last_arg>\S+)\s*$"""
+// the last IPv4 address catches host sweeps on a fixed port, the last argument catches port and hostname sweeps
+| eval Esql.target = concat(coalesce(Esql.target_ip, ""), " ", coalesce(Esql.target_last_arg, ""))
+| stats
+    Esql.event_count = count(),
+    Esql.target_count_distinct = count_distinct(Esql.target),
+    Esql.target_ip_values = values(Esql.target_ip),
+    Esql.process_command_line_values = values(process.command_line),
+    Esql.process_parent_command_line_values = values(process.parent.command_line),
+    Esql.user_name_values = values(user.name),
+    Esql.agent_id_values = values(agent.id),
+    Esql.data_stream_namespace_values = values(data_stream.namespace)
+  by host.id, host.name, process.parent.executable
+| where Esql.target_count_distinct >= 25
+| keep host.id, host.name, process.parent.executable, Esql.*
 '''
 
 note = """## Triage and analysis
 
 ### Investigating Potential Network Sweep via Ping or Netcat on macOS
 
-The rule groups process starts of `ping`, `ping6` and netcat by host, parent process and executable, and fires when
-the group holds at least 25 distinct argument values within the rule window. A loop such as
-`for ip in $(seq 1 254); do ping -c 1 192.168.1.$ip; done` produces one process per address with the same parent, so
-the distinct target addresses or ports push the count over the threshold. A person running `ping` by hand against one
-or two hosts does not.
+The rule groups process starts of `ping`, netcat and similar utilities by host and parent executable. For each process
+it builds a target from the last IPv4 address and the last argument on the command line, and fires when the group holds
+at least 25 distinct targets within the rule window. A loop such as
+`for ip in $(seq 1 254); do ping -c 1 192.168.1.$ip; done` produces one process per address, so the distinct addresses
+push the count over the threshold. The same applies to `nc -z 192.168.1.$ip 22` and to port loops such as
+`nc -z host $port`. Repeated `ping` runs against one host with varying options do not change the target and do not
+count.
 
 ### Possible investigation steps
 
-- Review the parent process (`process.parent.entity_id`, `process.parent.command_line`) to see the loop or script that
+- Review `process.parent.executable` and `Esql.process_parent_command_line_values` to see the loop or script that
   started the sweep, and whether it ran from an interactive shell, a script in a temporary directory, or another
   program.
-- List the target addresses or ports from `process.args` to see which subnet or services were probed.
-- Identify the user (`user.name`) and whether that account is expected to run network diagnostics.
+- Review `Esql.target_ip_values` and `Esql.process_command_line_values` to see which subnet or services were probed.
+- Identify the user (`Esql.user_name_values`) and whether that account is expected to run network diagnostics.
 - Look for follow-on activity from the same host after the sweep, such as SSH, SMB or VNC connections to the hosts
   that answered.
 
@@ -115,11 +131,3 @@ reference = "https://attack.mitre.org/techniques/T1046/"
 id = "TA0007"
 name = "Discovery"
 reference = "https://attack.mitre.org/tactics/TA0007/"
-
-[rule.threshold]
-field = ["host.id", "process.parent.entity_id", "process.executable"]
-value = 1
-
-[[rule.threshold.cardinality]]
-field = "process.args"
-value = 25
