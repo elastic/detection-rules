@@ -2,6 +2,8 @@
 creation_date = "2026/12/09"
 integration = ["iis"]
 maturity = "experimental"
+min_stack_comments = "ES|QL MV_IN_RANGE is in preview since 9.6.0. INLINE STATS became generally available in 9.3.0."
+min_stack_version = "9.6.0"
 updated_date = "2026/12/09"
 
 [rule]
@@ -9,9 +11,10 @@ author = ["Elastic"]
 description = """
 Identifies potential exploitation of an information disclosure vulnerability in Microsoft HTTP.sys, known as iis2bleed
 (CVE-2026-145705). The rule correlates an HTTP request targeting an IIS short filename that returns a 404 response with
-a subsequent HTTP 206 Partial Content response from the same source and destination IP addresses. The latter response is
-accompanied by a Win32 status code of 998, indicating an invalid access to a memory location. Successful exploitation
-may allow an unauthenticated attacker to disclose sensitive information from kernel memory.
+an HTTP 206 Partial Content response from the same host and the same source and destination IP addresses. The 404 falls
+within the 30 seconds up to and including the 206, which carries Win32 status 998, indicating an invalid access to a
+memory location. Successful exploitation may allow an unauthenticated attacker to disclose sensitive information from
+kernel memory.
 """
 false_positives = [
     """
@@ -22,8 +25,7 @@ false_positives = [
     """,
 ]
 from = "now-9m"
-index = ["logs-iis.access-*"]
-language = "eql"
+language = "esql"
 license = "Elastic License v2"
 name = "Potential IIS HTTP.sys Memory Disclosure via iis2bleed"
 note = """## Triage and analysis
@@ -41,9 +43,9 @@ the invalid memory access that follows the over-read.
 
 ### Possible investigation steps
 
-- Open both events in the sequence. Confirm the 404 path is an 8.3 name and that `iis.access.win32_status` is 0, then
-  confirm the following event is HTTP 206 with `iis.access.win32_status` 998 from the same `source.ip` and
-  `destination.ip` inside 30 seconds.
+- The alert document is the HTTP 206. A matching short-name 404 from the same `host.id`, `source.ip`, and
+  `destination.ip` falls within the 30 seconds up to and including this event. Confirm that 404 path is an 8.3 name
+  with `iis.access.win32_status` 0, and confirm this event is HTTP 206 with `iis.access.win32_status` 998.
 - Use `host.name` to identify the IIS site. Check whether HTTP/2 or HTTP/3 is enabled for that site.
 - On the host, review the IIS log around `@timestamp` for other 8.3 requests such as `WEB~1.CON` and further 206
   responses from the same client.
@@ -94,24 +96,54 @@ tags = [
     "Data Source: IIS",
     "Resources: Investigation Guide",
     "Threat: Vulnerability Exploit",
-    "Rule Type: Event Correlation (EQL)",
+    "Rule Type: ES|QL",
     "Service: IIS",
     "Vuln: CVE-2026-145705",
 ]
 timestamp_override = "event.ingested"
-type = "eql"
+type = "esql"
 
 query = '''
-sequence by source.ip, destination.ip with maxspan=30s
-  [any where event.dataset == "iis.access" and
-    http.request.method == "GET" and
-    http.response.status_code == 404 and
-    iis.access.win32_status == 0 and
-    url.path : ("*~?.*", "*~??.*")]
-  [any where event.dataset == "iis.access" and
-    http.request.method == "GET" and
-    http.response.status_code == 206 and
-    iis.access.win32_status == 998]
+FROM logs-iis.access-* METADATA _id, _version, _index
+| WHERE event.dataset == "iis.access" AND
+    MV_CONTAINS(event.category, "network") AND
+    http.request.method == "GET" AND
+    host.id IS NOT NULL AND
+    source.ip IS NOT NULL AND destination.ip IS NOT NULL
+
+// Identify short-name requests returning HTTP 404 with Win32 status 0,
+// indicating that IIS resolved the filename despite denying access.
+// Also retain HTTP 206 responses with ERROR_NOACCESS (998),
+// indicative of an invalid memory access during range processing.
+| WHERE (http.response.status_code == 404 AND
+         iis.access.win32_status == 0 AND
+         url.path LIKE ("*~?.*", "*~??.*")) OR
+        (http.response.status_code == 206 AND
+         iis.access.win32_status == 998)
+
+// Collect staging request timestamps for each client-server pair,
+// scoped to the same IIS host to prevent cross-host correlation.
+| INLINE STATS Esql.times_404 = VALUES(@timestamp)
+    WHERE http.response.status_code == 404
+    BY host.id, source.ip, destination.ip
+
+// Identify partial-content responses preceded by a staging request
+// within 30 seconds. Include identical timestamps to accommodate
+// the second-level granularity of IIS W3C access logs.
+| WHERE http.response.status_code == 206 AND
+    MV_IN_RANGE(
+      Esql.times_404,
+      @timestamp - 30 seconds,
+      @timestamp,
+      {"include_upper": true}
+    )
+
+// Preserve the original response event and investigation context.
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace,
+       host.id, agent.id, host.name, source.ip, destination.ip,
+       http.response.status_code, iis.access.win32_status,
+       url.original, url.path, `user_agent`.original,
+       event.category, event.dataset, event.module
 '''
 
 
