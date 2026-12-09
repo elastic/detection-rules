@@ -2,18 +2,15 @@
 creation_date = "2026/11/25"
 integration = ["azure"]
 maturity = "production"
-updated_date = "2026/11/25"
+updated_date = "2026/12/09"
 
 [rule]
 author = ["Elastic"]
 description = """
-Identifies a service principal (application identity, not a user) creating another service principal in Microsoft Entra
-ID, observed as an "Add service principal" audit event whose initiator is an application. Most service principals are
-created by administrators or a small set of first-party Microsoft provisioning services, so an arbitrary application
-creating service principals is uncommon and can indicate application-driven persistence, abuse of a consented
-application's permissions, or automated identity sprawl. This rule uses New Terms on the initiating application so each
-newly observed application-creator surfaces once. It is intentionally generic; the companion rule "Entra ID Agent
-Identity Created by an Agent Blueprint Principal" covers the specific Entra Agent ID blueprint case.
+Identifies a successful Microsoft Entra service principal creation by an application whose service principal object ID
+has not appeared as a creator in matching audit events during the past ten days. This can surface unexpected use of
+application permissions or the first use of an approved provisioner. The rule tracks the creator, not each new target,
+and does not require either identity to be an agent or blueprint.
 """
 false_positives = [
     """
@@ -44,8 +41,8 @@ represent persistence or abuse of an application's granted permissions.
 - Determine whether the initiating application is expected to create service principals and whether it is owned by an
   external organization (service principal `appOwnerOrganizationId` differs from the tenant).
 - Review the created identity in `azure.auditlogs.properties.target_resources.0.display_name` / `AppPrincipalId`.
-- Review the permissions (direct and inherited) available to the newly created identity and whether it is an agent
-  identity (see the companion Agent ID blueprint rule).
+- Review the permissions available to the newly created identity. Search raw `Add service principal` audits for the
+  same creator object ID to see other targets: an established creator can create an unexpected target without a new alert.
 - Correlate with any admin-consent (`Consent to application`) event that granted the initiating application its
   permissions.
 
