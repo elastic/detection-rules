@@ -2,57 +2,53 @@
 creation_date = "2026/11/25"
 integration = ["azure"]
 maturity = "production"
-updated_date = "2026/11/25"
+updated_date = "2026/12/09"
 
 [rule]
 author = ["Elastic"]
 description = """
-Identifies a single application identity, typically a Microsoft Entra agent identity blueprint principal, creating
-multiple agent identities within one hour. A blueprint principal holds the implicit, non-revocable
-`AgentIdentity.CreateAsManager` permission and can create up to 250 agent identities, each inheriting the blueprint's
-permissions. Every agent identity must have a sponsor, so each creation produces an `Add user sponsor` audit event on a
-service principal target, initiated by the blueprint principal. An attacker who controls a blueprint credential, or a
-third-party blueprint consented into the tenant, can rapidly create agent identities for persistence and to spread
-activity across many identities.
+Identifies an application adding user sponsors to five or more distinct Microsoft Entra service principals in the
+rule's lookback window. This can surface bulk agent onboarding by an unexpected blueprint, but adding a sponsor to
+existing identities produces the same signal. The alert does not establish that the targets are agents or newly created.
 """
 false_positives = [
     """
-    Agent factory or orchestration platforms legitimately create agent identities in bulk. Baseline the expected
-    creators and volume, and exclude known blueprint principals by
-    `azure.auditlogs.properties.initiated_by.app.servicePrincipalId`.
+    Fleet onboarding and sponsor maintenance on existing identities can both reach the threshold. Compare the acting
+    application's service principal ID and affected targets with the approved change.
     """,
 ]
 from = "now-65m"
 interval = "1h"
 language = "esql"
 license = "Elastic License v2"
-name = "Entra ID Multiple Agent Identities Created by a Single Application"
+name = "Entra ID Application Added Sponsors to Multiple Service Principals"
 note = """## Triage and analysis
 
-### Investigating Entra ID Multiple Agent Identities Created by a Single Application
+### Investigating Entra ID Application Added Sponsors to Multiple Service Principals
 
-This rule counts distinct agent identities that received a sponsor (`Add user sponsor` on a `ServicePrincipal` target)
-where the action was initiated by an application identity, and fires when one application creates five or more within
-the window.
+`Esql.agent_identity_count` counts distinct service principal target IDs in successful `Add user sponsor` events
+for one initiating application. It is not a creation count. Multiple sponsors on the same target count once.
 
 #### Possible investigation steps
 
-- Identify the creator from `azure.auditlogs.properties.initiated_by.app.servicePrincipalId` and confirm it is an agent
-  identity blueprint principal (its sign-ins carry `azure.signinlogs.properties.agent.agent_type` of
-  `agentIdentityBlueprintPrincipal` and `azure.signinlogs.properties.service_principal_id` equal to this ID).
-- Review `Esql.agent_identity_names` and `Esql.sponsor_ids` for the created agents and the users assigned as sponsors.
-- Determine whether the blueprint is owned by this tenant or by an external organization (service principal
+- Identify the acting application from `azure.auditlogs.properties.initiated_by.app.servicePrincipalId`. If it might be
+  a blueprint, check sign-ins for the same principal ID and agent type `agentIdentityBlueprintPrincipal`.
+- Use `Esql.agent_identity_names` and `Esql.sponsor_ids` to identify the affected targets and sponsors. For each target
+  ID, check for a successful `Add service principal` audit with the same tenant, actor and correlation ID. A paired
+  `Update service principal` instead is consistent with maintenance. Verify the target's directory type separately.
+- If the actor is a blueprint, determine whether it is owned by this tenant or by an external organization (service principal
   `appOwnerOrganizationId`), which would indicate a consented third-party blueprint.
-- Review sign-ins and Microsoft Graph activity of the created agent identities for data access.
+- If unexpected identities were created, review their sign-ins and Microsoft Graph activity for data access.
 
 ### False positive analysis
 
-- Agent factory platforms can create many agents during deployment. Confirm with the owner and baseline expected volume.
+- Confirm with the owner whether the burst was an approved deployment or a sponsor change on an existing fleet.
 
 ### Response and remediation
 
-- If unexpected, disable the blueprint principal, delete the unauthorized agent identities, rotate blueprint credentials,
-  and revoke consent for an untrusted third-party blueprint.
+- For unauthorized sponsor changes, restore the approved sponsor relationships and review the acting application's
+  permissions. Do not delete existing identities based on this alert alone. If separate evidence confirms unauthorized
+  creation or blueprint compromise, contain the affected principal and review its credentials and consent.
 """
 references = [
     "https://www.proofpoint.com/us/blog/threat-insight/BluePhishing-Initial-Access-via-Third-Party-Agent-Blueprint-Consent",
