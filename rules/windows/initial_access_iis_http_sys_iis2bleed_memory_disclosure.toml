@@ -103,15 +103,9 @@ type = "eql"
 
 query = '''
 sequence by source.ip, destination.ip with maxspan=30s
-  [any where event.dataset == "iis.access" and
-    http.request.method == "GET" and
-    http.response.status_code == 404 and
-    iis.access.win32_status == 0 and
-    url.path : ("*~?.*", "*~??.*")]
-  [any where event.dataset == "iis.access" and
-    http.request.method == "GET" and
-    http.response.status_code == 206 and
-    iis.access.win32_status == 998]
+  [network where event.dataset == "iis.access" and http.request.method == "GET" and 
+   http.response.status_code == 404 and iis.access.win32_status == 0 and url.path : ("*~?.*", "*~??.*")]
+  [network where event.dataset == "iis.access" and http.request.method == "GET" and http.response.status_code == 206 and iis.access.win32_status == 998]
 '''
 
 
