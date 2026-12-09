@@ -35,9 +35,8 @@ VB line pragma and traverse with legacy multi-dot path handling to an `.aspx` pa
 including pages that ship under `WinSxS` on a default IIS install. The rule matches the request, not a later HTTP 200.
 Injected code in a shared constructor can run before ASP.NET returns 404 or 500.
 
-The query decodes `url.original` twice, then re-encodes it to one lowercase form so one- and two-layer percent
-encoding, Unicode quotes, fullwidth punctuation, and `%u` encoding do not change the match. An alert means both
-invariants matched:
+The query decodes `url.original` up to twice. If a pass fails, it uses the last successful result, or the original
+IIS value if the first pass fails. It then re-encodes that value in a lowercase form and checks for both patterns.
 
 - Compiler breakout, in order: a quote equivalent, a comma, a closing parenthesis, and a source-line terminator.
   Characters between those tokens stay unrestricted so numeric encodings, VB type suffixes, and whitespace still match.
@@ -47,8 +46,9 @@ invariants matched:
 ### Possible investigation steps
 
 - Use `event.dataset` to see whether the hit is an access log or an error log. Open `url.original`, `url.path`, and
-  `url.query`. Decode the URL twice and confirm the breakout sequence and the multi-dot traversal, including a
-  trailing-space form such as `/..%20/`. `user_agent.original` is present on access logs.
+  `url.query`. Decode `url.original` up to twice, keeping the value from before any failed pass. Check the resulting
+  value for the breakout sequence and multi-dot traversal, including a trailing-space form such as `/..%20/`.
+  `user_agent.original` is present on access logs.
 - Record `http.response.status_code`. Treat 404 and 500 as attempts when the URL still contains both invariants.
 - Identify the IIS site and application pool for `host.name`. Check whether it runs ASP.NET on .NET Framework and
   whether `httpRuntime targetFramework` is below 4.6.2, which leaves legacy path handling on. ASP.NET Core and Kestrel
@@ -113,7 +113,8 @@ type = "esql"
 query = '''
 FROM logs-iis.access-*, logs-iis.error-* METADATA _id, _version, _index
 | WHERE event.dataset IN ("iis.access", "iis.error") AND url.original IS NOT NULL
-| EVAL Esql.url_decoded = URL_DECODE(URL_DECODE(url.original))
+| EVAL one_decode = URL_DECODE(url.original)
+| EVAL Esql.url_decoded = COALESCE(URL_DECODE(one_decode), one_decode, url.original)
 | EVAL Esql.url_canonical = TO_LOWER(URL_ENCODE_COMPONENT(Esql.url_decoded))
 
 // Detects the required VB.NET compiler-directive breakout structure.
