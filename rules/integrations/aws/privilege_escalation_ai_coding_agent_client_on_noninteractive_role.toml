@@ -76,17 +76,16 @@ type = "esql"
 
 query = '''
 from logs-aws.cloudtrail-* metadata _id, _version, _index
+// user agent patterns are split into small like groups, a single long list can fail with "Pattern was too complex to determinize"
 | where event.dataset == "aws.cloudtrail" and event.outcome == "success" and
     (
-      user_agent.original like (
-        "*claude-code*", "*codex_exec*", "*chatgpt-desktop*", "*cursor-agent*", "*cursor*",
-        "*copilot*", "*windsurf*", "*cline*", "*aider*", "*codeium*", "*tabnine*",
-        "*amazon-q*", "*amazonq*", "*q-developer*", "*q-cli*", "*devin*", "*replit*",
-        "*opencode*", "*jetbrains-ai*", "*junie*", "*bolt.new*", "*lovable*",
-        "*factory-ai*", "*openhands*", "*smol-developer*",
-        "*llamaindex*", "*dspy*", "*crewai*", "*autogen*",
-        "*semantic-kernel*", "*haystack*", "*anthropic-sdk*", "*cohere-go*"
-      )
+      user_agent.original like ("*claude-code*", "*codex_exec*", "*chatgpt-desktop*", "*cursor-agent*", "*cursor*") or
+      user_agent.original like ("*copilot*", "*windsurf*", "*cline*", "*aider*", "*codeium*") or
+      user_agent.original like ("*tabnine*", "*amazon-q*", "*amazonq*", "*q-developer*", "*q-cli*") or
+      user_agent.original like ("*devin*", "*replit*", "*opencode*", "*jetbrains-ai*", "*junie*") or
+      user_agent.original like ("*bolt.new*", "*lovable*", "*factory-ai*", "*openhands*", "*smol-developer*") or
+      user_agent.original like ("*llamaindex*", "*dspy*", "*crewai*", "*autogen*", "*semantic-kernel*") or
+      user_agent.original like ("*haystack*", "*anthropic-sdk*", "*cohere-go*")
     ) and
     aws.cloudtrail.session_credential_from_console is null and
     aws.cloudtrail.user_identity.type == "AssumedRole" and

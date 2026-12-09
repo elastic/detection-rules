@@ -84,18 +84,19 @@ type = "esql"
 
 query = '''
 from logs-aws.cloudtrail-* metadata _id, _version, _index
+// user agent patterns are split into small like groups, a single long list can fail with "Pattern was too complex to determinize"
 | where event.dataset == "aws.cloudtrail" and event.outcome == "success" and
     event.provider == "bedrock.amazonaws.com" and
     event.action in ("InvokeModel", "InvokeModelWithResponseStream", "Converse", "ConverseStream") and
     aws.cloudtrail.user_identity.type != "AWSService" and
-    user_agent.original like (
-      "*aws-mcp.amazonaws.com*", "*claude-code*", "*codex_exec*", "*chatgpt-desktop*", "*GeminiCLI*",
-      "*cursor-agent*", "*cursor*", "*copilot*", "*windsurf*", "*cline*", "*aider*",
-      "*codeium*", "*tabnine*", "*amazon-q*", "*amazonq*", "*q-developer*", "*q-cli*",
-      "*devin*", "*replit*", "*opencode*", "*jetbrains-ai*", "*junie*",
-      "*bolt.new*", "*lovable*", "*factory-ai*", "*openhands*", "*smol-developer*",
-      "*llamaindex*", "*dspy*", "*crewai*",
-      "*autogen*", "*semantic-kernel*", "*haystack*", "*anthropic-sdk*", "*cohere-go*"
+    (
+      user_agent.original like ("*aws-mcp.amazonaws.com*", "*claude-code*", "*codex_exec*", "*chatgpt-desktop*", "*GeminiCLI*") or
+      user_agent.original like ("*cursor-agent*", "*cursor*", "*copilot*", "*windsurf*", "*cline*") or
+      user_agent.original like ("*aider*", "*codeium*", "*tabnine*", "*amazon-q*", "*amazonq*") or
+      user_agent.original like ("*q-developer*", "*q-cli*", "*devin*", "*replit*", "*opencode*") or
+      user_agent.original like ("*jetbrains-ai*", "*junie*", "*bolt.new*", "*lovable*", "*factory-ai*") or
+      user_agent.original like ("*openhands*", "*smol-developer*", "*llamaindex*", "*dspy*", "*crewai*") or
+      user_agent.original like ("*autogen*", "*semantic-kernel*", "*haystack*", "*anthropic-sdk*", "*cohere-go*")
     )
 | keep _id, _version, _index, @timestamp, event.action, event.provider, event.outcome,
     aws.cloudtrail.user_identity.arn, aws.cloudtrail.user_identity.type,
