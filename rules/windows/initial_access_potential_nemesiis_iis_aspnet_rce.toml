@@ -1,0 +1,185 @@
+[metadata]
+creation_date = "2026/12/09"
+integration = ["iis"]
+maturity = "production"
+min_stack_comments = "URL_DECODE and URL_ENCODE_COMPONENT are generally available since 9.2. 9.4.0 is the oldest supported 9.x stack."
+min_stack_version = "9.4.0"
+updated_date = "2026/12/09"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects IIS requests that carry both invariants of NemesIIS (CVE-2026-142748), a pre-authentication remote code
+execution flaw in the ASP.NET Framework compilation pipeline on IIS. The URL must contain a VB.NET compiler breakout (a
+quote equivalent, then a comma, then a closing parenthesis, then a source-line terminator) and a legacy multi-dot path
+traversal. ASP.NET with legacy path handling treats two or more dots as a parent-directory segment, and the unescaped
+path is written into a VB line pragma, so one request can both traverse to a VB-compiled .aspx page and inject code that
+runs when that page type is initialized. A successful HTTP status is not required: the injected shared constructor can
+run before a later 404 or 500. ASP.NET Core is not affected.
+"""
+false_positives = [
+    """
+    Authorized vulnerability scanning or penetration testing that sends a NemesIIS-style request will match. Confirm the
+    assessment window and source before closing the alert. Ordinary application URLs do not combine a VB compiler
+    breakout with a multi-dot traversal.
+    """,
+]
+from = "now-9m"
+language = "esql"
+license = "Elastic License v2"
+name = "Potential NemesIIS ASP.NET Remote Code Execution Attempt (CVE-2026-142748)"
+note = """## Triage and analysis
+
+### Investigating Potential NemesIIS ASP.NET Remote Code Execution Attempt (CVE-2026-142748)
+
+CVE-2026-142748 is a code-injection flaw in ASP.NET on .NET Framework. A single unauthenticated request can escape a
+VB line pragma and traverse with legacy multi-dot path handling to an `.aspx` page that the runtime compiles as VB,
+including pages that ship under `WinSxS` on a default IIS install. The rule matches the request, not a later HTTP 200.
+Injected code in a shared constructor can run before ASP.NET returns 404 or 500.
+
+The query decodes `url.original` twice, then re-encodes it to one lowercase form so one- and two-layer percent
+encoding, Unicode quotes, fullwidth punctuation, and `%u` encoding do not change the match. An alert means both
+invariants matched:
+
+- Compiler breakout, in order: a quote equivalent, a comma, a closing parenthesis, and a source-line terminator.
+  Characters between those tokens stay unrestricted so numeric encodings, VB type suffixes, and whitespace still match.
+- Legacy traversal: a slash or backslash, at least two dots, optional whitespace, and another separator. That covers
+  `/.../` and forms such as `/..%20/` that normalize to `..`.
+
+### Possible investigation steps
+
+- Use `event.dataset` to see whether the hit is an access log or an error log. Open `url.original`, `url.path`, and
+  `url.query`. Decode the URL twice and confirm the breakout sequence and the multi-dot traversal, including a
+  trailing-space form such as `/..%20/`. `user_agent.original` is present on access logs.
+- Record `http.response.status_code`. Treat 404 and 500 as attempts when the URL still contains both invariants.
+- Identify the IIS site and application pool for `host.name`. Check whether it runs ASP.NET on .NET Framework and
+  whether `httpRuntime targetFramework` is below 4.6.2, which leaves legacy path handling on. ASP.NET Core and Kestrel
+  are outside this flaw.
+- Compare the .NET Framework build with the December 8, 2026 updates for CVE-2026-142748.
+- On the host, review `w3wp.exe` children, new or modified files under the site root and temporary ASP.NET folders,
+  and outbound connections at `@timestamp`.
+- Pivot on `source.ip` and `user_agent.original` for the same URL shape against other IIS hosts. If a proxy or load
+  balancer owns the connection, recover the client from the trusted forwarded address rather than assuming
+  `source.ip` is the attacker.
+
+### False positive analysis
+
+- A sanctioned test of CVE-2026-142748 produces the same request. Match the source and the change window before
+  closing it as a test.
+- Close the alert only when the source is an approved test, or when the host is confirmed patched and the request
+  failed before compilation. Status code and a single encoding layer leave the two invariants intact.
+
+### Response and remediation
+
+- Install the .NET Framework update for CVE-2026-142748 that matches the operating system and the installed 3.5 / 4.x
+  branch, then restart the server. Prioritize IIS hosts that were reachable from untrusted networks.
+- If the host was exposed before the update, preserve IIS logs and hunt for webshells and unexpected `w3wp.exe`
+  children before rotating secrets. Rotate ASP.NET machine keys, connection-string passwords, and other secrets the
+  application pool could read. On a web farm, set the same new machine key on every node.
+- ASP.NET Core is not affected. Isolating or removing IIS on platforms with no listed fix, including end-of-support
+  Windows Server releases, is the remaining control when a patch is not available.
+"""
+references = [
+    "https://www.slcyber.io/research/nemesiis-writeup",
+    "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-142748",
+    "https://www.cve.org/CVERecord?id=CVE-2026-142748",
+]
+risk_score = 99
+rule_id = "8d3b26f2-0792-44f2-86f5-b1e8bf15dbde"
+setup = """## Setup
+
+This rule requires the [IIS integration](https://www.elastic.co/docs/reference/integrations/iis) ingesting W3C access
+logs into `logs-iis.access-*` (`event.dataset: iis.access`) and IIS error logs into `logs-iis.error-*`
+(`event.dataset: iis.error`). IIS HTTP logging must be enabled for the site. Access documents need `url.original`,
+`http.response.status_code`, `source.ip`, and `user_agent.original`. Error documents carry the URL and status code
+and do not include a user agent.
+
+The rule runs on Elastic Stack 9.4.0 or later because it uses `URL_DECODE` and `URL_ENCODE_COMPONENT`.
+"""
+severity = "critical"
+tags = [
+    "Domain: Web",
+    "OS: Windows",
+    "Platform: Windows",
+    "Use Case: Threat Detection",
+    "Use Case: Vulnerability",
+    "Tactic: Initial Access",
+    "Tactic: Execution",
+    "Data Source: IIS",
+    "Resources: Investigation Guide",
+    "Noise: Low",
+    "Performance: Normal",
+    "Threat: Vulnerability Exploit",
+    "Threat: Web Application Attack",
+    "Rule Type: ES|QL",
+    "Service: IIS",
+    "Vuln: CVE-2026-142748",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-iis.access-*, logs-iis.error-* METADATA _id, _version, _index
+| WHERE event.dataset IN ("iis.access", "iis.error") AND url.original IS NOT NULL
+| EVAL Esql.url_decoded = URL_DECODE(URL_DECODE(url.original))
+| EVAL Esql.url_canonical = TO_LOWER(URL_ENCODE_COMPONENT(Esql.url_decoded))
+
+// Detects the required VB.NET compiler-directive breakout structure.
+| EVAL Esql.compiler_breakout = Esql.url_canonical RLIKE """.*(%22|%93|%94|%e2%80%9c|%e2%80%9d|%ef%bc%82|%25u(0022|201c|201d|ff02)).*(%2c|%ef%bc%8c|%25u(002c|ff0c)).*(%29|%ef%bc%89|%25u(0029|ff09)).*(%0a|%0d|%c2%85|%e2%80%a6|%e2%80%a8|%e2%80%a9|%25u(000a|000d|0085|2028|2029)).*"""
+
+// Detects legacy parent traversal, including trailing-space variants such as /..%20/.
+| EVAL Esql.legacy_traversal = Esql.url_canonical RLIKE """.*(%2f|%5c|%25u002f|%25u005c)(\.|%25u002e){2,}(%20|%09|%0b|%25u0020)*(%2f|%5c|%25u002f|%25u005c).*"""
+
+| WHERE Esql.compiler_breakout AND Esql.legacy_traversal
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, host.id, agent.id, host.name, source.ip,
+       http.response.status_code, url.original, `user_agent`.original, url.query, url.path, event.category,
+       event.dataset, event.module
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1190"
+name = "Exploit Public-Facing Application"
+reference = "https://attack.mitre.org/techniques/T1190/"
+
+
+[rule.threat.tactic]
+id = "TA0001"
+name = "Initial Access"
+reference = "https://attack.mitre.org/tactics/TA0001/"
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1059"
+name = "Command and Scripting Interpreter"
+reference = "https://attack.mitre.org/techniques/T1059/"
+[[rule.threat.technique.subtechnique]]
+id = "T1059.005"
+name = "Visual Basic"
+reference = "https://attack.mitre.org/techniques/T1059/005/"
+
+
+
+[rule.threat.tactic]
+id = "TA0002"
+name = "Execution"
+reference = "https://attack.mitre.org/tactics/TA0002/"
+
+[rule.investigation_fields]
+field_names = [
+    "@timestamp",
+    "data_stream.namespace",
+    "host.id",
+    "host.name",
+    "agent.id",
+    "source.ip",
+    "http.response.status_code",
+    "url.original",
+    "url.path",
+    "url.query",
+    "user_agent.original",
+    "event.dataset",
+]
+
