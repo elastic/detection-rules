@@ -2,8 +2,6 @@
 creation_date = "2026/12/09"
 integration = ["iis"]
 maturity = "production"
-min_stack_comments = "ES|QL MV_IN_RANGE is in preview since 9.6.0. INLINE STATS became generally available in 9.3.0."
-min_stack_version = "9.6.0"
 updated_date = "2026/12/09"
 
 [rule]
@@ -105,37 +103,17 @@ FROM logs-iis.access-* METADATA _id, _version, _index
 | WHERE event.dataset == "iis.access" AND
     MV_CONTAINS(event.category, "network") AND
     http.request.method == "GET" AND
-    host.id IS NOT NULL AND
     source.ip IS NOT NULL AND destination.ip IS NOT NULL
-
-// Identify short-name requests returning HTTP 404 with Win32 status 0,
-// indicating that IIS resolved the filename despite denying access.
-// Also retain HTTP 206 responses with ERROR_NOACCESS (998),
-// indicative of an invalid memory access during range processing.
-| WHERE (http.response.status_code == 404 AND
-         iis.access.win32_status == 0 AND
+| WHERE (http.response.status_code == 404 AND iis.access.win32_status == 0 AND
          url.path LIKE ("*~?.*", "*~??.*")) OR
-        (http.response.status_code == 206 AND
-         iis.access.win32_status == 998)
-
-// Collect staging request timestamps for each client-server pair,
-// scoped to the same IIS host to prevent cross-host correlation.
-| INLINE STATS Esql.times_404 = VALUES(@timestamp)
-    WHERE http.response.status_code == 404
-    BY host.id, source.ip, destination.ip
-
-// Identify partial-content responses preceded by a staging request
-// within 30 seconds. Include identical timestamps to accommodate
-// the second-level granularity of IIS W3C access logs.
-| WHERE http.response.status_code == 206 AND
-    MV_IN_RANGE(
-      Esql.times_404,
-      @timestamp - 30 seconds,
-      @timestamp,
-      {"include_upper": true}
-    )
-
-// Preserve the original response event and investigation context.
+        (http.response.status_code == 206 AND iis.access.win32_status == 998)
+| INLINE STATS times_404 = VALUES(@timestamp) WHERE http.response.status_code == 404
+    BY source.ip, destination.ip
+| WHERE http.response.status_code == 206
+| MV_EXPAND times_404
+| WHERE times_404 >= @timestamp - 30 seconds AND
+    times_404 <= @timestamp + 30 seconds
+| LIMIT 1 BY _index, _id
 | KEEP _id, _version, _index, @timestamp, data_stream.namespace,
        host.id, agent.id, host.name, source.ip, destination.ip,
        http.response.status_code, iis.access.win32_status,
@@ -143,17 +121,15 @@ FROM logs-iis.access-* METADATA _id, _version, _index
        event.category, event.dataset, event.module
 '''
 
-
 [[rule.threat]]
 framework = "MITRE ATT&CK"
+
 [[rule.threat.technique]]
 id = "T1190"
 name = "Exploit Public-Facing Application"
 reference = "https://attack.mitre.org/techniques/T1190/"
 
-
 [rule.threat.tactic]
 id = "TA0001"
 name = "Initial Access"
 reference = "https://attack.mitre.org/tactics/TA0001/"
-
