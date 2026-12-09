@@ -1,0 +1,138 @@
+[metadata]
+creation_date = "2026/12/09"
+integration = ["endpoint", "crowdstrike", "sentinel_one_cloud_funnel"]
+maturity = "production"
+updated_date = "2026/12/09"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects file creation and rename activity involving Debian adduser and deluser local lifecycle hooks. These hooks can
+execute commands when accounts are created or removed, commonly with root privileges. Adversaries may create or replace
+these files to establish persistent or privileged execution during subsequent account-management activity.
+"""
+false_positives = [
+    "Legitimate account-provisioning customization and configuration-management activity.",
+]
+from = "now-9m"
+index = [
+    "auditbeat-*",
+    "endgame-*",
+    "logs-crowdstrike.fdr*",
+    "logs-endpoint.events.file*",
+    "logs-sentinel_one_cloud_funnel.*",
+]
+language = "eql"
+license = "Elastic License v2"
+name = "Linux Adduser Lifecycle Hook File Activity"
+note = """## Triage and analysis
+
+> **Disclaimer**:
+> This investigation guide was created using generative AI technology and has been reviewed to improve its accuracy and relevance. While every effort has been made to ensure its quality, we recommend validating the content and adapting it to suit your specific environment and operational needs.
+
+### Investigating Linux Adduser Lifecycle Hook File Activity
+
+Debian's `adduser` and `deluser` utilities can invoke `/usr/local/sbin/adduser.local` and
+`/usr/local/sbin/deluser.local` during account lifecycle operations. These optional hooks can execute arbitrary
+commands with the privileges of the invoking account, which is commonly root during administration. An unauthorized
+hook can remain dormant until a later account creation or removal triggers it.
+
+### Possible investigation steps
+
+- Review the affected path, operation, responsible process, parent process, user, timestamp, and process command line.
+- Retrieve the hook and inspect it for shell commands, interpreters, external scripts, network utilities, encoded
+  content, or references to files outside the expected provisioning workflow.
+- Verify ownership and executable permissions, and compare the file with trusted configuration-management records,
+  host-build records, and equivalent systems.
+- Determine whether an approved administrator, package, image-building process, or provisioning system created or
+  replaced the file.
+- Correlate the activity with recent or subsequent `adduser`, `deluser`, `useradd`, or `userdel` executions and inspect
+  unexpected child processes spawned during those operations.
+- Check referenced scripts and other files written by the same process or account for additional persistence or
+  execution mechanisms.
+
+### False positive analysis
+
+- Administrators and provisioning systems may legitimately install these hooks to customize account creation or
+  removal. Validate the writer, file content, and change context before creating a narrowly scoped exception.
+
+### Response and remediation
+
+- Preserve the hook and any referenced files before remediation.
+- Remove unauthorized content, restore the approved provisioning configuration, and correct ownership and permissions.
+- Investigate commands executed by the hook and contain any resulting processes, accounts, or network activity.
+- Review accounts created or removed while the hook was present and scope matching hook content and writers across the
+  environment.
+"""
+references = [
+    "https://manpages.debian.org/bookworm/adduser/adduser.local.8.en.html",
+]
+risk_score = 21
+rule_id = "ac954848-f20e-4b1c-b9d7-8f6e6bdf5db5"
+setup = """## Setup
+
+This rule requires Linux file event data from Elastic Defend, CrowdStrike Falcon FileVantage/FIM through FDR,
+SentinelOne Cloud Funnel, or the Auditbeat file_integrity module. Elastic Defend currently reports creation, rename,
+and deletion, but not in-place Linux modifications. For CrowdStrike, collect FileIntegrityMonitorRuleMatched events for
+the paths covered by this rule. Validate SentinelOne Linux file-event emission in your deployment. When using Auditbeat,
+configure file_integrity to watch the paths covered by this rule.
+
+### Elastic Defend Integration Setup
+Elastic Defend is integrated into the Elastic Agent using Fleet. Upon configuration, the integration allows the Elastic
+Agent to monitor events on your host and send data to the Elastic Security app.
+
+#### Prerequisite Requirements:
+- Fleet is required.
+- To configure Fleet Server refer to the
+  [documentation](https://www.elastic.co/guide/en/fleet/current/fleet-server.html).
+
+#### The following steps should be executed in order to add the Elastic Defend integration on a Linux System:
+- Go to the Kibana home page and click "Add integrations".
+- Search for "Elastic Defend" and select the integration.
+- Click "Add Elastic Defend".
+- Configure the integration name and optionally add a description.
+- Select the type of environment, either "Traditional Endpoints" or "Cloud Workloads".
+- Select the "Complete EDR (Endpoint Detection and Response)" configuration preset to collect all events and
+  preventions.
+- Save the integration and enroll an Elastic Agent in the resulting policy.
+
+For more information, refer to the
+[Elastic Defend documentation](https://www.elastic.co/guide/en/security/current/install-endpoint.html).
+"""
+severity = "low"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Tactic: Persistence",
+    "Data Source: Elastic Defend",
+    "Data Source: Elastic Endgame",
+    "Data Source: Crowdstrike",
+    "Data Source: SentinelOne",
+    "Resources: Investigation Guide",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+file where host.os.type == "linux" and event.type != "deletion" and
+  file.path in (
+    "/usr/local/sbin/adduser.local",
+    "/usr/local/sbin/deluser.local"
+  )
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1546"
+name = "Event Triggered Execution"
+reference = "https://attack.mitre.org/techniques/T1546/"
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
