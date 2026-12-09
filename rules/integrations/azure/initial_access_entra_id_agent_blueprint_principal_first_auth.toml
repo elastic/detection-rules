@@ -2,19 +2,15 @@
 creation_date = "2026/11/25"
 integration = ["azure"]
 maturity = "production"
-updated_date = "2026/11/25"
+updated_date = "2026/12/09"
 
 [rule]
 author = ["Elastic"]
 description = """
-Identifies the first observed authentication of a Microsoft Entra agent identity blueprint principal, scoped by
-blueprint application ID, within the history window. When a tenant admin consents to a third-party (multitenant) agent
-blueprint, a blueprint principal is created locally and can immediately authenticate using credentials held in the
-blueprint's home (attacker) tenant. Because the blueprint principal authenticates locally in the victim tenant, standard
-cross-tenant sign-in indicators are not set, so a newly observed blueprint principal authenticating is one of the few
-sign-in-side signals of a freshly consented blueprint, including a malicious externally owned one as described in
-Proofpoint's "BluePhishing" research. This complements the companion rule that detects a known blueprint authenticating
-with a new credential, catching the case where no credential key ID is present on the sign-in.
+Identifies a successful Microsoft Entra agent identity blueprint principal sign-in when the blueprint application ID
+has not appeared in matching sign-ins during the past ten days. This can surface first use after consent to an
+externally owned blueprint, as described in Proofpoint's BluePhishing research. It also detects routine fleet
+onboarding and does not require a credential key ID.
 """
 false_positives = [
     """
@@ -35,15 +31,16 @@ note = """## Triage and analysis
 
 This rule matches successful **ServicePrincipalSignInLogs** events where the acting identity is an agent identity
 blueprint principal (`azure.signinlogs.properties.agent.agent_type` is `agentIdentityBlueprintPrincipal`) and the
-blueprint `azure.signinlogs.properties.app_id` has not been seen authenticating in the history window. This is a
-first-seen blueprint principal, which maps to a newly created or newly consented agent blueprint.
+blueprint `azure.signinlogs.properties.app_id` has no matching success in the ten-day history. An existing blueprint
+returning after inactivity or a gap in sign-in collection can match. The alert does not establish when the blueprint
+was created, whether consent was granted, or who owns it.
 
 #### Possible investigation steps
 
 - Identify the blueprint from `azure.signinlogs.properties.app_id` and `azure.signinlogs.properties.service_principal_name`.
 - Determine whether the blueprint principal is owned by an external organization (service principal
-  `appOwnerOrganizationId` differs from the tenant). An externally owned blueprint principal that authenticates locally
-  indicates a consented third-party blueprint (BluePhishing).
+  `appOwnerOrganizationId` differs from the tenant). For an outside publisher, verify that the tenant intended to
+  install the blueprint and that the granted permissions match the approved use. External ownership alone is not phishing.
 - Review Entra audit logs for a recent `Consent to application` / `Add service principal` event for this blueprint and
   who granted the consent (`initiatedBy`).
 - Review `source.ip`, `source.as.organization.name`, and `source.geo.*` against expected blueprint runtime and egress.
