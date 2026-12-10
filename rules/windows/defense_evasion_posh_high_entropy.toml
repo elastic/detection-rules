@@ -2,7 +2,7 @@
 creation_date = "2026/01/08"
 integration = ["windows"]
 maturity = "production"
-updated_date = "2026/10/22"
+updated_date = "2026/12/10"
 
 [rule]
 author = ["Elastic"]
@@ -132,20 +132,14 @@ type = "query"
 query = '''
 event.category:process and host.os.type:windows and powershell.file.script_block_length > 1000 and
   powershell.file.script_block_entropy_bits >= 5.5 and powershell.file.script_block_surprisal_stdev > 0.7 and
+  not (powershell.file.script_block_unique_symbols >= 75 and powershell.file.script_block_entropy_bits < 5.8) and
   not file.directory: (
-        "C:\Program Files (x86)\Microsoft Intune Management Extension\Content\DetectionScripts" or
         "C:\Program Files\Microsoft Azure AD Connect Health Agent\Products\AdFederationService\AdfsDiagnostics\AdfsToolbox\diagnosticsModule\Private"
   ) and
-  not file.directory: "C:\ProgramData\Qualys\QualysTemp" and
-  not (file.directory: C\:\\Program*Files\\WindowsPowerShell\\Modules\\dbatools* and file.name: "allcommands.ps1") and
-  not file.directory: (
-        "C:\ProgramData\Quest\KACE\kbots_cache\packages\kbots\4" or
-        "C:\Program Files (x86)\Base Image Script Framework (BIS-F)\framework\SubCall\Global"
-  ) and
-  not file.directory: C\:\\Program*Files\\Microsoft*Monitoring*Agent\\Agent\\Health*Service*State\\* and
-  not file.directory: C\:\\Program*Files*\\N-able*Technologies\\Windows*Agent\\* and
-  not file.directory: C\:\\Program*Files\\WindowsPowerShell\\Modules\\AWSPowerShell* and
-  not file.directory: C\:\\ProgramData\\Amazon\\SSM\\InstanceData\\*\\inventory\\*
+  not file.directory: C\:\\Program*Files*\\Microsoft?Intune?Management?Extension\\* and
+  not file.directory: *VBOPowerShellModules* and
+  not (file.directory: "C:\ProgramData\Qualys\QualysTemp" and user.id: "S-1-5-18") and
+  not (file.directory: C\:\\Program*Files\\WindowsPowerShell\\Modules\\dbatools* and file.name: "allcommands.ps1")
 '''
 
 
