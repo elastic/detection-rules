@@ -4,7 +4,7 @@ integration = ["azure"]
 maturity = "production"
 min_stack_version = "9.4.0"
 min_stack_comments = "ES|QL FIRST and LAST aggregation functions are GA in 9.4."
-updated_date = "2026/09/18"
+updated_date = "2026/12/10"
 
 [rule]
 author = ["Elastic"]
@@ -14,8 +14,9 @@ within a 90-minute window, where the implied travel speed between the two points
 (>=800 km/h, faster than modern commercial airliners) and the geographic separation is at least 500 km. This pattern
 indicates either VPN/proxy use or an adversary signing in to a compromised account from a different location than the
 legitimate user. Non-interactive sign-in categories are excluded because backend token refresh activity routinely
-egresses through cloud regions unrelated to the user. This activity is often observed from AiTM phishing kits or
-successful phishing campaigns.
+egresses through cloud regions unrelated to the user. Sign-ins that stay within a single country and a single network
+provider are excluded because they are typically GeoIP region drift rather than travel. This activity is often observed
+from AiTM phishing kits or successful phishing campaigns.
 """
 false_positives = [
     """
@@ -23,6 +24,12 @@ false_positives = [
     clients on cellular carrier networks that peer through regional hubs may geo-resolve to a different region than the
     user's physical location. Corporate AWS Workspaces / VDI deployments where employees interactively sign in from a
     cloud-provider ASN.
+    """,
+    """
+    Users whose IPv4 and IPv6 addresses, or carrier and SASE egress addresses, geo-resolve to different regions of the
+    same country. The query excludes cases with a single country and a single network provider; cases where the same
+    user alternates between two providers in one country (for example a corporate gateway and a home or mobile ISP) can
+    still alert.
     """,
 ]
 from = "now-90m"
@@ -54,6 +61,7 @@ This rule scopes to `SignInLogs` (interactive sign-ins) only; non-interactive to
 - Users on VPN or proxy infrastructure egressing through a distant region: validate against the user's known VPN ranges and consider excluding by ASN at the rule-exception layer (not in the base query).
 - Mobile carriers that geo-resolve outside the user's home country (cellular providers often peer through regional hubs): validate by user-agent (mobile UA fingerprint) and source ASN (carrier networks).
 - AWS Workspaces / VDI / corporate-cloud deployments where employees interactively sign in from a cloud ASN: validate the AS organization name and the tenant's cloud footprint, then except the specific ASN per-tenant rather than blanket-excluding cloud ASNs (which would also suppress adversary sign-ins from rented compute).
+- GeoIP region drift within one country: dual-stack users (IPv4 and IPv6 from the same ISP) and SASE or carrier egress points often geo-resolve to regions hundreds of kilometers apart. The query already drops alerts where every sign-in shares one country and one network provider; for the remaining single-country alerts, compare `Esql.source_as_organization_name_values` and `Esql.source_ip_values` to see whether the user simply switched between a corporate gateway and a home or mobile ISP.
 
 ### Response and remediation
 
@@ -187,6 +195,10 @@ from logs-azure.signinlogs-*
 // 500 km separation + faster than a commercial airliner. bbox is the trigger
 // purely as triage signal.
 | where Esql.distance_km >= 500 and Esql.travel_kmh >= 800
+
+// same country and a single network provider across every region is almost always
+// geolocation drift (dual-stack IPv4/IPv6 pools, carrier or SASE egress points), not travel
+| where not (Esql.country_count == 1 and coalesce(mv_count(Esql.source_as_organization_name_values), 0) == 1)
 
 | keep azure.signinlogs.properties.user_principal_name,
     Esql.source_geo_country_name_values,
