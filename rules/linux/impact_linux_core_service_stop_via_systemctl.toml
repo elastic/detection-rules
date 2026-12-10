@@ -74,7 +74,10 @@ type = "eql"
 query = '''
 process where host.os.type == "linux" and event.type == "start" and
 event.action in ("exec", "exec_event", "executed", "process_started", "ProcessRollup2", "start") and
-process.name == "systemctl" and process.args == "stop" and
+(
+  (process.name == "systemctl" and process.args in ("stop", "disable", "mask", "kill")) or
+  (process.name == "service" and process.args == "stop")
+) and
 process.args in (
   "cron", "cron.service", "crond", "crond.service",
   "ssh", "ssh.service", "sshd", "sshd.service"
