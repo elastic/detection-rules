@@ -17,6 +17,8 @@ import time
 import typing
 import urllib.parse
 from collections import defaultdict
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
@@ -92,6 +94,16 @@ MIN_DIFF_FEATURE_VERSION = Version(major=8, minor=17, patch=0)
 # The caps for the historical versions of the rules
 MAX_HISTORICAL_VERSIONS_FOR_DIFF = 3
 MAX_HISTORICAL_VERSIONS_PRE_DIFF = 1
+
+# Files that auto-backports never carry to a release branch.
+BACKPORT_EXCLUDED_FILES = frozenset({"detection_rules/etc/packages.yaml"})
+
+# Backport markers: what backport.yml and `git cherry-pick -x` append, and a "(#123)" PR number in a subject.
+CHERRY_PICK_TRAILER_RE = re.compile(r"cherry picked from commit ([0-9a-f]{40})")
+SUBJECT_PR_NUMBER_RE = re.compile(r"\(#(\d+)\)\s*$", re.MULTILINE)
+
+# How many missing files to list per PR/branch row in the missed-backports report.
+MISSED_BACKPORT_FILES_SHOWN = 3
 
 
 def get_github_token() -> str | None:
@@ -511,15 +523,28 @@ class GitChangeEntry:
         return self.path.read_bytes()
 
 
+def is_rule_file(path: Path) -> bool:
+    """Check whether a path is a TOML rule file inside one of the configured rule directories."""
+    return path.suffix == ".toml" and any(str(path.absolute()).startswith(str(d)) for d in RULES_CONFIG.rule_dirs)
+
+
+def rule_requires_newer_stack(contents: bytes | str, target_stack_version: Version) -> bool:
+    """Check whether a rule's min_stack_version is newer than the target stack version."""
+    # bypass TOML validation in case there were schema changes
+    dict_contents = RuleCollection.deserialize_toml_string(contents)
+    min_stack_version: str | None = dict_contents.get("metadata", {}).get("min_stack_version")
+    return min_stack_version is not None and (
+        target_stack_version < Version.parse(min_stack_version, optional_minor_and_patch=True)
+    )
+
+
 @dev_group.command("unstage-incompatible-rules")
 @click.option("--target-stack-version", "-t", help="Minimum stack version to filter the staging area", required=True)
 @click.option("--dry-run", is_flag=True, help="List the changes that would be made")
 @click.option("--exception-list", help="List of files to skip staging", default="")
 def prune_staging_area(target_stack_version: str, dry_run: bool, exception_list: str) -> None:
     """Prune the git staging area to remove changes to incompatible rules."""
-    exceptions = {
-        "detection_rules/etc/packages.yaml",
-    }
+    exceptions = set(BACKPORT_EXCLUDED_FILES)
     exceptions.update(exception_list.split(","))
 
     target_stack_version_parsed = Version.parse(target_stack_version, optional_minor_and_patch=True)
@@ -535,21 +560,9 @@ def prune_staging_area(target_stack_version: str, dry_run: bool, exception_list:
         if str(change.path) in exceptions:
             # Don't backport any changes to files matching the list of exceptions
             reversions.append(change)
-            continue
-
-        # it's a change to a rule file, load it and check the version
-        for rules_dir in RULES_CONFIG.rule_dirs:
-            if str(change.path.absolute()).startswith(str(rules_dir)) and change.path.suffix == ".toml":
-                # bypass TOML validation in case there were schema changes
-                dict_contents = RuleCollection.deserialize_toml_string(change.read())
-                min_stack_version: str | None = dict_contents.get("metadata", {}).get("min_stack_version")
-
-                if min_stack_version is not None and (
-                    target_stack_version_parsed < Version.parse(min_stack_version, optional_minor_and_patch=True)
-                ):
-                    # rule is incompatible, add to the list of reversions to make later
-                    reversions.append(change)
-                break
+        elif is_rule_file(change.path) and rule_requires_newer_stack(change.read(), target_stack_version_parsed):
+            # rule is incompatible, add to the list of reversions to make later
+            reversions.append(change)
 
     if len(reversions) == 0:
         click.echo("No files restored from staging area")
@@ -558,6 +571,291 @@ def prune_staging_area(target_stack_version: str, dry_run: bool, exception_list:
     click.echo(f"Restoring {len(reversions)} changes from the staging area...")
     for change in reversions:
         change.revert(dry_run=dry_run)
+
+
+@dataclasses.dataclass(frozen=True)
+class MergedPullRequest:
+    """A pull request merged into main, with the fields needed to check its backports."""
+
+    number: int
+    title: str
+    url: str
+    merged_at: datetime
+    merge_sha: str
+    labels: frozenset[str]
+
+    @property
+    def wants_backport(self) -> bool:
+        """Check whether the PR is labeled `backport: auto` and not `backport: skip`."""
+        return "backport: auto" in self.labels and "backport: skip" not in self.labels
+
+
+@dataclasses.dataclass(frozen=True)
+class ReleaseBranchHistory:
+    """A release branch and the backport markers found in its recent history."""
+
+    branch: str
+    ref: str
+    stack_version: Version
+    trailers: frozenset[str]
+    subject_prs: frozenset[str]
+
+
+@dataclasses.dataclass(frozen=True)
+class MissedBackport:
+    """A merged PR whose changes are missing from a release branch."""
+
+    pr: MergedPullRequest
+    branch: str
+    files: tuple[str, ...]
+
+
+def get_target_branches() -> list[str]:
+    """Get the release branches that auto-backports target: every stack version except the newest."""
+    return get_stack_versions(drop_patch=True)[:-1]
+
+
+def git_succeeds(git: Callable[..., str], *args: str) -> bool:
+    """Run a git command and report whether it exited successfully."""
+    try:
+        _ = git(*args)
+    except subprocess.CalledProcessError:
+        return False
+    return True
+
+
+def git_blob_id(git: Callable[..., str], rev: str, path: str) -> str | None:
+    """Get the blob id of a path at a revision, or None if the path does not exist there."""
+    try:
+        return git("rev-parse", "-q", "--verify", f"{rev}:{path}")
+    except subprocess.CalledProcessError:
+        return None
+
+
+def list_merged_pull_requests(token: str | None, repo_name: str, since: datetime) -> list[MergedPullRequest]:
+    """List pull requests merged into main since a given time."""
+    client = GithubClient(token).client
+    client.per_page = 100
+    repo = client.get_repo(repo_name)
+
+    merged: list[MergedPullRequest] = []
+    # newest update first: a PR merged after `since` was also last updated after it
+    for pr in repo.get_pulls(state="closed", base="main", sort="updated", direction="desc"):
+        if pr.updated_at is not None and pr.updated_at < since:
+            break
+        if pr.merged_at is None or pr.merged_at < since:
+            continue
+        labels = frozenset(label.name for label in pr.labels)
+        merged.append(MergedPullRequest(pr.number, pr.title, pr.html_url, pr.merged_at, pr.merge_commit_sha, labels))
+    return merged
+
+
+def load_release_branch_history(
+    git: Callable[..., str], branch: str, remote: str, log_since: str
+) -> ReleaseBranchHistory:
+    """Collect cherry-pick trailers and subject PR numbers from a release branch's recent history."""
+    ref = f"{remote}/{branch}"
+    bodies = git("log", ref, f"--since={log_since}", "--format=%B%x00")
+    subjects = git("log", ref, f"--since={log_since}", "--format=%s")
+    return ReleaseBranchHistory(
+        branch=branch,
+        ref=ref,
+        stack_version=Version.parse(branch, optional_minor_and_patch=True),
+        trailers=frozenset(CHERRY_PICK_TRAILER_RE.findall(bodies)),
+        subject_prs=frozenset(SUBJECT_PR_NUMBER_RE.findall(subjects)),
+    )
+
+
+def load_backport_allowlist(path: Path) -> set[tuple[int, str]]:
+    """Load intended backport gaps, one `<PR number> <branch|*>  # reason` entry per line."""
+    entries: set[tuple[int, str]] = set()
+    if not path.exists():
+        return entries
+    for raw in path.read_text().splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if line:
+            number, branch = [*line.split(), "*"][:2]
+            entries.add((int(number), branch))
+    return entries
+
+
+def is_excluded_from_backport(git: Callable[..., str], rev: str, path: str, target_stack_version: Version) -> bool:
+    """Check whether `dev unstage-incompatible-rules` would drop a file when backporting to the target version."""
+    if path in BACKPORT_EXCLUDED_FILES:
+        return True
+    return is_rule_file(utils.ROOT_DIR / path) and rule_requires_newer_stack(
+        git("show", f"{rev}:{path}"), target_stack_version
+    )
+
+
+def is_backported(git: Callable[..., str], pr: MergedPullRequest, history: ReleaseBranchHistory) -> bool:
+    """Check whether a release branch contains a PR's merge commit or a recognised backport of it."""
+    if git_succeeds(git, "merge-base", "--is-ancestor", pr.merge_sha, history.ref):
+        return True
+    return pr.merge_sha in history.trailers or str(pr.number) in history.subject_prs
+
+
+def find_unbackported_files(git: Callable[..., str], sha: str, history: ReleaseBranchHistory) -> tuple[str, ...]:
+    """List files a merge commit changed that a backport should have carried but the release branch lacks."""
+    missing: list[str] = []
+    for line in git("diff", "--name-status", "-M", f"{sha}^1", sha).splitlines():
+        change = GitChangeEntry.from_line(line)
+        path = change.path.as_posix()
+        deleted = change.status == "D"
+
+        if is_excluded_from_backport(git, f"{sha}^1" if deleted else sha, path, history.stack_version):
+            continue
+
+        expected = None if deleted else git_blob_id(git, sha, path)
+        old_path_remains = change.status.startswith("R") and (
+            git_blob_id(git, history.ref, change.original_path.as_posix()) is not None
+        )
+        if git_blob_id(git, history.ref, path) != expected or old_path_remains:
+            missing.append(path)
+    return tuple(missing)
+
+
+def find_missed_backports(
+    git: Callable[..., str],
+    prs: list[MergedPullRequest],
+    histories: list[ReleaseBranchHistory],
+    cutoff: datetime,
+    allowlist: set[tuple[int, str]],
+) -> tuple[int, list[MissedBackport]]:
+    """Return how many PRs were checked and every PR/branch pair whose changes are missing from the branch."""
+    checked = 0
+    missed: list[MissedBackport] = []
+    for pr in sorted(prs, key=lambda p: p.merged_at):
+        if not pr.wants_backport or pr.merged_at > cutoff:
+            continue
+        if not git_succeeds(git, "cat-file", "-e", f"{pr.merge_sha}^{{commit}}"):
+            click.echo(f"::warning::merge commit {pr.merge_sha} of #{pr.number} not in local history; skipped")
+            continue
+
+        checked += 1
+        for history in histories:
+            if {(pr.number, history.branch), (pr.number, "*")} & allowlist or is_backported(git, pr, history):
+                continue
+            files = find_unbackported_files(git, pr.merge_sha, history)
+            if files:
+                missed.append(MissedBackport(pr, history.branch, files))
+    return checked, missed
+
+
+def render_missed_backports_report(
+    missed: list[MissedBackport], checked: int, branches: list[str], since: datetime, cutoff: datetime
+) -> str:
+    """Render the Markdown missed-backports report for the console and the GitHub step summary."""
+    lines = [
+        "## Missed backports",
+        "",
+        (
+            f"Window: PRs merged {since:%Y-%m-%d} to {cutoff:%Y-%m-%d %H:%M} UTC; "
+            f"branches: {', '.join(branches)}; PRs checked: {checked}."
+        ),
+        "",
+    ]
+    if not missed:
+        lines.append("No missed backports found.")
+        return "\n".join(lines) + "\n"
+
+    lines += ["| PR | Merged | Branch | Merge commit | Files not on branch |", "|---|---|---|---|---|"]
+    for entry in missed:
+        pr = entry.pr
+        shown = ", ".join(f"`{p}`" for p in entry.files[:MISSED_BACKPORT_FILES_SHOWN])
+        if len(entry.files) > MISSED_BACKPORT_FILES_SHOWN:
+            shown += f" (+{len(entry.files) - MISSED_BACKPORT_FILES_SHOWN} more)"
+        lines.append(
+            f"| [#{pr.number}]({pr.url}) {pr.title} | {pr.merged_at:%Y-%m-%d} | {entry.branch} "
+            f"| `{pr.merge_sha[:9]}` | {shown} |"
+        )
+    lines += [
+        "",
+        (
+            "Fix: `git cherry-pick -x <merge commit>` onto the branch (oldest first), or add "
+            "`<PR> <branch>` to `.github/missed-backport-allowlist.txt` if the gap is intended."
+        ),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+@dev_group.command("check-missed-backports")
+@click.option(
+    "--branch",
+    "-b",
+    "branches",
+    multiple=True,
+    help="Release branch to check (repeatable). Defaults to the auto-backport target branches.",
+)
+@click.option("--since-days", type=int, default=90, show_default=True, help="Check PRs merged in the last N days")
+@click.option(
+    "--grace-hours",
+    type=int,
+    default=6,
+    show_default=True,
+    help="Skip PRs merged more recently than this, while their backport may still be running",
+)
+@click.option(
+    "--allowlist",
+    type=Path,
+    default=utils.ROOT_DIR / ".github" / "missed-backport-allowlist.txt",
+    help="File of intended gaps, one '<PR number> <branch|*>  # reason' entry per line",
+)
+@click.option("--remote", default="origin", show_default=True, help="Git remote that holds the release branches")
+@click.option(
+    "--repo", "repo_name", default="elastic/detection-rules", show_default=True, help="GitHub repo to list PRs from"
+)
+@click.option("--token", default=get_github_token(), help="GitHub token (defaults to GITHUB_TOKEN or the gh config)")
+@click.pass_context
+def check_missed_backports(  # noqa: PLR0913, PLR0917
+    ctx: click.Context,
+    branches: tuple[str, ...],
+    since_days: int,
+    grace_hours: int,
+    allowlist: Path,
+    remote: str,
+    repo_name: str,
+    token: str | None,
+) -> None:
+    """Report merged `backport: auto` PRs whose changes never reached a release branch.
+
+    A PR counts as backported to a branch when the branch contains its merge commit, a commit with
+    "cherry picked from commit <merge sha>", or a commit whose subject ends in "(#<PR number>)".
+    Otherwise every changed file must be excluded by `dev unstage-incompatible-rules` or already
+    be identical on the branch. Needs full git history of main and the release branches.
+    Exits 1 if any backport is missing.
+    """
+    git = utils.make_git()
+    target_branches = list(branches) or get_target_branches()
+    now = datetime.now(UTC)
+    since = now - timedelta(days=since_days)
+    cutoff = now - timedelta(hours=grace_hours)
+
+    for branch in target_branches:
+        if not git_succeeds(git, "rev-parse", "--verify", "--quiet", f"{remote}/{branch}"):
+            raise click.ClickException(f"{remote}/{branch} not found. Fetch it first: git fetch {remote} {branch}")
+
+    # index backport markers on each branch, with a buffer before the window
+    log_since = (since - timedelta(days=14)).strftime("%Y-%m-%d")
+    histories = [load_release_branch_history(git, branch, remote, log_since) for branch in target_branches]
+
+    prs = list_merged_pull_requests(token, repo_name, since)
+    checked, missed = find_missed_backports(git, prs, histories, cutoff, load_backport_allowlist(allowlist))
+
+    click.echo(
+        f"Checked {checked} merged 'backport: auto' PRs since {since:%Y-%m-%d} against {', '.join(target_branches)}"
+    )
+    for entry in missed:
+        pr = entry.pr
+        click.echo(f"::error::#{pr.number} not backported to {entry.branch} ({len(entry.files)} file(s)): {pr.title}")
+
+    report = render_missed_backports_report(missed, checked, target_branches, since, cutoff)
+    click.echo(report)
+    if summary := os.getenv("GITHUB_STEP_SUMMARY"):
+        with Path(summary).open("a", encoding="utf-8") as fh:
+            _ = fh.write(report)
+
+    ctx.exit(1 if missed else 0)
 
 
 @dev_group.command("update-lock-versions")
@@ -1509,8 +1807,7 @@ def utils_group() -> None:
     help="File to save output to",
 )
 def get_branches(outfile: Path) -> None:
-    branch_list = get_stack_versions(drop_patch=True)
-    target_branches = json.dumps(branch_list[:-1]) + "\n"
+    target_branches = json.dumps(get_target_branches()) + "\n"
     _ = outfile.write_text(target_branches)
 
 
