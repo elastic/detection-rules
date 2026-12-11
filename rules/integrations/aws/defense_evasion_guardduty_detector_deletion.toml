@@ -2,7 +2,7 @@
 creation_date = "2020/05/28"
 integration = ["aws"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -114,7 +114,6 @@ data_stream.dataset: aws.cloudtrail
   and event.provider: guardduty.amazonaws.com 
   and event.action: DeleteDetector 
   and event.outcome: success
-  and not user_agent.original: (*Terraform* or *Pulumi*)
 '''
 
 
@@ -152,3 +151,7 @@ field_names = [
     "aws.cloudtrail.request_parameters",
 ]
 
+[rule.alert_suppression]
+group_by = ["cloud.account.id", "user.name", "event.action"]
+duration = { value = 1, unit = "h" }
+missing_fields_strategy = "doNotSuppress"
