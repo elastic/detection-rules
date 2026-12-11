@@ -2,7 +2,7 @@
 creation_date = "2020/01/04"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/11"
 
 [rule]
 author = ["Elastic"]
@@ -12,7 +12,7 @@ as read-only and with the noowners flag set. This action enables the adversary t
 system, including all user data and files protected by Apple’s privacy framework (TCC).
 """
 from = "now-9m"
-index = ["logs-endpoint.events.*"]
+index = ["logs-endpoint.events.process-*"]
 language = "eql"
 license = "Elastic License v2"
 name = "TCC Bypass via Mounted APFS Snapshot Access"
@@ -62,7 +62,7 @@ timestamp_override = "event.ingested"
 type = "eql"
 
 query = '''
-process where host.os.type == "macos" and event.type in ("start", "process_started") and process.name == "mount_apfs" and
+process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and process.name == "mount_apfs" and
  process.args like~ "/System/Volumes/Data" and process.args like~ "noowners"
 '''
 note = """## Triage and analysis
