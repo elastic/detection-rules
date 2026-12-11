@@ -24,7 +24,7 @@ false_positives = [
     """,
     """
     A request that a web application firewall or the application rejected is still logged. These alerts are mapped to
-    low severity on a 4xx response and show that probing took place, not that it worked.
+    low severity on a common 4xx response and show that probing took place, not that it worked.
     """,
 ]
 from = "now-9m"
@@ -54,7 +54,7 @@ hard-coded in the framework's published source code or named in public reporting
   requests to tell a missing object from a denied one.
 
 The rule only sees markers in the URL. A marker sent in a request body or header is not logged by these data streams.
-A 4xx response lowers the alert to low severity.
+A common 4xx response (400, 401, 403, 404, 405, 406, 409, 415, 418, 422, or 429) lowers the alert to low severity.
 
 ### Possible investigation steps
 
@@ -71,7 +71,7 @@ A 4xx response lowers the alert to low severity.
 
 - Authorized tests and bug bounty researchers who run these frameworks. Exclude the engagement source address.
 - Internal security scans and CI security jobs against test applications.
-- Requests that were blocked upstream are still logged, and are low severity on a 4xx response.
+- Requests that were blocked upstream are still logged, and are low severity on a common 4xx response.
 
 ### Response and remediation
 
@@ -154,6 +154,42 @@ field = "http.response.status_code"
 operator = "equals"
 severity = "low"
 value = "405"
+
+[[rule.severity_mapping]]
+field = "http.response.status_code"
+operator = "equals"
+severity = "low"
+value = "406"
+
+[[rule.severity_mapping]]
+field = "http.response.status_code"
+operator = "equals"
+severity = "low"
+value = "409"
+
+[[rule.severity_mapping]]
+field = "http.response.status_code"
+operator = "equals"
+severity = "low"
+value = "415"
+
+[[rule.severity_mapping]]
+field = "http.response.status_code"
+operator = "equals"
+severity = "low"
+value = "418"
+
+[[rule.severity_mapping]]
+field = "http.response.status_code"
+operator = "equals"
+severity = "low"
+value = "422"
+
+[[rule.severity_mapping]]
+field = "http.response.status_code"
+operator = "equals"
+severity = "low"
+value = "429"
 
 [[rule.threat]]
 framework = "MITRE ATT&CK"

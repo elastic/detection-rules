@@ -101,8 +101,11 @@ from .alerts-security.*
 // alerts that carry a source address, excluding building block alerts
 | where source.ip is not null and kibana.alert.rule.name is not null and kibana.alert.building_block_type is null
 
-// TO_IP handles alerts where source.ip is mapped as keyword instead of ip
+// TO_IP handles alerts where source.ip is mapped as keyword instead of ip.
+// An alert can carry several source addresses, and CIDR_MATCH returns null for a multi-valued input,
+// so expand to one row per address first
 | eval Esql.source_ip = to_ip(source.ip)
+| mv_expand Esql.source_ip
 | where Esql.source_ip is not null and not cidr_match(
     Esql.source_ip,
     "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
@@ -207,6 +210,6 @@ field_names = [
 ]
 
 [rule.alert_suppression.duration]
-unit = "h"
-value = 1
+unit = "m"
+value = 90
 
