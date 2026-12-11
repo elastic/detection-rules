@@ -2,23 +2,25 @@
 creation_date = "2026/11/26"
 integration = ["endpoint"]
 maturity = "production"
+min_stack_comments = "ES|QL INLINE STATS requires Elastic Stack 9.3.0 or later."
+min_stack_version = "9.4.0"
 updated_date = "2026/12/11"
 
 [rule]
 author = ["Elastic"]
 description = """
-Identifies a command line executed as a direct child of systemd, cron, crond, atd, or anacron that has not been observed
-on the same Elastic Agent during the previous 7 days. Newly observed scheduled or service execution may indicate
-persistence, privilege escalation, or the execution of unauthorized commands.
+Identifies a normalized command line executed as a direct child of systemd, cron, crond, atd, or anacron that has not
+been observed on the same mature Elastic Agent during the previous 7 days and is uncommon across the fleet. Newly
+observed scheduled or service execution may indicate persistence, privilege escalation, or unauthorized commands.
 """
 false_positives = [
     """
-    New or updated services, newly deployed scheduled jobs, package installation, maintenance activity, and commands
-    containing dynamic arguments may produce previously unseen command lines.
+    New or updated services, newly deployed scheduled jobs, package installation, and maintenance activity may produce
+    previously unseen normalized command lines.
     """,
 ]
-from = "now-10090m"
-interval = "5m"
+from = "now-10100m"
+interval = "15m"
 language = "esql"
 license = "Elastic License v2"
 name = "Newly Observed Systemd or Cron Child Command Line"
@@ -26,11 +28,15 @@ note = """## Triage and analysis
 
 ### Investigating Newly Observed Systemd or Cron Child Command Line
 
-This rule identifies an exact `process.command_line` value executed as a direct child of `systemd`, `cron`, `crond`,
-`atd`, or `anacron` that was not observed on the same `agent.id` during the preceding 7 days. The query uses a 7-day
-history plus a 10-minute scheduling guard band and alerts only when the earliest matching event was ingested within the
-most recent 10 minutes. The original event timestamp is retained for triage. This includes the previous occurrence of a
-weekly job in the baseline while allowing for rule scheduling and ingestion delay.
+This rule identifies a normalized `process.command_line` value executed as a direct child of `systemd`, `cron`, `crond`,
+`atd`, or `anacron` that was not observed on the same `agent.id` during the preceding 7 days. Snap revision directories
+and hexadecimal values of 12 or more characters are normalized to reduce noise from changing command arguments. The
+rule evaluates agents with at least 6 days of matching telemetry and excludes normalized commands observed on more than
+3 agents.
+
+The query uses a 7-day history plus a 20-minute scheduling guard band and alerts only when the earliest matching event
+was ingested within the most recent 20 minutes. This provides overlap for the 15-minute schedule while retaining the
+original command lines and event timestamps for triage.
 
 Cron, crond, atd, and anacron directly represent scheduled job execution. Systemd also starts ordinary services,
 transient units, and user services, so a systemd parent does not by itself prove that a timer initiated the command. The
@@ -54,11 +60,11 @@ suspicious command-line pattern.
 ### False positive analysis
 
 - Confirm whether a new package, service, timer, backup task, monitoring check, or maintenance job was recently deployed.
-- Exact command-line novelty is sensitive to changing timestamps, identifiers, temporary paths, and other dynamic
-  arguments. If a legitimate task changes arguments on each run, create a narrowly scoped exception using stable process,
-  parent, user, or path attributes.
+- Normalization reduces noise from Snap revisions and long hexadecimal values, but other changing timestamps,
+  identifiers, and temporary paths can still produce new values. If a legitimate task changes these arguments on each
+  run, create a narrowly scoped exception using stable process, parent, user, or path attributes.
 - Hosts without at least 7 days of retained Elastic Defend process telemetry can produce alerts for established activity
-  because no historical observation is available.
+  after the initial 6-day maturity period because the historical baseline is incomplete.
 
 ### Response and remediation
 
@@ -80,8 +86,9 @@ setup = """## Setup
 This rule requires process events from Elastic Defend.
 
 Elastic Defend must be configured to collect process events on Linux hosts. At least 7 days of retained process
-telemetry is required for a complete baseline. After telemetry loss, agent re-enrollment, or initial deployment, normal
-systemd and scheduled-job activity may be reported as newly observed.
+telemetry is required for a complete baseline. Agents are excluded until they have at least 6 days of matching telemetry.
+After telemetry loss or agent re-enrollment, normal systemd and scheduled-job activity may be reported as newly observed
+once the maturity requirement is met.
 """
 severity = "low"
 tags = [
@@ -109,6 +116,13 @@ FROM logs-endpoint.events.process-*
       process.name IS NOT NULL
       AND process.name IN ("systemd-executor", "(sd-pam)")
     )
+| INLINE STATS Esql.agent_first_seen = MIN(@timestamp) BY agent.id
+| WHERE Esql.agent_first_seen <= NOW() - 6 days
+| EVAL Esql.command_line_normalized = REPLACE(
+    REPLACE(process.command_line, """/snap/([^/]+)/[0-9]+/""", "/snap/$1/<rev>/"),
+    """\b[0-9A-Fa-f]{12,}\b""", "<hex>")
+| INLINE STATS Esql.agent_count_distinct = COUNT_DISTINCT(agent.id) BY Esql.command_line_normalized
+| WHERE Esql.agent_count_distinct <= 3
 | EVAL
     Esql.is_systemd_child = process.parent.name == "systemd",
     Esql.is_scheduled_job_child = process.parent.name IN ("cron", "crond", "atd", "anacron")
@@ -127,9 +141,10 @@ FROM logs-endpoint.events.process-*
     Esql.process_working_directory_values = VALUES(process.working_directory),
     Esql.process_parent_name_values = VALUES(process.parent.name),
     Esql.process_parent_executable_values = VALUES(process.parent.executable),
-    Esql.process_parent_command_line_values = VALUES(process.parent.command_line)
-  BY agent.id, process.command_line
-| WHERE Esql.first_time_ingested >= NOW() - 10 minutes AND Esql.first_time_ingested <= NOW()
+    Esql.process_parent_command_line_values = VALUES(process.parent.command_line),
+    Esql.process_command_line_values = VALUES(process.command_line)
+  BY agent.id, Esql.command_line_normalized
+| WHERE Esql.first_time_ingested >= NOW() - 20 minutes AND Esql.first_time_ingested <= NOW()
 | EVAL Esql.first_ingested_minutes_ago = DATE_DIFF("minute", Esql.first_time_ingested, NOW())
 | EVAL
     host.id = MV_FIRST(Esql.host_id_values),
@@ -138,7 +153,8 @@ FROM logs-endpoint.events.process-*
     process.entity_id = Esql.process_entity_id_values,
     process.executable = Esql.process_executable_values,
     process.parent.name = Esql.process_parent_name_values,
-    process.parent.executable = Esql.process_parent_executable_values
+    process.parent.executable = Esql.process_parent_executable_values,
+    process.command_line = Esql.process_command_line_values
 | KEEP
     agent.id,
     host.id,
@@ -193,7 +209,7 @@ name = "Execution"
 reference = "https://attack.mitre.org/tactics/TA0002/"
 
 [rule.alert_suppression]
-group_by = ["agent.id", "process.command_line"]
+group_by = ["agent.id", "Esql.command_line_normalized"]
 missing_fields_strategy = "suppress"
 
 [rule.investigation_fields]
