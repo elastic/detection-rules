@@ -2,7 +2,7 @@
 creation_date = "2026/11/26"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/11/26"
+updated_date = "2026/12/11"
 
 [rule]
 author = ["Elastic"]
@@ -34,6 +34,10 @@ This rule groups database client process starts by host, user, client, and paren
 requires at least three distinct command lines using the same client. Grouping by the initiating parent process reduces
 the chance that unrelated administrative or application activity on the same host is combined into one alert.
 
+Because the rule correlates separate process starts, it does not detect queries entered within one long-lived interactive
+client or multiple queries read by a single client process from a script or redirected input. Wrappers that create a new
+immediate parent for each client launch can also split related activity across groups.
+
 The query covers canonical database clients, portable multi-database clients, and distinctive clients for common
 relational, document, key-value, time-series, graph, and cloud databases. This includes `psql`, `mysql`, `mariadb`,
 `mysqlsh`, `sqlcmd`, `sqlplus`, `mongosh`, `mongo`, `redis-cli`, `valkey-cli`, `cqlsh`, `sqlite3`, `duckdb`,
@@ -57,7 +61,7 @@ relational, document, key-value, time-series, graph, and cloud databases. This i
 
 ### False positive analysis
 
-- Interactive DBA or developer sessions can generate several distinct queries in five minutes.
+- Interactive DBA or developer workflows can launch clients with several distinct command lines in five minutes.
 - Application deployment, migration, health-check, and troubleshooting scripts may repeatedly invoke a database client.
 - Scheduled reports, health checks, migrations, and data-processing jobs may run one client against several databases.
   Scope exceptions to known users, parent executables, hosts, targets, and schedules rather than excluding a database
@@ -120,11 +124,16 @@ type = "esql"
 query = '''
 FROM logs-endpoint.events.process-*
 | WHERE KQL("""event.type:start and ((host.os.type:windows and event.action:start) or (host.os.type:(linux or macos) and event.action:exec))""")
-    AND host.os.type IN ("linux", "macos", "windows")
     AND host.id IS NOT NULL
     AND process.name IS NOT NULL
     AND process.command_line IS NOT NULL
     AND (process.parent.entity_id IS NOT NULL OR process.parent.pid IS NOT NULL)
+    AND NOT (
+      process.executable IS NOT NULL
+      AND process.parent.executable IS NOT NULL
+      AND process.executable LIKE "/opt/gitlab/embedded/bin/*"
+      AND process.parent.executable LIKE "/opt/gitlab/embedded/*"
+    )
 
 // Normalize Windows executable names and correlate children using the stable parent entity ID when available.
 | EVAL
