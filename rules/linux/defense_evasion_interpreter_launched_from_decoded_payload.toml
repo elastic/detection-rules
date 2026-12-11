@@ -2,7 +2,7 @@
 creation_date = "2025/02/21"
 integration = ["endpoint", "crowdstrike"]
 maturity = "production"
-updated_date = "2026/11/03"
+updated_date = "2026/12/08"
 
 [rule]
 author = ["Elastic"]
@@ -102,6 +102,8 @@ query = '''
 sequence by host.id, process.parent.entity_id with maxspan=3s
   [process where host.os.type == "linux" and event.type == "start" and event.action in ("exec", "ProcessRollup2") and (
     (process.name in ("base64", "base64plain", "base64url", "base64mime", "base64pem", "base32", "base16") and process.command_line like~ "*-*d*") or
+    (process.name == "basenc" and process.args in ("--base16", "--base32", "--base32hex", "--base64", "--base64url") and
+     process.args in ("-d", "--decode", "-di", "-id") and not process.args in ("--help", "--version")) or
     (process.name == "openssl" and process.args == "enc" and process.args in ("-d", "-base64", "-a")) or
     (process.name like "python*" and
     (process.args == "base64" and process.args in ("-d", "-u", "-t")) or
