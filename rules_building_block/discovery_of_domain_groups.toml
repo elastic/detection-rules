@@ -2,7 +2,7 @@
 creation_date = "2023/08/23"
 integration = ["endpoint", "auditd_manager", "crowdstrike"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/03"
 
 [rule]
 author = ["Elastic"]
@@ -12,7 +12,13 @@ Identifies the execution of Linux built-in commands related to account or group 
 and group information to orient themselves before deciding how to act.
 """
 from = "now-119m"
-index = ["logs-endpoint.events.*", "endgame-*", "auditbeat-*", "logs-auditd_manager.auditd-*", "logs-crowdstrike.fdr*"]
+index = [
+    "logs-endpoint.events.*",
+    "endgame-*",
+    "auditbeat-*",
+    "logs-auditd_manager.auditd-*",
+    "logs-crowdstrike.fdr*",
+]
 interval = "60m"
 language = "eql"
 license = "Elastic License v2"
@@ -37,27 +43,42 @@ timestamp_override = "event.ingested"
 type = "eql"
 
 query = '''
-process where host.os.type == "linux" and event.type == "start" and event.action in ("exec", "exec_event", "executed", "process_started", "ProcessRollup2")
- and (
-  process.name in ("ldapsearch", "dscacheutil") or (process.name == "dscl" and process.args : "*-list*")
-)
+process where host.os.type == "linux" and
+  event.type == "start" and
+  event.action in ("exec", "exec_event", "executed", "process_started", "ProcessRollup2") and
+  (
+    process.name in ("ldapsearch", "dscacheutil") or
+    (process.name == "dscl" and process.command_line like "*-list*") or
+    (
+      (
+        process.name == "ldapdomaindump" or
+        (process.name like "python*" and (
+          process.command_line like~ "*/ldapdomaindump*" or
+          process.args in ("ldapdomaindump", "ldapdomaindump.py")
+        ))
+      ) and
+      (process.args in ("-u", "--username") or process.args like "--username=*")
+    )
+  ) and not (
+    process.name == "ldapsearch" and
+    ?process.executable == "/usr/share/centrifydc/bin/ldapsearch"
+  )
 '''
-
 
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-[[rule.threat.technique]]
-id = "T1069"
-name = "Permission Groups Discovery"
-reference = "https://attack.mitre.org/techniques/T1069/"
+  [rule.threat.tactic]
+  name = "Discovery"
+  id = "TA0007"
+  reference = "https://attack.mitre.org/tactics/TA0007/"
 
-[[rule.threat.technique.subtechnique]]
-id = "T1069.002"
-name = "Domain Groups"
-reference = "https://attack.mitre.org/techniques/T1069/002/"
+  [[rule.threat.technique]]
+  name = "Permission Groups Discovery"
+  id = "T1069"
+  reference = "https://attack.mitre.org/techniques/T1069/"
 
-[rule.threat.tactic]
-id = "TA0007"
-name = "Discovery"
-reference = "https://attack.mitre.org/tactics/TA0007/"
+    [[rule.threat.technique.subtechnique]]
+    name = "Domain Groups"
+    id = "T1069.002"
+    reference = "https://attack.mitre.org/techniques/T1069/002/"

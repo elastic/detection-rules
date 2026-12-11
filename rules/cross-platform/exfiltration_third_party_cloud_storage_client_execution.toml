@@ -2,7 +2,7 @@
 creation_date = "2026/09/14"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/14"
+updated_date = "2026/12/02"
 
 [rule]
 author = ["Elastic"]
@@ -113,7 +113,7 @@ query = '''
 event.category : "process" and event.type : "start" and
 process.name : (
   Cyberduck or S3Browser.exe or aws-shell or cyberduck or duck or duck.exe or
-  goofys or juicefs or mc or mc.exe or rclone or rclone.exe or
+  goofys or juicefs or mc or mc.exe or rclone or rclone.exe or rclone.real or
   s3browser-con.exe or s3browser.exe or s3cmd or s3cmd.exe or s3fs or s5cmd or s5cmd.exe or
   *bucketexplorer* or *cloudberry* or *s3browser*
 ) and not (
@@ -127,7 +127,10 @@ not process.args : (--help or --version or -h or selfupdate or version) and
     perl* or php* or python* or ruby* or wscript.exe
   ) or
   (
-    process.parent.name : (bash or bash.exe or cmd.exe or dash or fish or ksh or powershell.exe or pwsh or pwsh.exe or sh or zsh) and
+    process.parent.name : (
+      ash or bash or bash.exe or busybox or cmd.exe or csh or dash or fish or ksh or mksh or powershell.exe or pwsh or
+      pwsh.exe or sh or tcsh or zsh
+    ) and
     process.parent.args : ("-Command" or "-EncodedCommand" or "-enc" or "-e" or "-c" or "-ilc" or "-lc" or "/c")
   ) or
   process.executable : (
@@ -144,38 +147,38 @@ not process.args : (--help or --version or -h or selfupdate or version) and
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-[[rule.threat.technique]]
-id = "T1537"
-name = "Transfer Data to Cloud Account"
-reference = "https://attack.mitre.org/techniques/T1537/"
+  [rule.threat.tactic]
+  name = "Exfiltration"
+  id = "TA0010"
+  reference = "https://attack.mitre.org/tactics/TA0010/"
 
-[[rule.threat.technique]]
-id = "T1567"
-name = "Exfiltration Over Web Service"
-reference = "https://attack.mitre.org/techniques/T1567/"
+  [[rule.threat.technique]]
+  name = "Transfer Data to Cloud Account"
+  id = "T1537"
+  reference = "https://attack.mitre.org/techniques/T1537/"
 
-[[rule.threat.technique.subtechnique]]
-id = "T1567.002"
-name = "Exfiltration to Cloud Storage"
-reference = "https://attack.mitre.org/techniques/T1567/002/"
+  [[rule.threat.technique]]
+  name = "Exfiltration Over Web Service"
+  id = "T1567"
+  reference = "https://attack.mitre.org/techniques/T1567/"
 
-[rule.threat.tactic]
-id = "TA0010"
-name = "Exfiltration"
-reference = "https://attack.mitre.org/tactics/TA0010/"
+    [[rule.threat.technique.subtechnique]]
+    name = "Exfiltration to Cloud Storage"
+    id = "T1567.002"
+    reference = "https://attack.mitre.org/techniques/T1567/002/"
 
 [[rule.threat]]
 framework = "MITRE ATT&CK"
 
-[[rule.threat.technique]]
-id = "T1530"
-name = "Data from Cloud Storage"
-reference = "https://attack.mitre.org/techniques/T1530/"
+  [rule.threat.tactic]
+  name = "Collection"
+  id = "TA0009"
+  reference = "https://attack.mitre.org/tactics/TA0009/"
 
-[rule.threat.tactic]
-id = "TA0009"
-name = "Collection"
-reference = "https://attack.mitre.org/tactics/TA0009/"
+  [[rule.threat.technique]]
+  name = "Data from Cloud Storage"
+  id = "T1530"
+  reference = "https://attack.mitre.org/techniques/T1530/"
 
 [rule.new_terms]
 field = "new_terms_fields"
