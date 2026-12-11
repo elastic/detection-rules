@@ -2,13 +2,15 @@
 creation_date = "2022/04/25"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/11"
 
 [rule]
 author = ["Elastic"]
 description = """
 Identifies attempts to create or modify a crontab via a process that is not crontab (i.e python, osascript, etc.). This
 activity should not be highly prevalent and could indicate the use of cron as a persistence mechanism by a threat actor.
+Modifications to the root crontab are raised to high severity, as adversaries may overwrite it to gain code execution
+with root privileges by exploiting privileged file write or move vulnerabilities.
 """
 from = "now-9m"
 index = ["logs-endpoint.events.file*"]
@@ -18,6 +20,8 @@ name = "Suspicious CronTab Creation or Modification"
 references = [
     "https://taomm.org/PDFs/vol1/CH%200x02%20Persistence.pdf",
     "https://theevilbit.github.io/beyond/beyond_0004/",
+    "https://phoenhex.re/2017-06-09/pwn2own-diskarbitrationd-privesc",
+    "https://www.exploit-db.com/exploits/42146",
 ]
 risk_score = 47
 rule_id = "530178da-92ea-43ce-94c2-8877a826783d"
@@ -52,6 +56,7 @@ tags = [
     "OS: macOS",
     "Use Case: Threat Detection",
     "Tactic: Persistence",
+    "Tactic: Privilege Escalation",
     "Data Source: Elastic Defend",
     "Resources: Investigation Guide",
     "Noise: Low",
@@ -101,6 +106,12 @@ Cron is a time-based job scheduler in Unix-like operating systems, including mac
 - Escalate the incident to the security operations center (SOC) or incident response team for further analysis and to determine if additional systems are affected.
 - Implement enhanced monitoring and logging for crontab modifications and related processes to detect and respond to similar threats in the future."""
 
+[[rule.severity_mapping]]
+field = "file.path"
+operator = "equals"
+severity = "high"
+value = "/private/var/at/tabs/root"
+
 
 [[rule.threat]]
 framework = "MITRE ATT&CK"
@@ -137,3 +148,21 @@ reference = "https://attack.mitre.org/techniques/T1053/003/"
 id = "TA0002"
 name = "Execution"
 reference = "https://attack.mitre.org/tactics/TA0002/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1053"
+name = "Scheduled Task/Job"
+reference = "https://attack.mitre.org/techniques/T1053/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1053.003"
+name = "Cron"
+reference = "https://attack.mitre.org/techniques/T1053/003/"
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"

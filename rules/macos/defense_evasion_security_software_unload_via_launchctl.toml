@@ -2,14 +2,15 @@
 creation_date = "2026/11/10"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/11/10"
+updated_date = "2026/12/11"
 
 [rule]
 author = ["Elastic"]
 description = """
 Identifies attempts to unload, boot out or disable the launch daemons and agents of third-party endpoint
 detection and response (EDR) software, consumer antivirus and endpoint telemetry or device-control tools
-via launchctl, or to disable protection through a vendor command-line utility (mdatp, falconctl, sentinelctl).
+(including Elastic Agent and Elastic Defend) via launchctl, to uninstall a system extension via systemextensionsctl,
+or to disable protection through a vendor command-line utility (mdatp, falconctl, sentinelctl).
 Adversaries disable these tools prior to deploying payloads or performing actions on objective in order to
 avoid detection and prevention.
 """
@@ -109,9 +110,10 @@ process where host.os.type == "macos" and event.type == "start" and event.action
      "*com.fortinet.fortiedr*", "*com.checkpoint.*", "*com.cybereason.*", "*com.huntress.*",
      "*com.withsecure.*", "*com.f-secure.*", "*com.avast.*", "*com.avg.*", "*com.norton.*",
      "*com.webroot.*", "*com.objective-see.*", "*com.facebook.osquery*", "*io.kolide.*",
-     "*com.fleetdm.*", "*com.absolute.*", "*at.obdev.*", "*com.opendns.*"
+     "*com.fleetdm.*", "*com.absolute.*", "*at.obdev.*", "*com.opendns.*", "*co.elastic.*"
    )
   ) or
+  (process.name == "systemextensionsctl" and process.args == "uninstall") or
   (process.name == "mdatp" and process.args == "config" and process.args == "real-time-protection" and process.args == "disabled") or
   (process.name == "falconctl" and process.args in ("unload", "uninstall")) or
   (process.name == "sentinelctl" and process.args in ("unload", "unprotect", "uninstall"))
@@ -121,6 +123,7 @@ process where host.os.type == "macos" and event.type == "start" and event.action
    process.parent.code_signature.trusted == true
   ) and
  not process.parent.executable like~ "/usr/local/jamf/bin/jamf" and
+ not (process.command_line like~ "*co.elastic.*" and process.parent.executable like "/Library/Elastic/*") and
  not process.Ext.effective_parent.executable like~ (
    "/usr/local/jamf/bin/jamf",
    "/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfManagementService.app/Contents/MacOS/JamfManagementService",
