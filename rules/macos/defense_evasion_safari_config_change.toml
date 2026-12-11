@@ -2,7 +2,7 @@
 creation_date = "2021/01/14"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/11"
 
 [rule]
 author = ["Elastic"]
@@ -12,7 +12,7 @@ disable certain Safari settings, such as enabling JavaScript from Apple Events t
 browser.
 """
 from = "now-9m"
-index = ["logs-endpoint.events.*"]
+index = ["logs-endpoint.events.process-*"]
 language = "eql"
 license = "Elastic License v2"
 name = "Modification of Safari Settings via Defaults Command"
@@ -62,7 +62,7 @@ timestamp_override = "event.ingested"
 type = "eql"
 
 query = '''
-process where host.os.type == "macos" and event.type in ("start", "process_started") and
+process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
   process.name == "defaults" and process.args like~ "write" and
   process.command_line like~ "*com.apple.Safari*" and 
   process.command_line like~ ("*IncludeDevelopMenu*", "*JavaScript*")

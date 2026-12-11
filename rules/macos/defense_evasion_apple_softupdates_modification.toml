@@ -2,7 +2,7 @@
 creation_date = "2021/01/15"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/11"
 
 [rule]
 author = ["Elastic"]
@@ -12,7 +12,7 @@ an attempt to disable security updates.
 """
 false_positives = ["Authorized SoftwareUpdate Settings Changes"]
 from = "now-9m"
-index = ["logs-endpoint.events.*"]
+index = ["logs-endpoint.events.process-*"]
 language = "eql"
 license = "Elastic License v2"
 name = "SoftwareUpdate Preferences Modification"
@@ -61,9 +61,9 @@ timestamp_override = "event.ingested"
 type = "eql"
 
 query = '''
-process where host.os.type == "macos" and event.type in ("start", "process_started") and
+process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
  process.name == "defaults" and
- process.args like "write" and process.args like "-bool" and process.args like~ ("com.apple.SoftwareUpdate", "/Library/Preferences/com.apple.SoftwareUpdate.plist") and not process.args like ("TRUE", "true")
+ process.args like "write" and process.args like "-bool" and process.args like~ ("com.apple.SoftwareUpdate", "/Library/Preferences/com.apple.SoftwareUpdate.plist") and not process.args like~ ("true", "yes", "1")
 '''
 note = """## Triage and analysis
 

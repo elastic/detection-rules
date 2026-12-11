@@ -2,7 +2,7 @@
 creation_date = "2020/01/07"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/11"
 
 [rule]
 author = ["Elastic"]
@@ -11,7 +11,7 @@ Identifies attempts to execute a child process from within the context of an Ele
 child_process Node.js module. Adversaries may abuse this technique to inherit permissions from parent processes.
 """
 from = "now-9m"
-index = ["logs-endpoint.events.*"]
+index = ["logs-endpoint.events.process-*"]
 language = "eql"
 license = "Elastic License v2"
 name = "Execution via Electron Child Process Node.js Module"
@@ -65,7 +65,7 @@ timestamp_override = "event.ingested"
 type = "eql"
 
 query = '''
-process where host.os.type == "macos" and event.type in ("start", "process_started") and 
+process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and 
  process.args == "-e" and process.args : "const*require*child_process*"
 '''
 note = """## Triage and analysis
