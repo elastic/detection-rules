@@ -2,7 +2,7 @@
 creation_date = "2024/06/06"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/08"
 
 [rule]
 author = ["Elastic"]
@@ -70,7 +70,7 @@ type = "eql"
 query = '''
 sequence by host.id with maxspan=1s
   [process where host.os.type == "linux" and event.type == "start" and event.action == "exec" and
-   process.parent.executable == "/usr/sbin/sshd" and not process.command_line like ("*ansible*", "*BECOME-SUCCESS*")] by process.entity_id
+   process.parent.executable in ("/usr/sbin/sshd", "/usr/sbin/sshd-session", "/usr/lib/openssh/sshd-session", "/usr/libexec/openssh/sshd-session") and not process.command_line like ("*ansible*", "*BECOME-SUCCESS*")] by process.entity_id
   [network where host.os.type == "linux" and event.type == "start" and event.action == "connection_attempted" and (
      process.executable like (
        "/tmp/*", "/var/tmp/*", "/dev/shm/*", "./*", "/run/*", "/var/run/*", "/boot/*", "/sys/*", "/lost+found/*",
@@ -84,7 +84,7 @@ sequence by host.id with maxspan=1s
        // Scheduled tasks
        "systemd", "cron", "crond",
        // Network utilities often used for reverse shells
-       "nc", "netcat", "ncat", "telnet", "socat", "openssl", "nc.openbsd", "ngrok", "nc.traditional"
+       "nc", "netcat", "ncat", "telnet", "socat", "socat2", "openssl", "nc.openbsd", "ngrok", "nc.traditional"
      )
    ) and  
    not (
