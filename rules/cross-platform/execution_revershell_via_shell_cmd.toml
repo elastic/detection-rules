@@ -2,7 +2,7 @@
 creation_date = "2020/01/07"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/11/26"
+updated_date = "2026/12/11"
 
 [rule]
 author = ["Elastic"]
@@ -11,7 +11,6 @@ Identifies a newly observed destination and port combination in a command line t
 pseudo-device together with input or output redirection. This behavior is commonly used to establish a reverse shell.
 """
 from = "now-10090m"
-interval = "5m"
 language = "esql"
 license = "Elastic License v2"
 name = "Potential Reverse Shell Activity via Terminal"
@@ -25,6 +24,8 @@ This rule identifies newly observed destination and port combinations in command
 pseudo-device, such as `/dev/tcp`, with input or output redirection. Both elements are required to reduce alerts for
 commands that only mention a socket path without attempting to connect a process's standard streams to it. IPv4
 addresses, IPv6 addresses, and domain names are extracted and normalized before the seven-day first-seen comparison.
+Commands whose destination or port remains an unresolved shell variable are outside the scope of the first-seen
+comparison because the concrete network endpoint is not present in process telemetry.
 
 #### Possible investigation steps
 
@@ -64,9 +65,10 @@ risk_score = 73
 rule_id = "a1a0375f-22c2-48c0-81a4-7c2d11cc6856"
 setup = """## Setup
 
-This rule requires process events from Elastic Defend. At least seven days of retained process telemetry is required for
-a complete baseline. After telemetry loss, agent re-enrollment, or initial deployment, established destination and port
-combinations may be reported as newly observed.
+This rule requires process events from Elastic Defend or Auditbeat. At least seven days of retained process telemetry is
+required for a complete baseline. After telemetry loss, agent re-enrollment, or initial deployment, established
+destination and port combinations may be reported as newly observed. Auditbeat events without `event.ingested` are not
+searched when `event.ingested` is used as the rule's timestamp override.
 """
 severity = "high"
 tags = [
@@ -86,8 +88,14 @@ timestamp_override = "event.ingested"
 type = "esql"
 
 query = '''
-FROM logs-endpoint.events.process-*
-| WHERE KQL("""event.type:start and event.action:exec""")
+FROM logs-endpoint.events.process-*, auditbeat-* METADATA _index
+| WHERE (
+      KQL("""event.type:start and event.action:exec""")
+      OR (
+        _index LIKE "auditbeat-*"
+        AND KQL("""event.type:(start or process_started)""")
+      )
+    )
     AND host.os.type IN ("linux", "macos")
     AND host.id IS NOT NULL
     AND process.command_line IS NOT NULL
@@ -103,8 +111,9 @@ FROM logs-endpoint.events.process-*
       OR process.command_line LIKE "*>&*"
       OR process.command_line LIKE "*<&*"
     )
-| GROK process.command_line """(?<Esql.reverse_shell_endpoint>(?:/dev|zsh/net)/(?<Esql.path_transport>tcp|udp)/(?<Esql.path_destination_address>[^/\s]+)/(?<Esql.path_destination_port>[0-9]{1,5}))(?:[^0-9]|$)"""
-| GROK process.command_line """(?:^|.*[\s;&|])ztcp\s+(?:-[A-Za-z]+\s+)*(?:[0-9]+\s+)?(?<Esql.ztcp_destination_address>[^;\s]+)\s+(?<Esql.ztcp_destination_port>[0-9]{1,5})(?:[\s;&|]|$)"""
+| GROK process.command_line """(?:&>|<>|>&|<&)\s*["']?(?<Esql.reverse_shell_endpoint>(?:/dev|zsh/net)/(?<Esql.path_transport>tcp|udp)/["']?(?<Esql.path_destination_address>[^/\s"']+)["']?/["']?(?<Esql.path_destination_port>[0-9]{1,5})["']?)(?:["'\s;&|]|$)"""
+| GROK process.command_line """(?:^|.*[\s;&|"'])ztcp\s+(?:-[A-Za-z]+\s+)*(?:[0-9]+\s+)?["']?(?<Esql.ztcp_destination_address>[^;"'\s]+)["']?\s+["']?(?<Esql.ztcp_destination_port>[0-9]{1,5})["']?(?:["'\s;&|]|$)"""
+| GROK process.command_line """(?:>&|<&|&>|<>)\s*["']?(?<Esql.ztcp_redirect_fd>\$(?:REPLY|\{REPLY\}))["']?(?:[^A-Za-z0-9_}]|$)"""
 | EVAL
     Esql.destination_address = COALESCE(Esql.path_destination_address, Esql.ztcp_destination_address),
     Esql.destination_port_string = COALESCE(Esql.path_destination_port, Esql.ztcp_destination_port),
@@ -117,7 +126,8 @@ FROM logs-endpoint.events.process-*
       Esql.ztcp_destination_address IS NOT NULL,
         CONCAT("ztcp ", Esql.ztcp_destination_address, " ", Esql.ztcp_destination_port)
     )
-| WHERE Esql.destination_address IS NOT NULL AND Esql.destination_port_string IS NOT NULL
+| WHERE Esql.path_destination_address IS NOT NULL
+    OR (Esql.ztcp_destination_address IS NOT NULL AND Esql.ztcp_redirect_fd IS NOT NULL)
 | EVAL
     Esql.destination_address = TO_LOWER(REPLACE(Esql.destination_address, """^\[|\]$""", "")),
     Esql.destination_port = TO_INTEGER(Esql.destination_port_string)
@@ -130,9 +140,13 @@ FROM logs-endpoint.events.process-*
 | STATS
     Esql.event_count = COUNT(*),
     Esql.first_time_seen = MIN(@timestamp),
+    Esql.first_ingested = MIN(COALESCE(event.ingested, @timestamp)),
     Esql.last_time_seen = MAX(@timestamp),
+    Esql.last_ingested = MAX(COALESCE(event.ingested, @timestamp)),
     Esql.host_name_values = VALUES(host.name),
+    Esql.user_id_values = VALUES(user.id),
     Esql.user_name_values = VALUES(user.name),
+    Esql.namespace_values = VALUES(data_stream.namespace),
     Esql.process_name_values = VALUES(process.name),
     Esql.process_executable_values = VALUES(process.executable),
     Esql.process_entity_id_values = VALUES(process.entity_id),
@@ -143,11 +157,13 @@ FROM logs-endpoint.events.process-*
     Esql.reverse_shell_endpoint_values = VALUES(Esql.reverse_shell_endpoint),
     Esql.network_transport_values = VALUES(Esql.network_transport)
   BY host.id, Esql.destination_address, Esql.destination_port
-| EVAL Esql.first_seen_minutes_ago = DATE_DIFF("minute", Esql.first_time_seen, NOW())
+| EVAL Esql.first_seen_minutes_ago = DATE_DIFF("minute", Esql.first_ingested, NOW())
 | WHERE Esql.first_seen_minutes_ago >= 0 AND Esql.first_seen_minutes_ago <= 10
 | EVAL
     host.name = MV_FIRST(Esql.host_name_values),
+    user.id = MV_FIRST(Esql.user_id_values),
     user.name = MV_FIRST(Esql.user_name_values),
+    data_stream.namespace = MV_FIRST(Esql.namespace_values),
     process.name = MV_FIRST(Esql.process_name_values),
     process.executable = MV_FIRST(Esql.process_executable_values),
     process.entity_id = MV_FIRST(Esql.process_entity_id_values),
@@ -159,7 +175,9 @@ FROM logs-endpoint.events.process-*
 | KEEP
     host.id,
     host.name,
+    user.id,
     user.name,
+    data_stream.namespace,
     destination.address,
     destination.port,
     process.name,

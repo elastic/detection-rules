@@ -2,14 +2,14 @@
 creation_date = "2026/11/26"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/11/26"
+updated_date = "2026/12/11"
 
 [rule]
 author = ["Elastic"]
 description = """
 Identifies potential network scanning through shell TCP or UDP pseudo-devices and zsh networking features. The rule
 detects a single parent process that targets at least five distinct destination addresses or at least five distinct
-destination ports within a one-minute window.
+destination ports within the nine-minute lookback.
 """
 from = "now-9m"
 language = "esql"
@@ -25,9 +25,12 @@ Adversaries can repeatedly invoke these features to identify reachable hosts or 
 dedicated scanning utility.
 
 This rule groups process command lines by their direct parent and alerts when one parent targets at least five distinct
-destination addresses or five distinct ports in a one-minute bucket. The destination parser supports IPv4 addresses,
+destination addresses or five distinct ports in the nine-minute lookback. The destination parser supports IPv4 addresses,
 bracketed or unbracketed IPv6 addresses, and domain names. Address values are lowercased, IPv6 brackets are removed, and
 domain names with a trailing dot are normalized before counting.
+
+Because the rule aggregates concrete endpoints from process-start events, a scan loop contained in one shell process is
+outside scope when its destination or port remains an unresolved variable in `process.command_line`.
 
 ### Possible investigation steps
 
@@ -67,8 +70,8 @@ risk_score = 47
 rule_id = "ac6819cc-1d91-4942-9a8a-85ee5ab3245a"
 setup = """## Setup
 
-This rule requires process events from Elastic Defend on Linux or macOS. The rule evaluates fixed one-minute event-time
-buckets and groups activity by `host.id` and `process.parent.entity_id`.
+This rule requires process events from Elastic Defend on Linux or macOS. It evaluates the nine-minute lookback and groups
+activity by `host.id` and `process.parent.entity_id`.
 """
 severity = "medium"
 tags = [
@@ -99,8 +102,8 @@ FROM logs-endpoint.events.process-*
       OR process.command_line LIKE "*zsh/net/tcp*"
       OR process.command_line LIKE "*ztcp *"
     )
-| GROK process.command_line """(?<Esql.shell_network_endpoint>(?:/dev|zsh/net)/(?<Esql.path_transport>tcp|udp)/(?<Esql.path_destination_address>[^/\s]+)/(?<Esql.path_destination_port>[0-9]{1,5}))(?:[^0-9]|$)"""
-| GROK process.command_line """(?:^|.*[\s;&|])(?<Esql.zsh_network_utility>ztcp)\s+(?:-[A-Za-z]+\s+)*(?:[0-9]+\s+)?(?<Esql.zsh_destination_address>[^;\s]+)\s+(?<Esql.zsh_destination_port>[0-9]{1,5})(?:[\s;&|]|$)"""
+| GROK process.command_line """(?<Esql.shell_network_endpoint>(?:/dev|zsh/net)/(?<Esql.path_transport>tcp|udp)/["']?(?<Esql.path_destination_address>[^/\s"']+)["']?/["']?(?<Esql.path_destination_port>[0-9]{1,5})["']?)(?:["'\s;&|]|$)"""
+| GROK process.command_line """(?:^|.*[\s;&|"'])(?<Esql.zsh_network_utility>ztcp)\s+(?:-[A-Za-z]+\s+)*(?:[0-9]+\s+)?["']?(?<Esql.zsh_destination_address>[^;"'\s]+)["']?\s+["']?(?<Esql.zsh_destination_port>[0-9]{1,5})["']?(?:["'\s;&|]|$)"""
 | EVAL
     Esql.destination_address = COALESCE(Esql.path_destination_address, Esql.zsh_destination_address),
     Esql.destination_port_string = COALESCE(Esql.path_destination_port, Esql.zsh_destination_port),
@@ -119,9 +122,7 @@ FROM logs-endpoint.events.process-*
 | EVAL
     Esql.destination_address = TO_LOWER(REPLACE(Esql.destination_address, """^\[|\]$""", "")),
     Esql.destination_port = TO_INTEGER(Esql.destination_port_string)
-| EVAL
-    Esql.destination_address = REPLACE(Esql.destination_address, """\.$""", ""),
-    Esql.window_start = DATE_TRUNC(1 minute, @timestamp)
+| EVAL Esql.destination_address = REPLACE(Esql.destination_address, """\.$""", "")
 | WHERE Esql.destination_port >= 1 AND Esql.destination_port <= 65535
 | STATS
     Esql.event_count = COUNT(*),
@@ -132,7 +133,9 @@ FROM logs-endpoint.events.process-*
     Esql.network_transport_values = VALUES(Esql.network_transport),
     Esql.shell_network_endpoint_values = VALUES(Esql.shell_network_endpoint),
     Esql.host_name_values = VALUES(host.name),
+    Esql.user_id_values = VALUES(user.id),
     Esql.user_name_values = VALUES(user.name),
+    Esql.namespace_values = VALUES(data_stream.namespace),
     Esql.process_name_values = VALUES(process.name),
     Esql.process_executable_values = VALUES(process.executable),
     Esql.process_command_line_values = VALUES(process.command_line),
@@ -142,11 +145,13 @@ FROM logs-endpoint.events.process-*
     Esql.process_parent_command_line_values = VALUES(process.parent.command_line),
     Esql.first_time_seen = MIN(@timestamp),
     Esql.last_time_seen = MAX(@timestamp)
-  BY Esql.window_start, host.id, process.parent.entity_id
+  BY host.id, process.parent.entity_id
 | WHERE Esql.destination_address_count_distinct >= 5 OR Esql.destination_port_count_distinct >= 5
 | EVAL
     host.name = MV_FIRST(Esql.host_name_values),
+    user.id = MV_FIRST(Esql.user_id_values),
     user.name = MV_FIRST(Esql.user_name_values),
+    data_stream.namespace = MV_FIRST(Esql.namespace_values),
     destination.address = Esql.destination_address_values,
     destination.port = Esql.destination_port_values,
     network.transport = Esql.network_transport_values,
@@ -161,7 +166,9 @@ FROM logs-endpoint.events.process-*
     Esql.*,
     host.id,
     host.name,
+    user.id,
     user.name,
+    data_stream.namespace,
     destination.address,
     destination.port,
     network.transport,
