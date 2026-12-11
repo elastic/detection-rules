@@ -1,0 +1,140 @@
+[metadata]
+creation_date = "2026/12/09"
+integration = ["iis"]
+maturity = "production"
+min_stack_comments = "ES|QL LIMIT <n> BY was introduced in 9.4.0."
+min_stack_version = "9.4.0"
+updated_date = "2026/12/09"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies potential exploitation of an information disclosure vulnerability in Microsoft HTTP.sys, known as iis2bleed
+(CVE-2026-145705). The rule correlates an HTTP request targeting an IIS short filename that returns a 404 response with
+an HTTP 206 Partial Content response from the same host and the same source and destination IP addresses. The 404 falls
+within the 30 seconds up to and including the 206, which carries Win32 status 998, indicating an invalid access to a
+memory location. Successful exploitation may allow an unauthenticated attacker to disclose sensitive information from
+kernel memory.
+"""
+false_positives = [
+    """
+    Authorized vulnerability scanning or penetration testing of CVE-2026-145705 will match. Confirm the assessment
+    window and source before closing the alert. A 206 on its own is a normal range request, and a 404 for an 8.3 name on
+    its own is short-name enumeration. This rule requires both, with Win32 status 0 on the short-name miss and Win32
+    status 998 on the partial response.
+    """,
+]
+from = "now-9m"
+language = "esql"
+license = "Elastic License v2"
+name = "Potential IIS HTTP.sys Memory Disclosure via iis2bleed"
+note = """## Triage and analysis
+
+### Investigating Potential IIS HTTP.sys Memory Disclosure via iis2bleed
+
+CVE-2026-145705 is a stale range count in HTTP.sys. After IIS caches a file, an unauthenticated HTTP/2 or HTTP/3
+request can read past the end of that buffer. The published chain pulls `web.config` into the cache through its 8.3
+short name, which IIS answers with 404 only after caching the file, then issues a multi-range read that returns 206.
+Win32 status 0 on the short-name request means the 8.3 name exists. Win32 status 998 (`ERROR_NOACCESS`) on the 206 is
+the invalid memory access that follows the over-read.
+
+`url.path` patterns `*~?.*` and `*~??.*` match an 8.3 name: a tilde, one or two characters, and a dot, as in
+`WEB~1.CON`.
+
+### Possible investigation steps
+
+- The alert document is the HTTP 206. A matching short-name 404 from the same `host.id`, `source.ip`, and
+  `destination.ip` falls within the 30 seconds up to and including this event. Confirm that 404 path is an 8.3 name
+  with `iis.access.win32_status` 0, and confirm this event is HTTP 206 with `iis.access.win32_status` 998.
+- Use `host.name` to identify the IIS site. Check whether HTTP/2 or HTTP/3 is enabled for that site.
+- On the host, review the IIS log around `@timestamp` for other 8.3 requests such as `WEB~1.CON` and further 206
+  responses from the same client.
+- If the short name can resolve to `web.config` or another file IIS refuses to serve, treat machine keys, connection
+  strings, and other secrets in that file as exposed. Auto-generated machine keys are not stored in `web.config`.
+- Search the same source for a later ViewState or forms-authentication request, which can follow a leaked machine key.
+
+### False positive analysis
+
+- Short-name scanners produce 404s and stop there. Video and download clients produce 206s with a normal Win32 status.
+  Require the pair, including status 998, before escalating.
+- A sanctioned test of iis2bleed produces this sequence. Match the source and the change window before closing it.
+
+### Response and remediation
+
+- Install the December 8, 2026 update for CVE-2026-145705 and restart the server. Prioritize IIS hosts that were
+  reachable from untrusted networks with HTTP/2 or HTTP/3 enabled.
+- Until the update is installed, disabling HTTP/2 and HTTP/3 in HTTP.sys stops the over-read. Denying `~` in request
+  filtering, or removing 8.3 short names, closes the route that caches `web.config` and leaves the over-read itself
+  in place.
+- If a short-name 404 for a sensitive file was followed by a 206 before the patch, rotate the ASP.NET machine key,
+  connection-string passwords, and any other secret that file holds. On a web farm, set the same new machine key on
+  every node. ASP.NET Core sites do not use this `web.config` machine-key path.
+"""
+references = [
+    "https://iis2bleed.com/#tech",
+    "https://msrc.microsoft.com/update-guide/vulnerability/CVE-2026-145705",
+    "https://www.cve.org/CVERecord?id=CVE-2026-145705",
+]
+risk_score = 73
+rule_id = "7cda86e1-87f3-4a0b-9e62-82c26f75b913"
+setup = """## Setup
+
+This rule requires the [IIS integration](https://www.elastic.co/docs/reference/integrations/iis) ingesting W3C access
+logs. The site log must include the method, URI stem, status, Win32 status, and client
+IP (`cs-method`, `cs-uri-stem`, `sc-status`, `sc-win32-status`, `c-ip`). The server address field (`s-ip`) populates
+`destination.ip`, which this rule uses to pair the two requests. HTTP logging must be enabled for the site.
+"""
+severity = "high"
+tags = [
+    "Domain: Network",
+    "OS: Windows",
+    "Use Case: Threat Detection",
+    "Use Case: Vulnerability",
+    "Tactic: Initial Access",
+    "Data Source: IIS",
+    "Resources: Investigation Guide",
+    "Threat: Vulnerability Exploit",
+    "Rule Type: ES|QL",
+    "Service: IIS",
+    "Vuln: CVE-2026-145705",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-iis.access-* METADATA _id, _version, _index
+| WHERE event.dataset == "iis.access" AND
+    MV_CONTAINS(event.category, "network") AND
+    http.request.method == "GET" AND
+    source.ip IS NOT NULL AND destination.ip IS NOT NULL
+| WHERE (http.response.status_code == 404 AND iis.access.win32_status == 0 AND
+         url.path LIKE ("*~?.*", "*~??.*")) OR
+        (http.response.status_code == 206 AND iis.access.win32_status == 998)
+| INLINE STATS times_404 = VALUES(@timestamp) WHERE http.response.status_code == 404
+    BY source.ip, destination.ip
+| WHERE http.response.status_code == 206
+| MV_EXPAND times_404
+| WHERE times_404 >= @timestamp - 30 seconds AND
+    times_404 <= @timestamp + 30 seconds
+| LIMIT 1 BY _index, _id
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace,
+       host.id, agent.id, host.name, source.ip, destination.ip,
+       http.response.status_code, iis.access.win32_status,
+       url.original, url.path, `user_agent`.original,
+       event.category, event.dataset, event.module
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1190"
+name = "Exploit Public-Facing Application"
+reference = "https://attack.mitre.org/techniques/T1190/"
+
+
+[rule.threat.tactic]
+id = "TA0001"
+name = "Initial Access"
+reference = "https://attack.mitre.org/tactics/TA0001/"
+

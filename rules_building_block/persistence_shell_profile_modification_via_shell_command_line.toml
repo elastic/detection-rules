@@ -1,0 +1,69 @@
+[metadata]
+bypass_bbr_timing = true
+creation_date = "2026/12/02"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/02"
+
+[rule]
+author = ["Elastic"]
+building_block_type = "default"
+description = """
+Identifies a shell or a basic file utility such as cat or cp writing to a bash or zsh startup file on macOS, such as
+.bash_profile, .zshrc or the system-wide /etc/zshrc. Adversaries append commands to these files with a shell redirect
+so that a payload runs each time a user opens a shell. The shell profile modification rule excludes these writers
+because installers and users add environment settings the same way, so each match produces a building block signal for
+correlation.
+"""
+from = "now-9m"
+index = ["logs-endpoint.events.file-*"]
+language = "eql"
+license = "Elastic License v2"
+name = "Shell Profile Modified by Shell or File Utility"
+risk_score = 21
+rule_id = "4bfbbd1d-37ff-493d-8f40-184dcb7236e4"
+severity = "low"
+tags = [
+    "Domain: Endpoint",
+    "OS: macOS",
+    "Use Case: Threat Detection",
+    "Tactic: Persistence",
+    "Data Source: Elastic Defend",
+    "Rule Type: BBR",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: macOS",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+file where host.os.type == "macos" and event.action == "modification" and
+  (
+    (file.path like ("/Users/*", "/private/var/root/*", "/var/root/*") and
+     file.name in (".bash_profile", ".bashrc", ".bash_login", ".profile",
+                   ".zshrc", ".zshenv", ".zprofile", ".zlogin")) or
+    file.path in ("/etc/profile", "/etc/bashrc", "/etc/zshrc", "/etc/zshenv", "/etc/zprofile", "/etc/zlogin",
+                  "/private/etc/profile", "/private/etc/bashrc", "/private/etc/zshrc", "/private/etc/zshenv",
+                  "/private/etc/zprofile", "/private/etc/zlogin")
+  ) and
+  process.name in ("bash", "sh", "zsh", "dash", "ksh", "tcsh", "csh", "cat", "cp", "tee", "echo", "printf")
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1546"
+name = "Event Triggered Execution"
+reference = "https://attack.mitre.org/techniques/T1546/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1546.004"
+name = "Unix Shell Configuration Modification"
+reference = "https://attack.mitre.org/techniques/T1546/004/"
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
