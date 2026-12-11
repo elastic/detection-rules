@@ -2,14 +2,14 @@
 creation_date = "2026/11/26"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/11/26"
+updated_date = "2026/12/11"
 
 [rule]
 author = ["Elastic"]
 description = """
-Identifies a command line executed as a direct child of systemd, cron, or crond that has not been observed on the same
-Elastic Agent during the previous 7 days. Newly observed scheduled or service execution may indicate persistence,
-privilege escalation, or the execution of unauthorized commands.
+Identifies a command line executed as a direct child of systemd, cron, crond, atd, or anacron that has not been observed
+on the same Elastic Agent during the previous 7 days. Newly observed scheduled or service execution may indicate
+persistence, privilege escalation, or the execution of unauthorized commands.
 """
 false_positives = [
     """
@@ -26,24 +26,24 @@ note = """## Triage and analysis
 
 ### Investigating Newly Observed Systemd or Cron Child Command Line
 
-This rule identifies an exact `process.command_line` value executed as a direct child of `systemd`, `cron`, or `crond`
-that was not observed on the same `agent.id` during the preceding 7 days. The query uses a 7-day history plus a
-10-minute scheduling guard band and alerts only when the earliest matching event was ingested within the most recent
-10 minutes. The original event timestamp is retained for triage. This includes the previous occurrence of a weekly job
-in the baseline while allowing for rule scheduling and ingestion delay.
+This rule identifies an exact `process.command_line` value executed as a direct child of `systemd`, `cron`, `crond`,
+`atd`, or `anacron` that was not observed on the same `agent.id` during the preceding 7 days. The query uses a 7-day
+history plus a 10-minute scheduling guard band and alerts only when the earliest matching event was ingested within the
+most recent 10 minutes. The original event timestamp is retained for triage. This includes the previous occurrence of a
+weekly job in the baseline while allowing for rule scheduling and ingestion delay.
 
-Cron and crond directly represent scheduled job execution. Systemd also starts ordinary services, transient units, and
-user services, so a systemd parent does not by itself prove that a timer initiated the command. The rule complements
-signature-based scheduled-task detections by surfacing first-seen behavior without requiring a suspicious command-line
-pattern.
+Cron, crond, atd, and anacron directly represent scheduled job execution. Systemd also starts ordinary services,
+transient units, and user services, so a systemd parent does not by itself prove that a timer initiated the command. The
+rule complements signature-based scheduled-task detections by surfacing first-seen behavior without requiring a
+suspicious command-line pattern.
 
 ### Possible investigation steps
 
 - Review the complete command line, executable, parent executable, working directory, user, and process ancestry.
-  Determine whether cron, a systemd timer, a service unit, a transient unit, or another systemd-managed workflow caused
-  the execution.
-- For cron activity, inspect user and system crontabs, `/etc/cron*`, spool files, anacron configuration, and recent file
-  changes. Verify the schedule, owner, creation time, and authorization for the job.
+  Determine whether cron, at, anacron, a systemd timer, a service unit, a transient unit, or another systemd-managed
+  workflow caused the execution.
+- For scheduled-job activity, inspect user and system crontabs, `/etc/cron*`, cron and at spool files, anacron
+  configuration, and recent file changes. Verify the schedule, owner, creation time, and authorization for the job.
 - For systemd activity, inspect the associated service and timer unit with `systemctl status`, `systemctl cat`, and
   `systemctl list-timers`. Review unit drop-ins, `ExecStart`, `ExecStartPre`, `ExecStartPost`, and recent journal entries.
 - Examine the command and any referenced script or executable for unexpected paths, ownership, permissions, hashes,
@@ -62,8 +62,8 @@ pattern.
 
 ### Response and remediation
 
-- If the activity is unauthorized, disable the malicious cron entry, timer, or service and stop associated processes
-  after preserving the relevant configuration, scripts, binaries, journal records, and process telemetry.
+- If the activity is unauthorized, disable the malicious cron, at, or anacron job, timer, or service and stop associated
+  processes after preserving the relevant configuration, scripts, binaries, journal records, and process telemetry.
 - Isolate the host when the command indicates payload execution, credential access, command and control, or other
   post-compromise behavior.
 - Remove malicious artifacts, rotate exposed credentials, correct the initial access or privilege-escalation vector, and
@@ -81,7 +81,7 @@ This rule requires process events from Elastic Defend.
 
 Elastic Defend must be configured to collect process events on Linux hosts. At least 7 days of retained process
 telemetry is required for a complete baseline. After telemetry loss, agent re-enrollment, or initial deployment, normal
-systemd and cron activity may be reported as newly observed.
+systemd and scheduled-job activity may be reported as newly observed.
 """
 severity = "low"
 tags = [
@@ -104,16 +104,20 @@ FROM logs-endpoint.events.process-*
     AND host.os.type == "linux"
     AND agent.id IS NOT NULL
     AND process.command_line IS NOT NULL
-    AND process.parent.name IN ("systemd", "cron", "crond")
+    AND process.parent.name IN ("systemd", "cron", "crond", "atd", "anacron")
+    AND NOT (
+      process.name IS NOT NULL
+      AND process.name IN ("systemd-executor", "(sd-pam)")
+    )
 | EVAL
     Esql.is_systemd_child = process.parent.name == "systemd",
-    Esql.is_cron_child = process.parent.name IN ("cron", "crond")
+    Esql.is_scheduled_job_child = process.parent.name IN ("cron", "crond", "atd", "anacron")
 | STATS
     Esql.event_count = COUNT(*),
     Esql.systemd_event_count = SUM(CASE(Esql.is_systemd_child, 1, 0)),
-    Esql.cron_event_count = SUM(CASE(Esql.is_cron_child, 1, 0)),
+    Esql.scheduled_job_event_count = SUM(CASE(Esql.is_scheduled_job_child, 1, 0)),
     Esql.first_time_seen = MIN(@timestamp),
-    Esql.first_time_ingested = MIN(event.ingested),
+    Esql.first_time_ingested = MIN(COALESCE(event.ingested, @timestamp)),
     Esql.last_time_seen = MAX(@timestamp),
     Esql.host_id_values = VALUES(host.id),
     Esql.host_name_values = VALUES(host.name),
