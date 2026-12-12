@@ -1,0 +1,220 @@
+[metadata]
+creation_date = "2026/12/09"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/09"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects file names, paths, command-line markers, and persistence names that agentic offensive frameworks leave on a
+host. ARTEX writes numbered probe files and marker strings to prove write access, CyberStrike and CyberStrikeAI install
+persistence under fixed names, and Cairn workers write prompts to fixed temporary paths. These names are defaults in the
+published source code and in public reporting, so a match means the framework ran against or on this host.
+"""
+false_positives = [
+    """
+    Security researchers, detection engineers, and red teams who install, build, or study these frameworks will match.
+    Confirm the user and the host are part of that work, then exclude the host on host.id.
+    """,
+    """
+    Tools that handle detection content or threat reports can carry these strings on the command line or write files
+    with these names, such as a YARA or Sigma rule set being unpacked or scanned. Exclude the process on
+    process.executable together with the path it works in.
+    """,
+    """
+    An operator who runs Cairn for sanctioned testing will create the Cairn prompt paths. Confirm the engagement and
+    exclude that host for the test window.
+    """,
+]
+from = "now-9m"
+index = ["logs-endpoint.events.process-*", "logs-endpoint.events.file-*", "logs-endpoint.events.registry-*"]
+language = "eql"
+license = "Elastic License v2"
+name = "Agentic Offensive Framework Artifacts on a Host"
+note = """## Triage and analysis
+
+### Investigating Agentic Offensive Framework Artifacts on a Host
+
+This rule matches default names that agentic offensive frameworks leave behind. The strings come from the frameworks'
+published source code and from public reporting.
+
+- **ARTEX and AntiFox**: probe files named `artex-probe-<digits>`, the `ArtexProbe` name, the `C:\\ProgramData\\artx5v\\`
+  folder, the `ARTEX_WRITE_PROBE` and `ARTX_PERSIST_OK` marker strings, the JSP web shells `cl1217.jsp`, `f1219a.jsp`,
+  and `z1219.jsp`, and the `/tmp/antifox-fs` working directory.
+- **CyberStrike**: the `CyberStrikeUpdate` Run key value, the `root\\cs_persist` WMI namespace, and
+  `/var/log/cs_persist.log`.
+- **CyberStrikeAI**: the `com.apple.systemupdate` LaunchAgent, and the `:OSPROBE_` operating system probe run by a web
+  server process through a webshell.
+- **Cairn**: `cairn dispatch --config`, and prompt files under `/tmp/cairn-prompts/` and `/tmp/cairn-pi/`.
+
+A probe file or marker on a server means the framework had write access or command execution there. Cairn and
+CyberStrike artifacts on a workstation can instead mean the framework itself is installed on that host.
+
+### Possible investigation steps
+
+- Review `process.command_line`, `process.parent.name`, `file.path`, and `registry.path` to identify which framework and
+  which artifact matched.
+- For a probe file or web shell, identify the process that wrote it. A web server, database, or application runtime
+  writing the file points to exploitation of that service.
+- For `:OSPROBE_`, treat the parent web server as compromised and find the webshell file it serves.
+- For persistence names, read the Run key data, the LaunchAgent plist, or the WMI subscription to find the implant
+  path.
+- Review other alerts and network connections for the host around the same time, and search web and proxy logs for
+  the framework user agents.
+
+### False positive analysis
+
+- Researchers and red teams who install or study these frameworks. Exclude the host on `host.id` after confirming.
+- Detection content or threat reports being unpacked, scanned, or indexed. Exclude the process and path.
+- Sanctioned Cairn use during a test window.
+
+### Response and remediation
+
+- Isolate the host if the artifact was written by a server process or the persistence was not installed by the owner.
+- Remove the probe files, web shells, and persistence entries, and patch the service that allowed the write.
+- Rotate credentials and secrets that were readable from the host.
+"""
+references = [
+    "https://www.elastic.co/security-labs/threat-command/agentic-offensive-frameworks-detection-artex",
+    "https://cloud.google.com/blog/topics/threat-intelligence/artex-and-friends-enter-agentic-offensive-frameworks",
+    "https://threatdefence.com/article/artex-agentic-attack-framework-detection-hunting",
+    "https://github.com/ThreatDefence/agentic-attack-detections",
+    "https://andpalmier.com/posts/agentic-frameworks-beyond-artex/",
+    "https://github.com/CyberStrikeus/CyberStrike",
+    "https://github.com/oritera/Cairn",
+    "https://github.com/AntiFox-AI/antifox",
+]
+risk_score = 73
+rule_id = "311be9d8-c150-47fd-8350-ce1c723c40d3"
+severity = "high"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "OS: Windows",
+    "OS: macOS",
+    "Platform: Linux",
+    "Platform: Windows",
+    "Platform: macOS",
+    "Use Case: Threat Detection",
+    "Tactic: Execution",
+    "Tactic: Persistence",
+    "Data Source: Elastic Defend",
+    "Resources: Investigation Guide",
+    "Rule Type: Event Correlation (EQL)",
+    "Threat: Agentic Offensive Frameworks",
+    "Threat: Web Shell",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+any where
+  (
+    event.category == "process" and event.type == "start" and
+    (
+      (
+        process.command_line : (
+          "*artex-probe-*", "*ArtexProbe*", "*\\ProgramData\\artx5v\\*", "*ARTEX_WRITE_PROBE*", "*ARTX_PERSIST_OK*",
+          "*CyberStrikeUpdate*", "*root\\cs_persist*", "*cs_persist.log*",
+          "*cairn dispatch --config*", "*/tmp/cairn-prompts/*", "*/tmp/cairn-pi/*"
+        ) and
+        not process.name : (
+          "grep", "egrep", "fgrep", "rg", "ag", "ack", "git", "gh", "findstr.exe", "yara", "yara.exe", "yara64.exe"
+        )
+      ) or
+      (
+        process.command_line : "*:OSPROBE_*" and
+        process.parent.name : (
+          "nginx", "httpd", "apache2", "php-fpm*", "php-cgi*", "java", "node", "w3wp.exe", "tomcat*", "python*",
+          "ruby", "gunicorn", "uwsgi", "nginx.exe", "httpd.exe", "apache*.exe", "php.exe", "java.exe", "javaw.exe",
+          "node.exe", "ruby.exe", "iisexpress.exe"
+        )
+      )
+    )
+  ) or
+  (
+    event.category == "file" and event.type != "deletion" and
+    (
+      file.name : ("artex-probe-*", "cl1217.jsp", "f1219a.jsp", "z1219.jsp", "cs_persist.log") or
+      file.path : (
+        "?:\\ProgramData\\artx5v\\*",
+        "/tmp/antifox-fs/*",
+        "/tmp/cairn-prompts/*",
+        "/tmp/cairn-pi/*",
+        "/Users/*/Library/LaunchAgents/com.apple.systemupdate.plist",
+        "/Library/LaunchAgents/com.apple.systemupdate.plist",
+        "/var/root/Library/LaunchAgents/com.apple.systemupdate.plist",
+        "/private/var/root/Library/LaunchAgents/com.apple.systemupdate.plist"
+      )
+    )
+  ) or
+  (
+    event.category == "registry" and event.type != "deletion" and
+    registry.value : "CyberStrikeUpdate"
+  )
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1059"
+name = "Command and Scripting Interpreter"
+reference = "https://attack.mitre.org/techniques/T1059/"
+
+
+[rule.threat.tactic]
+id = "TA0002"
+name = "Execution"
+reference = "https://attack.mitre.org/tactics/TA0002/"
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1505"
+name = "Server Software Component"
+reference = "https://attack.mitre.org/techniques/T1505/"
+[[rule.threat.technique.subtechnique]]
+id = "T1505.003"
+name = "Web Shell"
+reference = "https://attack.mitre.org/techniques/T1505/003/"
+
+
+[[rule.threat.technique]]
+id = "T1543"
+name = "Create or Modify System Process"
+reference = "https://attack.mitre.org/techniques/T1543/"
+[[rule.threat.technique.subtechnique]]
+id = "T1543.001"
+name = "Launch Agent"
+reference = "https://attack.mitre.org/techniques/T1543/001/"
+
+
+[[rule.threat.technique]]
+id = "T1547"
+name = "Boot or Logon Autostart Execution"
+reference = "https://attack.mitre.org/techniques/T1547/"
+[[rule.threat.technique.subtechnique]]
+id = "T1547.001"
+name = "Registry Run Keys / Startup Folder"
+reference = "https://attack.mitre.org/techniques/T1547/001/"
+
+
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
+
+[rule.investigation_fields]
+field_names = [
+    "host.name",
+    "user.name",
+    "event.category",
+    "process.name",
+    "process.command_line",
+    "process.parent.name",
+    "file.path",
+    "registry.path",
+]
+

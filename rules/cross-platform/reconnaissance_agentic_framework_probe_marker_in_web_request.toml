@@ -1,0 +1,248 @@
+[metadata]
+creation_date = "2026/12/09"
+integration = ["apache", "apache_tomcat", "iis", "nginx", "traefik", "zeek"]
+maturity = "production"
+updated_date = "2026/12/09"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects web requests whose URL carries a marker string that an agentic offensive framework sends by default. HexStrike,
+RedAmon, and BugTraceAI use fixed payload markers to confirm cross-site scripting, CyberStrikeAI sends an operating
+system probe through its webshell, and ARTEX requests placeholder object names when it tests storage access. The markers
+are hard-coded in the published source code, so a match identifies the framework even when the user agent is an ordinary
+client.
+"""
+false_positives = [
+    """
+    An authorized penetration test, red-team exercise, or bug bounty researcher that runs one of these frameworks will
+    match. Confirm the engagement window and the source address, then exclude that address on source.ip.
+    """,
+    """
+    An internal security scan or CI security job that replays these payloads against a test application will match.
+    Exclude the scanner address on source.ip or the test application on url.domain.
+    """,
+    """
+    A request that a web application firewall or the application rejected is still logged. These alerts are mapped to
+    low severity on a common 4xx response and show that probing took place, not that it worked.
+    """,
+]
+from = "now-9m"
+index = [
+    "logs-nginx.access-*",
+    "logs-apache.access-*",
+    "logs-apache_tomcat.access-*",
+    "logs-iis.access-*",
+    "logs-traefik.access-*",
+    "logs-zeek.http-*",
+]
+language = "kuery"
+license = "Elastic License v2"
+name = "Agentic Offensive Framework Probe Marker in Web Request"
+note = """## Triage and analysis
+
+### Investigating Agentic Offensive Framework Probe Marker in Web Request
+
+This rule matches marker strings in `url.original` that agentic offensive frameworks send by default. Each string is
+hard-coded in the framework's published source code or named in public reporting.
+
+- **HexStrike**: the cross-site scripting test payload `<hexstrikeXSSTest123>`.
+- **RedAmon**: the cross-site scripting marker `rEdAm0n1337XsS`.
+- **BugTraceAI**: the cross-site scripting marker `BUGTRACE-XSS-CONFIRMED`.
+- **CyberStrikeAI**: the `OSPROBE_` operating system probe sent to its webshell.
+- **ARTEX**: the placeholder names `zzz-nonexistent-xyz123`, `zzz_nonexistent_abc`, and `Notexist-xyz`, which it
+  requests to tell a missing object from a denied one.
+
+The rule only sees markers in the URL. A marker sent in a request body or header is not logged by these data streams.
+A common 4xx response (400, 401, 403, 404, 405, 406, 409, 415, 418, 422, or 429) lowers the alert to low severity.
+
+### Possible investigation steps
+
+- Review `url.original`, `http.request.method`, `http.response.status_code`, `source.ip`, and `user_agent.original` to
+  identify the framework and whether the request succeeded.
+- For `OSPROBE_`, treat a 2xx response as a working webshell. Identify the file behind the URL path and the host that
+  serves it.
+- For a cross-site scripting marker with a 2xx response, check whether the response reflected the marker.
+- List the other requests from the same `source.ip` in the surrounding hour. These frameworks send most of their
+  traffic without a marker.
+- Check for alerts from other rules on the same address.
+
+### False positive analysis
+
+- Authorized tests and bug bounty researchers who run these frameworks. Exclude the engagement source address.
+- Internal security scans and CI security jobs against test applications.
+- Requests that were blocked upstream are still logged, and are low severity on a common 4xx response.
+
+### Response and remediation
+
+- If the request was unauthorized and succeeded, fix the vulnerable parameter or remove the webshell, and isolate
+  the host that served it.
+- Block the source address. These frameworks return from a new address after a block, so also review what the
+  address reached before the block.
+"""
+references = [
+    "https://www.elastic.co/security-labs/threat-command/agentic-offensive-frameworks-detection-artex",
+    "https://securitylabs.datadoghq.com/articles/artex-agentic-attacks-aws-environments/",
+    "https://andpalmier.com/posts/agentic-frameworks-beyond-artex/",
+    "https://github.com/ThreatDefence/agentic-attack-detections",
+    "https://github.com/0x4m4/hexstrike-ai",
+    "https://github.com/samugit83/redamon",
+    "https://github.com/BugTraceAI/BugTraceAI-CLI",
+]
+risk_score = 47
+rule_id = "54337eb4-d1ad-4f14-b4cd-842d016ee6e1"
+severity = "medium"
+tags = [
+    "Domain: Network",
+    "Platform: Linux",
+    "Platform: Windows",
+    "Service: Apache HTTP Server",
+    "Service: Apache Tomcat",
+    "Service: IIS",
+    "Service: Nginx",
+    "Use Case: Threat Detection",
+    "Tactic: Reconnaissance",
+    "Tactic: Initial Access",
+    "Data Source: Nginx",
+    "Data Source: Apache",
+    "Data Source: Apache Tomcat",
+    "Data Source: IIS",
+    "Data Source: Traefik",
+    "Data Source: Zeek",
+    "Resources: Investigation Guide",
+    "Rule Type: Custom Query (KQL)",
+    "Threat: Agentic Offensive Frameworks",
+    "Threat: Web Application Attack",
+]
+timestamp_override = "event.ingested"
+type = "query"
+
+query = '''
+url.original : (
+  *hexstrikeXSSTest123* or
+  *rEdAm0n1337XsS* or
+  *BUGTRACE-XSS-CONFIRMED* or
+  *OSPROBE_* or
+  *zzz-nonexistent-xyz123* or
+  *zzz_nonexistent_abc* or
+  *Notexist-xyz*
+)
+'''
+
+
+[[rule.severity_mapping]]
+field = "http.response.status_code"
+operator = "equals"
+severity = "low"
+value = "400"
+
+[[rule.severity_mapping]]
+field = "http.response.status_code"
+operator = "equals"
+severity = "low"
+value = "401"
+
+[[rule.severity_mapping]]
+field = "http.response.status_code"
+operator = "equals"
+severity = "low"
+value = "403"
+
+[[rule.severity_mapping]]
+field = "http.response.status_code"
+operator = "equals"
+severity = "low"
+value = "404"
+
+[[rule.severity_mapping]]
+field = "http.response.status_code"
+operator = "equals"
+severity = "low"
+value = "405"
+
+[[rule.severity_mapping]]
+field = "http.response.status_code"
+operator = "equals"
+severity = "low"
+value = "406"
+
+[[rule.severity_mapping]]
+field = "http.response.status_code"
+operator = "equals"
+severity = "low"
+value = "409"
+
+[[rule.severity_mapping]]
+field = "http.response.status_code"
+operator = "equals"
+severity = "low"
+value = "415"
+
+[[rule.severity_mapping]]
+field = "http.response.status_code"
+operator = "equals"
+severity = "low"
+value = "418"
+
+[[rule.severity_mapping]]
+field = "http.response.status_code"
+operator = "equals"
+severity = "low"
+value = "422"
+
+[[rule.severity_mapping]]
+field = "http.response.status_code"
+operator = "equals"
+severity = "low"
+value = "429"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1595"
+name = "Active Scanning"
+reference = "https://attack.mitre.org/techniques/T1595/"
+[[rule.threat.technique.subtechnique]]
+id = "T1595.002"
+name = "Vulnerability Scanning"
+reference = "https://attack.mitre.org/techniques/T1595/002/"
+
+
+
+[rule.threat.tactic]
+id = "TA0043"
+name = "Reconnaissance"
+reference = "https://attack.mitre.org/tactics/TA0043/"
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1190"
+name = "Exploit Public-Facing Application"
+reference = "https://attack.mitre.org/techniques/T1190/"
+
+
+[rule.threat.tactic]
+id = "TA0001"
+name = "Initial Access"
+reference = "https://attack.mitre.org/tactics/TA0001/"
+
+[rule.alert_suppression]
+group_by = ["source.ip"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = [
+    "source.ip",
+    "user_agent.original",
+    "url.original",
+    "url.domain",
+    "http.request.method",
+    "http.response.status_code",
+    "data_stream.dataset",
+    "host.name",
+]
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1
+

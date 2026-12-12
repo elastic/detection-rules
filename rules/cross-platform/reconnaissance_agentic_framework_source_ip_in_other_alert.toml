@@ -1,0 +1,215 @@
+[metadata]
+creation_date = "2026/12/09"
+maturity = "production"
+min_stack_comments = "ES|QL inline stats became generally available in 9.3.0"
+min_stack_version = "9.4.0"
+updated_date = "2026/12/09"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies an external source address that first triggered an alert from a rule tagged Threat: Agentic Offensive
+Frameworks and later appears in an alert from a different detection rule. Agentic offensive frameworks scan and probe
+from infrastructure the attacker controls, and most of that activity fails. A later alert from the same address that is
+not a failed request may mean the attacker moved from probing to working access.
+"""
+false_positives = [
+    """
+    A shared NAT, VPN exit, corporate proxy, or CDN edge address can carry a scanner and a legitimate user at the same
+    time. Confirm the address is not shared egress, then exclude it on source.ip. Esql.* fields cannot be used in an
+    exception entry.
+    """,
+    """
+    An authorized penetration test or red-team exercise that runs one of these frameworks and then signs in or works
+    from the same address will match. Confirm the engagement window and the source address before closing the alert.
+    """,
+    """
+    A build system or admin workstation that triggers the rule Curl and Multiple HTTP Client Families from One External
+    IP becomes a seed, and any routine alert from that address within 48 hours then matches. Exclude the address on
+    source.ip in that rule and in this one.
+    """,
+]
+from = "now-48h"
+interval = "60m"
+language = "esql"
+license = "Elastic License v2"
+name = "Agentic Attack Framework Source IP Observed in Another Detection Alert"
+note = """## Triage and analysis
+
+### Investigating Agentic Attack Framework Source IP Observed in Another Detection Alert
+
+This rule reads detection alerts. A seed is any alert from a rule tagged `Threat: Agentic Offensive Frameworks`, such as
+`Potential Agentic Offensive Frameworks User Agent` or `Curl and Multiple HTTP Client Families from One External IP`.
+The rule fires when the same external `source.ip` appears in a later alert from a different rule within 48 hours of the
+seed.
+
+Failed requests still count as seeds, because most framework scanning fails. The later alert is ignored when its
+`event.outcome` is `failure` or its `http.response.status_code` is 400 or higher, and when it comes from another
+higher-order rule. Two seed alerts on one address do not match. Each row is one address and one later rule, named in
+`Esql.other_rule_name`.
+
+### Possible investigation steps
+
+- Review `Esql.seed_rule_name_values` and `Esql.seed_first_seen` to see what the address did first, then open the
+  alerts from `Esql.other_rule_name` for that `source.ip`.
+- Review `Esql.user_name_values`, `Esql.host_name_values`, `Esql.event_dataset_values`, and `Esql.event_action_values`.
+  A signed-in identity or a successful read of a private resource is higher priority than an anonymous request.
+- Compare `Esql.user_agent_original_values` with the seed user agent. The same framework user agent on a successful
+  request is the strongest case.
+- Search all logs for the address across the 48 hours before the alert, including data streams without detection
+  rules.
+- Check whether the address is shared egress: a cloud NAT, a VPN exit, a proxy, or a CDN edge.
+
+### False positive analysis
+
+- Shared egress can carry a scanner and a legitimate user at the same time. Exclude the address on `source.ip` after
+  confirming it is shared.
+- An authorized penetration test that later signs in from the same address will match. Confirm the engagement window.
+- A build system or admin workstation that triggers `Curl and Multiple HTTP Client Families from One External IP`
+  becomes a seed. Exclude it in that rule as well.
+- A proxy that rewrites the client address to itself collapses many users into one source. Use the forwarded client
+  address instead.
+
+### Response and remediation
+
+- If the later activity is unauthorized, revoke the sessions, tokens, and keys used from the address, then block it.
+  These frameworks return from a new address after a block, so pair the block with credential revocation.
+- Review what the identity accessed after the first later alert, and rotate any secrets it could read.
+- To let a custom rule seed this rule, add the tag `Threat: Agentic Offensive Frameworks` to it.
+"""
+references = ["https://www.elastic.co/security-labs/threat-command/agentic-offensive-frameworks-detection-artex"]
+risk_score = 73
+rule_id = "51d62e84-8868-4b56-a012-6c70863abaa6"
+severity = "high"
+tags = [
+    "Domain: Cloud",
+    "Domain: Identity",
+    "Domain: Network",
+    "Use Case: Threat Detection",
+    "Tactic: Reconnaissance",
+    "Tactic: Initial Access",
+    "Rule Type: ES|QL",
+    "Rule Type: Higher-Order Rule",
+    "Resources: Investigation Guide",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from .alerts-security.*
+
+// alerts that carry a source address, excluding building block alerts
+| where source.ip is not null and kibana.alert.rule.name is not null and kibana.alert.building_block_type is null
+
+// TO_IP handles alerts where source.ip is mapped as keyword instead of ip.
+// An alert can carry several source addresses, and CIDR_MATCH returns null for a multi-valued input,
+// so expand to one row per address first
+| eval Esql.source_ip = to_ip(source.ip)
+| mv_expand Esql.source_ip
+| where Esql.source_ip is not null and not cidr_match(
+    Esql.source_ip,
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
+    "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10",
+    "0.0.0.0/8", "224.0.0.0/4", "255.255.255.255/32",
+    "::1/128", "fc00::/7", "fe80::/10", "ff00::/8"
+)
+
+// rule tags, outcome and status can be multi-valued or missing, so flatten them before comparing
+| eval Esql.rule_tags = coalesce(mv_concat(kibana.alert.rule.tags, "|"), ""),
+       Esql.event_outcome = coalesce(mv_concat(event.outcome, "|"), ""),
+       Esql.status_code_min = mv_min(http.response.status_code)
+
+// a seed is any alert from a rule tagged as an agentic offensive framework detection
+| eval Esql.is_seed = Esql.rule_tags like "*Threat: Agentic Offensive Frameworks*"
+
+// keep every seed, including failed requests. Other alerts must not be higher-order or a failed request
+| where Esql.is_seed or (
+    not Esql.rule_tags like "*Rule Type: Higher-Order*" and
+    not Esql.event_outcome like "*failure*" and
+    (Esql.status_code_min is null or Esql.status_code_min < 400)
+  )
+
+// put the first seed time and the seed rule names on every alert for the same address
+| inline stats
+    Esql.seed_first_seen = min(@timestamp) where Esql.is_seed,
+    Esql.seed_alert_count = count(*) where Esql.is_seed,
+    Esql.seed_rule_name_values = values(kibana.alert.rule.name) where Esql.is_seed
+  by Esql.source_ip
+
+// keep only other alerts that came after the first seed
+| where not Esql.is_seed and Esql.seed_first_seen is not null and @timestamp > Esql.seed_first_seen
+
+// one row per address and later rule
+| stats
+    Esql.other_alert_count = count(*),
+    Esql.other_first_seen = min(@timestamp),
+    Esql.other_last_seen = max(@timestamp),
+    Esql.seed_first_seen = min(Esql.seed_first_seen),
+    Esql.seed_alert_count = max(Esql.seed_alert_count),
+    Esql.seed_rule_name_values = values(Esql.seed_rule_name_values),
+    Esql.event_dataset_values = values(event.dataset),
+    Esql.event_action_values = values(event.action),
+    Esql.event_outcome_values = values(event.outcome),
+    Esql.user_name_values = values(user.name),
+    Esql.host_name_values = values(host.name),
+    Esql.user_agent_original_values = values(user_agent.original),
+    Esql.rule_severity_values = values(kibana.alert.severity)
+  by source.ip = Esql.source_ip, Esql.other_rule_name = kibana.alert.rule.name
+
+// the lookback is 48 hours, so only report an address and rule with a new alert since the last run
+| where Esql.other_last_seen >= now() - 70 minutes
+| keep source.ip, Esql.*
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1595"
+name = "Active Scanning"
+reference = "https://attack.mitre.org/techniques/T1595/"
+
+
+[rule.threat.tactic]
+id = "TA0043"
+name = "Reconnaissance"
+reference = "https://attack.mitre.org/tactics/TA0043/"
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1078"
+name = "Valid Accounts"
+reference = "https://attack.mitre.org/techniques/T1078/"
+
+
+[rule.threat.tactic]
+id = "TA0001"
+name = "Initial Access"
+reference = "https://attack.mitre.org/tactics/TA0001/"
+
+[rule.alert_suppression]
+group_by = ["source.ip", "Esql.other_rule_name"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = [
+    "source.ip",
+    "Esql.other_rule_name",
+    "Esql.other_alert_count",
+    "Esql.other_first_seen",
+    "Esql.other_last_seen",
+    "Esql.seed_rule_name_values",
+    "Esql.seed_first_seen",
+    "Esql.seed_alert_count",
+    "Esql.event_dataset_values",
+    "Esql.event_action_values",
+    "Esql.event_outcome_values",
+    "Esql.user_name_values",
+    "Esql.host_name_values",
+    "Esql.user_agent_original_values",
+]
+
+[rule.alert_suppression.duration]
+unit = "m"
+value = 90
+
