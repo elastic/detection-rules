@@ -1,0 +1,176 @@
+[metadata]
+creation_date = "2026/11/25"
+integration = ["azure"]
+maturity = "production"
+updated_date = "2026/12/09"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies a service principal receiving a Microsoft Graph application permission to manage agent identity blueprints
+or to write or delete user authentication methods. An actor with grant authority could assign one of these permissions
+to an application they control. The assignment changes what the recipient can do; it is not evidence that a blueprint
+credential or a user's authentication method has changed.
+"""
+false_positives = [
+    """
+    Identity governance or agent management platforms may legitimately require these permissions. Confirm the change
+    request and the receiving application, and exclude approved assignments by the grantee service principal ID.
+    """,
+]
+from = "now-9m"
+language = "esql"
+license = "Elastic License v2"
+name = "Entra ID Sensitive Blueprint or User Authentication Method Permission Granted"
+note = """## Triage and analysis
+
+### Investigating Entra ID Sensitive Blueprint or User Authentication Method Permission Granted
+
+This rule matches successful application-role assignments, not delegated consent. It checks the Microsoft Graph
+application ID in the assignment's additional details and the target resource's service principal names.
+`Esql.permission_family` distinguishes blueprint administration
+from user authentication-method management. A custom API can publish the same role value without granting Graph access.
+
+#### Why these permissions
+
+- **Blueprint credentials:** Microsoft documents `AgentIdentityBlueprint.AddRemoveCreds.All` for credential updates
+  and `AgentIdentityBlueprint.ReadWrite.All` as the broader alternative. Datadog Security Labs identifies both as
+  blueprint takeover risks. Branding-only, read-only and parent-scoped provisioning permissions do not convey that
+  same capability.
+- **User authentication methods:** Tenant-wide `UserAuthenticationMethod.ReadWrite.All` and method-specific
+  `UserAuthMethod-*.ReadWrite.All` can change users' methods without a signed-in user. Check the exact method:
+  phone and Temporary Access Pass grants are not interchangeable. The corresponding `Delete.All` roles are also
+  sensitive because they can remove existing methods, not because they can register a replacement.
+- **Recipient matters:** Microsoft lists `AgentIdentityBlueprint.ReadWrite.All` and `UserAuthenticationMethod.ReadWrite.All`
+  application permissions as blocked for agent identities. An ordinary application can still receive them. Do not
+  infer that the recipient is an agent, or that a successful grant implies a successful change to a user or blueprint.
+- **Incident context:** During the MSP Process incident, investigators reported additional roles granted to a compromised
+  integration app. The reporting supports investigating unexpected grants, especially self-grants; it does not identify
+  these blueprint roles as the roles granted by that attacker. Read-only access, changes to authentication policy,
+  application credential administration and the ability to grant roles are separate behaviors.
+
+#### Possible investigation steps
+
+- Review `Esql.app_role_value` for the granted permission and `Esql.grantee_display_name` / `Esql.grantee_id` for the
+  receiving application or agent.
+- Identify the actor from `azure.auditlogs.properties.initiated_by.user.userPrincipalName` or
+  `azure.auditlogs.properties.initiated_by.app.servicePrincipalId`. A grant made by an application identity, rather than an
+  administrator, is especially suspicious.
+- Determine whether the grantee is an agent identity or blueprint principal (its sign-ins carry
+  `azure.signinlogs.properties.agent.agent_type`), and whether it is owned by an external organization.
+- For a blueprint grant, look for subsequent blueprint changes by the recipient. For a user authentication-method
+  grant, look for changes to users' methods. Compare the recipient, resource, role and granting actor with the approval.
+
+### False positive analysis
+
+- Agent or identity management platforms may need these permissions. Validate with the owner and the change record.
+
+### Response and remediation
+
+- If unauthorized, revoke the assignment and investigate the recipient's activity in the affected permission family.
+- Investigate how the actor obtained the ability to grant app roles.
+"""
+references = [
+    "https://securitylabs.datadoghq.com/articles/agent-id-protect-detect-respond/",
+    "https://learn.microsoft.com/en-us/graph/permissions-reference",
+    "https://learn.microsoft.com/en-us/graph/api/agentidentityblueprint-update?view=graph-rest-1.0",
+    "https://learn.microsoft.com/en-us/graph/api/resources/agentid-platform-overview?view=graph-rest-1.0",
+    "https://fieldeffect.com/blog/msp-process-incident",
+    "https://status.mspprocess.com/",
+    "https://github.com/splunk/security_content/blob/develop/detections/cloud/azure_ad_privileged_graph_api_permission_assigned.yml",
+]
+risk_score = 73
+rule_id = "2e9c5b7a-4d18-4f36-9a7b-6c0e8d2f1a53"
+severity = "high"
+tags = [
+    "Domain: Cloud",
+    "Domain: Identity",
+    "Data Source: Azure",
+    "Data Source: Microsoft Entra ID",
+    "Data Source: Microsoft Entra ID Audit Logs",
+    "Use Case: Identity and Access Audit",
+    "Use Case: Threat Detection",
+    "Tactic: Privilege Escalation",
+    "Tactic: Persistence",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Platform: Entra ID",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-azure.auditlogs-* metadata _id, _version, _index
+| where data_stream.dataset == "azure.auditlogs"
+    and azure.auditlogs.operation_name == "Add app role assignment to service principal"
+    and event.outcome in ("success", "Success")
+    and MV_CONTAINS(azure.auditlogs.properties.additional_details.value, "00000003-0000-0000-c000-000000000000")
+// Additional details also contain arbitrary strings (for example, User-Agent). Confirm the ID on the resource itself.
+| eval Esql.resource_spns = replace(coalesce(
+    case(`azure.auditlogs.properties.target_resources.0.modified_properties.8.display_name` == "TargetId.ServicePrincipalNames", `azure.auditlogs.properties.target_resources.0.modified_properties.8.new_value`, null),
+    case(`azure.auditlogs.properties.target_resources.0.modified_properties.9.display_name` == "TargetId.ServicePrincipalNames", `azure.auditlogs.properties.target_resources.0.modified_properties.9.new_value`, null),
+    case(`azure.auditlogs.properties.target_resources.0.modified_properties.10.display_name` == "TargetId.ServicePrincipalNames", `azure.auditlogs.properties.target_resources.0.modified_properties.10.new_value`, null)
+  ), "\"", "")
+| where MV_CONTAINS(split(Esql.resource_spns, ";"), "00000003-0000-0000-c000-000000000000")
+// Use named properties, not the resource's or recipient's display name, to identify the grant.
+| eval Esql.app_role_value = replace(coalesce(
+    case(`azure.auditlogs.properties.target_resources.0.modified_properties.0.display_name` == "AppRole.Value", `azure.auditlogs.properties.target_resources.0.modified_properties.0.new_value`, null),
+    case(`azure.auditlogs.properties.target_resources.0.modified_properties.1.display_name` == "AppRole.Value", `azure.auditlogs.properties.target_resources.0.modified_properties.1.new_value`, null),
+    case(`azure.auditlogs.properties.target_resources.0.modified_properties.2.display_name` == "AppRole.Value", `azure.auditlogs.properties.target_resources.0.modified_properties.2.new_value`, null),
+    case(`azure.auditlogs.properties.target_resources.0.modified_properties.3.display_name` == "AppRole.Value", `azure.auditlogs.properties.target_resources.0.modified_properties.3.new_value`, null)
+  ), "\"", "")
+| eval Esql.grantee_id = replace(coalesce(
+    case(`azure.auditlogs.properties.target_resources.0.modified_properties.5.display_name` == "ServicePrincipal.ObjectID", `azure.auditlogs.properties.target_resources.0.modified_properties.5.new_value`, null),
+    case(`azure.auditlogs.properties.target_resources.0.modified_properties.6.display_name` == "ServicePrincipal.ObjectID", `azure.auditlogs.properties.target_resources.0.modified_properties.6.new_value`, null),
+    case(`azure.auditlogs.properties.target_resources.1.type` == "ServicePrincipal", `azure.auditlogs.properties.target_resources.1.id`, null)
+  ), "\"", "")
+| eval Esql.grantee_display_name = replace(coalesce(
+    case(`azure.auditlogs.properties.target_resources.0.modified_properties.6.display_name` == "ServicePrincipal.DisplayName", `azure.auditlogs.properties.target_resources.0.modified_properties.6.new_value`, null),
+    case(`azure.auditlogs.properties.target_resources.0.modified_properties.7.display_name` == "ServicePrincipal.DisplayName", `azure.auditlogs.properties.target_resources.0.modified_properties.7.new_value`, null)
+  ), "\"", "")
+| eval Esql.permission_family = case(
+    Esql.app_role_value in ("AgentIdentityBlueprint.AddRemoveCreds.All", "AgentIdentityBlueprint.ReadWrite.All"), "blueprint management",
+    Esql.app_role_value in ("UserAuthenticationMethod.ReadWrite.All", "UserAuthenticationMethod.Delete.All")
+      or Esql.app_role_value like "UserAuthMethod-*.ReadWrite.All"
+      or Esql.app_role_value like "UserAuthMethod-*.Delete.All", "user authentication methods",
+    null)
+| where Esql.permission_family is not null
+| keep @timestamp, Esql.*, azure.*, event.*, cloud.*, source.*, related.*, tags, _id, _version, _index, data_stream.namespace
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+[[rule.threat.technique.subtechnique]]
+id = "T1098.003"
+name = "Additional Cloud Roles"
+reference = "https://attack.mitre.org/techniques/T1098/003/"
+
+
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+[[rule.threat.technique.subtechnique]]
+id = "T1098.001"
+name = "Additional Cloud Credentials"
+reference = "https://attack.mitre.org/techniques/T1098/001/"
+
+
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
+
