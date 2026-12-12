@@ -1,0 +1,142 @@
+[metadata]
+creation_date = "2026/12/07"
+integration = ["aws"]
+maturity = "production"
+updated_date = "2026/12/07"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies a single AWS identity performing 5 or more distinct IAM privilege-escalation-shaped actions (for example
+attaching or putting a policy, creating an access key, or updating an assume-role policy) within a 30-minute window.
+A single credential or role-grant change on its own is common and often benign, and administrators regularly touch
+several related IAM actions as part of ordinary provisioning. A tight burst of 5 or more distinct techniques in half
+an hour is a stronger signal of an attacker (human or AI-driven agentic tooling) systematically working through
+privilege-escalation techniques after gaining initial access, rather than routine administrative work.
+"""
+false_positives = [
+    """
+    A legitimate IAM administrator or an infrastructure-as-code pipeline (Terraform, CloudFormation, Pulumi) applying
+    a bundle of related IAM changes in a short window as part of a planned deployment. Validate the caller identity
+    and whether this volume and combination of IAM changes matches an expected change request before escalating.
+    Calls made by an internal AWS service on behalf of a role (populating aws.cloudtrail.user_identity.invoked_by,
+    for example SSO or CloudFormation provisioning IAM resources) are excluded, since that field can only be set by
+    AWS itself and not by the caller.
+    """,
+]
+from = "now-30m"
+index = ["logs-aws.cloudtrail-*"]
+language = "kuery"
+license = "Elastic License v2"
+name = "AWS Burst of Distinct Privilege Escalation Actions by a Single Principal"
+note = """## Triage and analysis
+
+### Investigating AWS Burst of Distinct Privilege Escalation Actions by a Single Principal
+
+Individual IAM privilege-change actions (attaching a policy, creating an access key, updating an assume-role policy, and similar) are routine on their own. This rule flags an identity (`aws.cloudtrail.user_identity.arn`) performing 5 or more *distinct* privilege-escalation-shaped actions within a 30-minute window, since a tight burst of several different techniques in quick succession is a stronger signal of an attacker systematically attempting to escalate privileges than the kind of spread-out, incidental overlap seen in ordinary administrative work.
+
+### Possible investigation steps
+
+- Review `aws.cloudtrail.user_identity.arn`, `aws.cloudtrail.user_identity.type`, and `aws.cloudtrail.user_identity.access_key_id` to identify the caller and whether the credential is long-term (`AKIA*`) or temporary (`ASIA*`).
+- Expand the alert to review the full set of distinct `event.action` values performed and the specific resources targeted (`aws.cloudtrail.request_parameters`).
+- Review `source.ip`/`source.geo.country_name`/`source.as.organization.name` and `user_agent.original` to determine whether this is a known administrator, IaC pipeline, or unexpected/compromised infrastructure.
+- Confirm whether a planned change ticket or deployment matches this combination and timing of IAM changes.
+- Determine how this credential could have been obtained if the activity is not expected: check recent credential creation, exposed source code or CI logs, or a compromised host with access to the credential.
+
+### False positive analysis
+
+- A legitimate IAM administrator or an IaC pipeline (Terraform, CloudFormation, Pulumi) applying a bundle of related IAM changes in one deployment. Validate and exclude known administrative identities/pipelines after confirmation.
+
+### Response and remediation
+
+- If unauthorized, immediately deactivate/rotate the access key or role credentials used and review all IAM activity performed with it in the surrounding time window.
+- Review every IAM/resource change made by this identity during the burst and roll back any that are not legitimate.
+- Review the permissions that allowed this identity to make these changes and scope them down following least privilege.
+"""
+references = [
+    "https://github.com/ThreatDefence/agentic-attack-detections",
+]
+risk_score = 73
+rule_id = "61269c6f-7a18-4de2-a07a-c8f3dfc8b27e"
+severity = "high"
+tags = [
+    "Domain: Cloud",
+    "Domain: GenAI",
+    "Data Source: AWS",
+    "Data Source: AWS CloudTrail",
+    "Data Source: Amazon Web Services",
+    "Use Case: Identity and Access Audit",
+    "Resources: Investigation Guide",
+    "Tactic: Privilege Escalation",
+    "Rule Type: Threshold",
+    "Platform: AWS",
+    "Service: AWS IAM",
+]
+timestamp_override = "event.ingested"
+type = "threshold"
+
+query = '''
+event.dataset:"aws.cloudtrail" and event.outcome:"success" and
+  not aws.cloudtrail.user_identity.type:"AWSService" and
+  not aws.cloudtrail.user_identity.invoked_by:* and
+  event.action:(
+    "AttachUserPolicy" or "AttachRolePolicy" or "PutRolePolicy" or "PutUserPolicy" or
+    "CreateAccessKey" or "CreateLoginProfile" or "UpdateAssumeRolePolicy" or
+    "AddUserToGroup" or "CreatePolicyVersion" or "SetDefaultPolicyVersion" or
+    "PutGroupPolicy" or "UpdateLoginProfile"
+  )
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.08"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0012"
+name = "Valid Accounts"
+reference = "https://atlas.mitre.org/techniques/AML.T0012/"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0012"
+name = "Privilege Escalation"
+reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
+
+[rule.investigation_fields]
+field_names = [
+    "@timestamp",
+    "user.name",
+    "user_agent.original",
+    "source.ip",
+    "source.geo.country_name",
+    "source.as.organization.name",
+    "aws.cloudtrail.user_identity.arn",
+    "aws.cloudtrail.user_identity.type",
+    "aws.cloudtrail.user_identity.access_key_id",
+    "event.action",
+    "event.provider",
+    "cloud.account.id",
+    "cloud.region",
+    "data_stream.namespace",
+    "aws.cloudtrail.request_id",
+    "aws.cloudtrail.request_parameters",
+]
+
+[rule.threshold]
+field = ["aws.cloudtrail.user_identity.arn"]
+value = 1
+[[rule.threshold.cardinality]]
+field = "event.action"
+value = 5

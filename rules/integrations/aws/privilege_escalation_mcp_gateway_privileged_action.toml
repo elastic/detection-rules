@@ -1,0 +1,140 @@
+[metadata]
+creation_date = "2026/12/04"
+integration = ["aws"]
+maturity = "production"
+updated_date = "2026/12/04"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies a successful, high-risk IAM, logging-control, or destructive action invoked through the AWS MCP Server
+(aws.cloudtrail.user_identity.invoked_by: aws-mcp.amazonaws.com). The AWS MCP Server exposes AWS APIs as callable tools to an LLM client; an
+LLM-driven call that attaches/grants IAM policies, creates access keys, disables logging, or takes a destructive
+action is worth surfacing regardless of source network, since it indicates either a misconfigured/over-permissioned
+MCP deployment, a stolen or replayed MCP session, or an LLM agent being manipulated (for example via prompt
+injection) into taking an action its operator did not intend.
+"""
+false_positives = [
+    """
+    A developer or CI/CD runner legitimately using an AWS MCP Server to perform an expected administrative change.
+    Validate the caller identity and whether the action matches a known change request before escalating.
+    """,
+]
+from = "now-9m"
+language = "esql"
+license = "Elastic License v2"
+name = "AWS MCP Gateway Privileged Action Detected"
+note = """## Triage and analysis
+
+### Investigating AWS MCP Gateway Privileged Action Detected
+
+The AWS MCP Server (`aws-mcp.amazonaws.com`) exposes AWS APIs as callable tools to an LLM client. Calls made through it are logged under the target service's `event.provider` (for example `iam.amazonaws.com`) with `aws.cloudtrail.user_identity.invoked_by` set to `aws-mcp.amazonaws.com`, while the gateway's own session events (`CallReadWriteTool`, `DestroySession`) use `event.provider: aws-mcp.amazonaws.com`. This rule matches on `invoked_by`, a field AWS populates server-side and a caller cannot set (unlike `user_agent.original`, which is a client-supplied header), and flags a successful IAM-privilege-escalation-shaped or destructive action invoked through it, since an LLM-driven caller taking this class of action is worth analyst review whether the MCP session originated from a developer workstation, internal automation, or has been stolen/replayed from outside the organization.
+
+### Possible investigation steps
+
+- Review `aws.cloudtrail.user_identity.arn`, `user_agent.original`, and `source.ip`/`source.geo.country_name` to determine who or what called the MCP server and from where.
+- Confirm whether this MCP Server deployment is expected to be used for this class of action, and what authentication/authorization it enforces.
+- Inspect `aws.cloudtrail.request_parameters` for the specific IAM/logging/destructive change made and whether it matches an approved change.
+- Check for other activity with `aws.cloudtrail.user_identity.invoked_by: aws-mcp.amazonaws.com` and for `event.provider: aws-mcp.amazonaws.com` session events (`CallReadWriteTool`, `DestroySession`) from the same source IP or session in the surrounding time window to scope the full extent of the session.
+
+### False positive analysis
+
+- A developer or CI/CD runner using an approved MCP deployment for an expected administrative change. Validate against known usage patterns and known change requests.
+
+### Response and remediation
+
+- If unauthorized, revoke the credentials/session backing the MCP server call and rotate any IAM credentials it touched.
+- If the MCP Server is intentionally internet-reachable, restrict it to a private network (VPC-only, VPN, or IP allowlist) and require strong authentication (not a default or static API key).
+- Review all actions taken through the MCP server in this session for further impact.
+"""
+references = [
+    "https://docs.aws.amazon.com/agent-toolkit/latest/userguide/logging-using-cloudtrail.html",
+    "https://cloud.google.com/blog/topics/threat-intelligence/artex-and-friends-enter-agentic-offensive-frameworks",
+]
+risk_score = 73
+rule_id = "d9eb6945-1d13-455f-9903-1d500104484c"
+severity = "high"
+tags = [
+    "Domain: Cloud",
+    "Domain: GenAI",
+    "Data Source: AWS",
+    "Data Source: AWS CloudTrail",
+    "Data Source: Amazon Web Services",
+    "Use Case: Identity and Access Audit",
+    "Resources: Investigation Guide",
+    "Tactic: Privilege Escalation",
+    "Rule Type: ES|QL",
+    "Platform: AWS",
+    "Service: AWS IAM",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-aws.cloudtrail-* metadata _id, _version, _index
+| where event.dataset == "aws.cloudtrail" and event.outcome == "success" and
+    aws.cloudtrail.user_identity.invoked_by == "aws-mcp.amazonaws.com" and
+    aws.cloudtrail.user_identity.type != "AWSService" and
+    event.action in (
+      "AttachUserPolicy", "AttachRolePolicy", "PutRolePolicy", "PutUserPolicy",
+      "CreateAccessKey", "CreateLoginProfile", "UpdateAssumeRolePolicy",
+      "StopLogging", "DeleteTrail", "PutEventSelectors",
+      "TerminateInstances", "DeleteBucket", "PutBucketPolicy", "PutPublicAccessBlock",
+      "AuthorizeSecurityGroupIngress"
+    )
+| keep _id, _version, _index, @timestamp, event.action, event.provider, event.outcome,
+    aws.cloudtrail.user_identity.arn, aws.cloudtrail.user_identity.type,
+    aws.cloudtrail.user_identity.access_key_id, aws.cloudtrail.user_identity.invoked_by, user.name, user_agent.original,
+    source.ip, source.geo.country_name, source.as.organization.name,
+    cloud.account.id, cloud.region, data_stream.namespace,
+    aws.cloudtrail.request_id, aws.cloudtrail.request_parameters
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.08"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0012"
+name = "Valid Accounts"
+reference = "https://atlas.mitre.org/techniques/AML.T0012/"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0012"
+name = "Privilege Escalation"
+reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
+
+[rule.investigation_fields]
+field_names = [
+    "@timestamp",
+    "user.name",
+    "user_agent.original",
+    "source.ip",
+    "source.geo.country_name",
+    "source.as.organization.name",
+    "aws.cloudtrail.user_identity.arn",
+    "aws.cloudtrail.user_identity.type",
+    "aws.cloudtrail.user_identity.access_key_id",
+    "aws.cloudtrail.user_identity.invoked_by",
+    "event.action",
+    "event.provider",
+    "event.outcome",
+    "cloud.account.id",
+    "cloud.region",
+    "data_stream.namespace",
+    "aws.cloudtrail.request_id",
+    "aws.cloudtrail.request_parameters",
+]

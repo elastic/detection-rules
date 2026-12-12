@@ -1,0 +1,141 @@
+[metadata]
+creation_date = "2026/12/07"
+integration = ["aws"]
+maturity = "production"
+updated_date = "2026/12/07"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies a single AWS identity calling 5 or more distinct API actions with the DryRun parameter set, each returning
+`Client.DryRunOperation`, within a short time window. The `DryRun` parameter lets a caller check whether it is
+authorized to perform an action without actually executing it. An attacker who has obtained a set of AWS credentials
+of unknown scope can rapidly probe many different actions this way to map out exactly what the credentials are
+allowed to do, without triggering the state changes or resource costs a real call would cause. This technique has
+been reported in use by AI-driven offensive frameworks to enumerate permissions quickly and quietly before taking
+further action.
+"""
+false_positives = [
+    """
+    Infrastructure-as-code tools, SDKs, and some automation frameworks perform a DryRun check before executing a
+    real call as a matter of course. Validate the caller identity and whether this volume and breadth of DryRun
+    calls is expected for its normal operation before escalating. Calls made by an internal AWS service on behalf
+    of a role or user (populating aws.cloudtrail.user_identity.invoked_by, for example a service-linked role's
+    routine networking permission checks) are excluded, since that field can only be set by AWS itself and not by
+    the caller.
+    """,
+]
+from = "now-30m"
+index = ["logs-aws.cloudtrail-*"]
+language = "kuery"
+license = "Elastic License v2"
+name = "AWS Permission Enumeration via Repeated DryRun Operations"
+note = """## Triage and analysis
+
+### Investigating AWS Permission Enumeration via Repeated DryRun Operations
+
+The `DryRun` request parameter lets a caller validate that it has permission for an action without the action actually executing, returning `Client.DryRunOperation` on success instead of performing the call. This rule flags a single identity (`aws.cloudtrail.user_identity.arn`) calling 5 or more distinct actions with `DryRun` set and getting `Client.DryRunOperation` back within a 30-minute window, since this is a fast, low-noise way to map out exactly what a set of credentials can do, a pattern associated with credential-scope discovery after initial access.
+
+### Possible investigation steps
+
+- Review `aws.cloudtrail.user_identity.arn`, `aws.cloudtrail.user_identity.type`, and `aws.cloudtrail.user_identity.access_key_id` to identify the caller and whether the credential is long-term (`AKIA*`) or temporary (`ASIA*`).
+- Expand the alert to review the full set of distinct `event.action` values probed; a broad, unrelated spread of services (EC2, IAM, S3, RDS, etc.) is more suspicious than a narrow, related set.
+- Review `source.ip`/`source.geo.country_name`/`source.as.organization.name` and `user_agent.original` to determine whether this is a known developer, automation host, or unexpected/compromised infrastructure.
+- Check for any subsequent non-DryRun calls from the same identity immediately following this burst, which would indicate the attacker acted on what it learned.
+- Determine how this credential could have been obtained: check recent credential creation (`CreateAccessKey`), exposed source code or CI logs, or a compromised host with access to the credential.
+
+### False positive analysis
+
+- An infrastructure-as-code tool, deployment pipeline, or SDK that performs a DryRun validation step across many actions as part of normal, expected automation. Validate and exclude known automation identities after confirmation.
+
+### Response and remediation
+
+- If unauthorized, immediately deactivate/rotate the access key or role credentials used and review all activity performed with it, including any non-DryRun calls that followed.
+- Scope the identity's IAM policy down to only the actions it legitimately needs, reducing the value of permission enumeration against it.
+- Review CloudTrail for further activity under this access key for additional impact.
+"""
+references = [
+    "https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_check.html",
+    "https://github.com/ThreatDefence/agentic-attack-detections",
+]
+risk_score = 47
+rule_id = "2187d3f8-6af0-4deb-8f1a-b3b7845ba8dd"
+severity = "medium"
+tags = [
+    "Domain: Cloud",
+    "Domain: GenAI",
+    "Data Source: AWS",
+    "Data Source: AWS CloudTrail",
+    "Data Source: Amazon Web Services",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Tactic: Discovery",
+    "Rule Type: Threshold",
+    "Platform: AWS",
+]
+timestamp_override = "event.ingested"
+type = "threshold"
+
+query = '''
+event.dataset:"aws.cloudtrail" and aws.cloudtrail.error_code:"Client.DryRunOperation" and
+  not aws.cloudtrail.user_identity.type:"AWSService" and
+  not aws.cloudtrail.user_identity.invoked_by:*
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1069"
+name = "Permission Groups Discovery"
+reference = "https://attack.mitre.org/techniques/T1069/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1069.003"
+name = "Cloud Groups"
+reference = "https://attack.mitre.org/techniques/T1069/003/"
+
+[rule.threat.tactic]
+id = "TA0007"
+name = "Discovery"
+reference = "https://attack.mitre.org/tactics/TA0007/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.08"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0012"
+name = "Valid Accounts"
+reference = "https://atlas.mitre.org/techniques/AML.T0012/"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0012"
+name = "Privilege Escalation"
+reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
+
+[rule.investigation_fields]
+field_names = [
+    "@timestamp",
+    "user.name",
+    "user_agent.original",
+    "source.ip",
+    "source.geo.country_name",
+    "source.as.organization.name",
+    "aws.cloudtrail.user_identity.arn",
+    "aws.cloudtrail.user_identity.type",
+    "aws.cloudtrail.user_identity.access_key_id",
+    "event.action",
+    "event.provider",
+    "cloud.account.id",
+    "cloud.region",
+    "data_stream.namespace",
+    "aws.cloudtrail.request_id",
+]
+
+[rule.threshold]
+field = ["aws.cloudtrail.user_identity.arn"]
+value = 1
+[[rule.threshold.cardinality]]
+field = "event.action"
+value = 5

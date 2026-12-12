@@ -1,0 +1,141 @@
+[metadata]
+creation_date = "2026/12/04"
+integration = ["aws"]
+maturity = "production"
+updated_date = "2026/12/04"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies the first successful Amazon SageMaker endpoint invocation (InvokeEndpoint, InvokeEndpointAsync, or
+InvokeEndpointWithResponseStream) seen for a given combination of account, caller identity, and source IP address
+over the last 7 days. SageMaker inference endpoints are normally invoked by a small, stable set of application
+backends; a brand-new account/identity/source-IP combination calling the endpoint can indicate stolen or leaked
+AWS credentials being replayed from a developer's own machine, a compromised host inside the account's VPC, or
+attacker-controlled infrastructure, to run inference directly against the account's deployed model, generating
+cost and potentially extracting model outputs or proprietary model behavior.
+"""
+false_positives = [
+    """
+    A new, legitimate application backend, notebook, or automation host invoking the endpoint for the first time,
+    or an existing caller rotating to a new source IP address. Validate the caller identity and whether this usage
+    pattern is expected before escalating.
+    """,
+]
+from = "now-9m"
+index = ["logs-aws.cloudtrail-*"]
+language = "kuery"
+license = "Elastic License v2"
+name = "AWS SageMaker Endpoint Invocation Detected"
+note = """## Triage and analysis
+
+### Investigating AWS SageMaker Endpoint Invocation Detected
+
+SageMaker inference endpoints are normally invoked by a small, stable set of application backends. This rule flags the first successful `InvokeEndpoint`/`InvokeEndpointAsync`/`InvokeEndpointWithResponseStream` call seen for a given `cloud.account.id`/`user.name`/`source.ip` combination in the last 7 days, since a brand-new combination is worth analyst review whether it originated from an expected internal backend, internal automation, or has been stolen/replayed from outside the organization. Note that this requires the SageMaker data-event CloudTrail logging to be enabled for the relevant endpoint/trail.
+
+### Possible investigation steps
+
+- Review `aws.cloudtrail.user_identity.arn`, `aws.cloudtrail.user_identity.access_key_id`, and whether the credential is long-term (`AKIA*`) or temporary (`ASIA*`).
+- Review `source.ip`/`source.geo.country_name`/`source.as.organization.name` to determine if this is a known, expected network for this application.
+- Identify the target endpoint from `aws.cloudtrail.request_parameters` and confirm whether it is intentionally internet-reachable and what authentication fronts it.
+- Review invocation volume and billing for the endpoint in the surrounding time window for anomalous spend.
+- Determine how this credential could have reached an unexpected party if the endpoint is not intentionally public.
+
+### False positive analysis
+
+- A legitimate application backend or automation host invoking the endpoint for the first time, or from a new source IP, as part of expected architecture. Validate and exclude known identities/hosts after confirmation.
+
+### Response and remediation
+
+- If unauthorized, immediately deactivate/rotate the access key or role credentials used and review all SageMaker activity performed with it.
+- Restrict endpoint invocation to callers within the account's own VPC via a VPC endpoint, resource policy, or IAM condition on `aws:SourceVpce`/`aws:SourceIp`.
+- Front the endpoint with an authenticated API gateway if external access is required, rather than exposing it directly.
+"""
+references = [
+    "https://docs.aws.amazon.com/sagemaker/latest/dg/logging-using-cloudtrail.html",
+]
+risk_score = 47
+rule_id = "ef4dbe61-a5e8-4865-b8d3-7f1fe14bd8a0"
+severity = "medium"
+tags = [
+    "Domain: Cloud",
+    "Domain: GenAI",
+    "Data Source: AWS",
+    "Data Source: AWS CloudTrail",
+    "Data Source: Amazon Web Services",
+    "Use Case: Identity and Access Audit",
+    "Resources: Investigation Guide",
+    "Tactic: Impact",
+    "Platform: AWS",
+]
+timestamp_override = "event.ingested"
+type = "new_terms"
+
+query = '''
+event.dataset:"aws.cloudtrail" and event.provider:"sagemaker.amazonaws.com" and event.outcome:"success" and
+  event.action:("InvokeEndpoint" or "InvokeEndpointAsync" or "InvokeEndpointWithResponseStream") and
+  not aws.cloudtrail.user_identity.type:"AWSService"
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1496"
+name = "Resource Hijacking"
+reference = "https://attack.mitre.org/techniques/T1496/"
+
+[rule.threat.tactic]
+id = "TA0040"
+name = "Impact"
+reference = "https://attack.mitre.org/tactics/TA0040/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.08"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0012"
+name = "Valid Accounts"
+reference = "https://atlas.mitre.org/techniques/AML.T0012/"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0012"
+name = "Privilege Escalation"
+reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
+
+[rule.investigation_fields]
+field_names = [
+    "@timestamp",
+    "user.name",
+    "user_agent.original",
+    "source.ip",
+    "source.geo.country_name",
+    "source.as.organization.name",
+    "aws.cloudtrail.user_identity.arn",
+    "aws.cloudtrail.user_identity.type",
+    "aws.cloudtrail.user_identity.access_key_id",
+    "event.action",
+    "event.provider",
+    "event.outcome",
+    "cloud.account.id",
+    "cloud.region",
+    "data_stream.namespace",
+    "aws.cloudtrail.request_id",
+    "aws.cloudtrail.request_parameters",
+]
+
+[rule.new_terms]
+field = "new_terms_fields"
+value = ["cloud.account.id", "user.name", "source.ip"]
+[[rule.new_terms.history_window_start]]
+field = "history_window_start"
+value = "now-7d"
+
+[rule.alert_suppression]
+group_by = ["cloud.account.id", "user.name", "source.ip"]
+missing_fields_strategy = "suppress"
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 24
