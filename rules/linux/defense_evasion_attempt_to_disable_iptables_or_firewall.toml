@@ -2,7 +2,7 @@
 creation_date = "2023/02/22"
 integration = ["endpoint", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/12/07"
+updated_date = "2026/12/11"
 
 [rule]
 author = ["Elastic"]
@@ -106,11 +106,23 @@ process where host.os.type == "linux" and event.type == "start" and event.action
     ) or
     (process.name == "nft" and process.args == "flush" and process.args == "ruleset" and process.args_count == 3) or
     (
+      (
+        process.name == "ufw" or
+        (process.name like "python*" and process.args in ("/usr/sbin/ufw", "/usr/bin/ufw", "/sbin/ufw"))
+      ) and
+      process.args == "logging" and process.args == "off"
+    ) or
+    (
       process.name in (
         "iptables", "ip6tables", "iptables-nft", "ip6tables-nft", "iptables-legacy",
         "ip6tables-legacy", "xtables-nft-multi", "xtables-legacy-multi"
       ) and
       process.args in ("-F", "--flush", "-X", "--delete-chain") and process.args_count == 2
+    ) or
+    (
+      process.name in ("xtables-nft-multi", "xtables-legacy-multi") and
+      process.args in ("iptables", "ip6tables") and
+      process.args in ("-F", "--flush", "-X", "--delete-chain") and process.args_count == 3
     ) or
     (process.name in ("iptables", "ip6tables") and process.parent.args == "force-stop")
   ) or

@@ -1,0 +1,71 @@
+[metadata]
+bypass_bbr_timing = true
+creation_date = "2026/12/04"
+integration = ["endpoint", "auditd_manager", "crowdstrike", "sentinel_one_cloud_funnel"]
+maturity = "production"
+updated_date = "2026/12/04"
+
+[rule]
+author = ["Elastic"]
+building_block_type = "default"
+description = """
+Detects the localectl utility querying the current system locale and language configuration. Adversaries may use this
+information to tailor subsequent activity to the affected system or avoid hosts in specific regions.
+"""
+from = "now-9m"
+index = [
+    "auditbeat-*",
+    "endgame-*",
+    "logs-auditd_manager.auditd-*",
+    "logs-crowdstrike.fdr*",
+    "logs-endpoint.events.process-*",
+    "logs-sentinel_one_cloud_funnel.*",
+]
+language = "eql"
+license = "Elastic License v2"
+name = "Linux System Language Discovery via Localectl"
+risk_score = 21
+rule_id = "d6a970ea-0d05-4648-811c-03fce636fe0e"
+severity = "low"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Tactic: Discovery",
+    "Data Source: Elastic Defend",
+    "Data Source: Elastic Endgame",
+    "Data Source: Auditd Manager",
+    "Data Source: Crowdstrike",
+    "Data Source: SentinelOne",
+    "Rule Type: BBR",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "linux" and
+  event.type == "start" and
+  event.action in ("exec", "exec_event", "executed", "process_started", "ProcessRollup2", "start") and
+  process.name == "localectl" and
+  process.args == "status"
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+  [rule.threat.tactic]
+  name = "Discovery"
+  id = "TA0007"
+  reference = "https://attack.mitre.org/tactics/TA0007/"
+
+  [[rule.threat.technique]]
+  name = "System Location Discovery"
+  id = "T1614"
+  reference = "https://attack.mitre.org/techniques/T1614/"
+
+    [[rule.threat.technique.subtechnique]]
+    name = "System Language Discovery"
+    id = "T1614.001"
+    reference = "https://attack.mitre.org/techniques/T1614/001/"
