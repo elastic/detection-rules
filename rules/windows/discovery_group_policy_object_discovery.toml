@@ -2,7 +2,7 @@
 creation_date = "2023/01/18"
 integration = ["windows", "endpoint", "system", "m365_defender", "sentinel_one_cloud_funnel", "crowdstrike"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/14"
 
 [rule]
 author = ["Elastic"]
@@ -103,7 +103,12 @@ type = "eql"
 
 query = '''
 process where host.os.type == "windows" and event.type == "start" and
-(process.name: "gpresult.exe" or ?process.pe.original_file_name == "gprslt.exe") and process.args: ("/z", "/v", "/r", "/x")
+(process.name: "gpresult.exe" or ?process.pe.original_file_name == "gprslt.exe") and process.args: ("/z", "/v", "/r", "/x") and
+not (
+  /* Qualys scans run gpresult from a temporary PowerShell script */
+  process.parent.name : "powershell.exe" and
+  process.parent.args : "?:\\ProgramData\\Qualys\\QualysTemp\\*.ps1"
+)
 '''
 
 
