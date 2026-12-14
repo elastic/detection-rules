@@ -1,0 +1,117 @@
+[metadata]
+creation_date = "2026/12/14"
+integration = ["azure"]
+maturity = "production"
+min_stack_comments = "ES|QL INLINE STATS is generally available in 9.3.0."
+min_stack_version = "9.3.0"
+updated_date = "2026/12/14"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies the disablement or removal of a Microsoft Entra service principal associated with a recent sign-in by an
+agent identity or blueprint. Disabling an agent can disrupt its workload. A blueprint principal change may affect
+multiple dependent agents. The audit event does not establish whether the administrator was authorized.
+"""
+false_positives = [
+    "Approved maintenance, incident containment, cascading deletions and agent retirement can trigger this rule.",
+]
+from = "now-65m"
+interval = "15m"
+language = "esql"
+license = "Elastic License v2"
+name = "Entra ID Agent Principal Disabled or Removed"
+note = """## Triage and analysis
+
+### Investigating Entra ID Agent Principal Disabled or Removed
+
+The rule links the affected directory object to a sign-in attempt in the same tenant. An unsuccessful sign-in
+after disablement can still identify the affected agent or blueprint. It does not identify the administrator.
+
+#### Possible investigation steps
+
+- Resolve `Esql.principal_id` in the tenant, including deleted objects. Check `Esql.agent_type` and determine which
+  business processes depend on the identity. For a blueprint, review the status of its children.
+- Inspect the initiating user or application and the change ticket. Check owner, sponsor and administrative
+  permissions at the time of the event. Absence from current inventory does not prove unauthorized activity.
+- Use the following query with the alert values to distinguish removal from a reversible status change, check for
+  re-enablement and identify other operations in the same request.
+
+```esql
+FROM logs-azure.auditlogs-*
+| WHERE azure.tenant_id == "<tenant>" AND `azure.auditlogs.properties.target_resources.0.id` == "<principal>"
+| KEEP @timestamp, azure.correlation_id, azure.auditlogs.operation_name, event.outcome, `azure.auditlogs.properties.target_resources.0.modified_properties.0.new_value`
+| SORT @timestamp
+```
+
+### False positive analysis
+
+- Confirm planned decommissioning and containment actions with the service owner. Scope exceptions to documented
+  automation and the affected tenant and principal. Do not exclude all sponsor activity.
+
+### Response and remediation
+
+- Preserve the audit trail and assess service impact. Coordinate recovery with the incident lead and owner before
+  restoring an identity that may have been intentionally contained. Verify expected authentication after recovery.
+"""
+references = [
+    "https://learn.microsoft.com/en-us/entra/agent-id/sign-in-audit-logs-agents",
+    "https://learn.microsoft.com/en-us/graph/api/serviceprincipal-update",
+    "https://learn.microsoft.com/en-us/graph/api/serviceprincipal-delete",
+]
+risk_score = 47
+rule_id = "59e9870a-b5fc-4add-acd1-b6f3988908a1"
+setup = """## Setup
+
+Collect Entra audit and service principal sign-in logs through the Azure integration. This rule requires both
+records within the lookback. It misses dormant principals, application-only deletions and status changes where
+AccountEnabled is not the first modified property. It does not detect agent user account changes.
+"""
+severity = "medium"
+tags = [
+    "Domain: Cloud",
+    "Domain: Identity",
+    "Data Source: Azure",
+    "Data Source: Microsoft Entra ID",
+    "Data Source: Microsoft Entra ID Audit Logs",
+    "Data Source: Microsoft Entra ID Sign-In Logs",
+    "Use Case: Threat Detection",
+    "Tactic: Impact",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Platform: Entra ID",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+from logs-azure.auditlogs-*, logs-azure.signinlogs-* metadata _id, _index, _version
+| where azure.tenant_id is not null and (
+    (data_stream.dataset == "azure.auditlogs" and event.outcome in ("success", "Success")
+      and `azure.auditlogs.properties.target_resources.0.type` == "ServicePrincipal"
+      and (azure.auditlogs.operation_name == "Remove service principal" or
+        (azure.auditlogs.operation_name == "Update service principal"
+          and `azure.auditlogs.properties.target_resources.0.modified_properties.0.display_name` == "AccountEnabled"
+          and `azure.auditlogs.properties.target_resources.0.modified_properties.0.old_value` == "[true]"
+          and `azure.auditlogs.properties.target_resources.0.modified_properties.0.new_value` == "[false]")))
+    or (data_stream.dataset == "azure.signinlogs"
+      and azure.signinlogs.properties.agent.agent_type in ("agentIdentityBlueprintPrincipal", "agenticAppInstance")))
+| eval Esql.principal_id = coalesce(`azure.auditlogs.properties.target_resources.0.id`, azure.signinlogs.properties.service_principal_id)
+| where Esql.principal_id is not null and Esql.principal_id not in ("", "00000000-0000-0000-0000-000000000000")
+| inline stats Esql.agent_type = values(azure.signinlogs.properties.agent.agent_type) by azure.tenant_id, Esql.principal_id
+| where data_stream.dataset == "azure.auditlogs" and Esql.agent_type is not null
+| keep @timestamp, _id, _index, _version, azure.tenant_id, azure.correlation_id, azure.auditlogs.operation_name,
+       azure.auditlogs.properties.initiated_by.user.id, azure.auditlogs.properties.initiated_by.app.servicePrincipalId,
+       Esql.*
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1531"
+name = "Account Access Removal"
+reference = "https://attack.mitre.org/techniques/T1531/"
+
+[rule.threat.tactic]
+id = "TA0040"
+name = "Impact"
+reference = "https://attack.mitre.org/tactics/TA0040/"
