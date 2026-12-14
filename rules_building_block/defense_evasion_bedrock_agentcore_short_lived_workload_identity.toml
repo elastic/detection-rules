@@ -2,10 +2,11 @@
 creation_date = "2026/12/03"
 integration = ["aws"]
 maturity = "production"
-updated_date = "2026/12/03"
+updated_date = "2026/12/14"
 
 [rule]
 author = ["Elastic"]
+building_block_type = "default"
 description = """
 Identifies an Amazon Bedrock AgentCore Workload Identity that was created and deleted by the same principal within a
 short window. AgentCore does not log any built-in anti-forensics warning when a Gateway, Memory, or Workload Identity
@@ -35,14 +36,16 @@ false_positives = [
     as the activity window to investigate rather than a guaranteed create-then-delete order.
     """,
 ]
-from = "now-90m"
-interval = "30m"
+from = "now-120m"
+interval = "60m"
 language = "esql"
 license = "Elastic License v2"
 name = "AWS Bedrock AgentCore Short-Lived Workload Identity"
 note = """## Triage and analysis
 
 ### Investigating AWS Bedrock AgentCore Short-Lived Workload Identity
+This is a building block rule: it does not create analyst-facing alerts on its own and is meant for correlation, hunting, and enrichment alongside other AgentCore and IAM signals for the same principal.
+
 This rule correlates a `CreateWorkloadIdentity` and a `DeleteWorkloadIdentity` call for the same `name` by the same principal, firing when the gap between the two is at or under one hour.
 AgentCore's `GetWorkloadAccessTokenForUserId` API lets a workload identity mint access tokens for any user ID with no validation of that ID, and CloudTrail never logs which user IDs were targeted (only the calling `workloadName`). A short-lived identity is therefore a useful corroborating signal: it is consistent with a workload identity minted specifically to abuse this token-issuance path and then deleted to reduce the trail, since the token-minting activity itself cannot be directly queried by target user.
 
@@ -77,6 +80,7 @@ tags = [
     "Resources: Investigation Guide",
     "Tactic: Defense Evasion",
     "Rule Type: ES|QL",
+    "Rule Type: BBR",
     "Platform: AWS",
     "Service: AWS Bedrock",
     "Mitre Atlas: AML.T0012",
@@ -115,6 +119,11 @@ FROM logs-aws.cloudtrail-*
     data_stream.namespace,
     Esql.*
 '''
+
+[rule.alert_suppression]
+group_by = ["aws.cloudtrail.user_identity.arn", "Esql.workload_identity_name"]
+duration = { value = 2, unit = "h" }
+missing_fields_strategy = "doNotSuppress"
 
 
 [[rule.threat]]
