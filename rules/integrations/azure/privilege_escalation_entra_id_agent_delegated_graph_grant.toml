@@ -1,0 +1,126 @@
+[metadata]
+creation_date = "2026/12/14"
+integration = ["azure"]
+maturity = "production"
+min_stack_comments = "ES|QL INLINE STATS is generally available in 9.3.0."
+min_stack_version = "9.3.0"
+updated_date = "2026/12/14"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies a new delegated Microsoft Graph grant with sensitive mail, file, site or messaging scopes to an
+Entra agent identity or blueprint principal. Unexpected consent may let a workload read or modify organizational
+data on behalf of a signed-in user. The grant does not demonstrate resource access or inheritance by child agents.
+"""
+false_positives = [
+    "Approved productivity agents may receive delegated mail, chat and document access during onboarding.",
+]
+from = "now-65m"
+interval = "15m"
+language = "esql"
+license = "Elastic License v2"
+name = "Entra ID Sensitive Delegated Graph Grant to Agent Principal"
+note = """## Triage and analysis
+
+### Investigating Entra ID Sensitive Delegated Graph Grant to Agent Principal
+
+Target zero is the resource API. Target one is the client receiving the delegated grant. A sign-in in the same
+tenant identifies the client as an agent or blueprint. It need not use the granted permission.
+
+#### Possible investigation steps
+
+- Review `Esql.scopes` against the approved integration requirements. Mail and chat scopes may expose private
+  communications or permit sending messages. File and site scopes may expose documents accessible to the user.
+- Check `Esql.consent_type` and the original grant. AllPrincipals indicates tenant-wide consent, not app-only
+  access. For a user-specific grant, identify the consenting user and effective permissions.
+- Check the initiator and publisher. Substitute the alert values to review sibling grants and consent records.
+  One request can include unrelated APIs. Compare the resource and recipient for each grant separately.
+
+```esql
+FROM logs-azure.auditlogs-*
+| WHERE azure.tenant_id == "<tenant>" AND azure.correlation_id == "<correlation>"
+| KEEP @timestamp, azure.auditlogs.operation_name, `azure.auditlogs.properties.target_resources.0.id`, `azure.auditlogs.properties.target_resources.1.id`
+```
+
+- Review Graph activity for successful requests by the client. For a blueprint, obtain the inheritance configuration
+  and verify each affected identity before attributing access to a child.
+
+### False positive analysis
+
+- Confirm onboarding or a feature rollout with the workload owner. Limit exceptions to the approved tenant,
+  client, resource and scope set. Do not exclude all administrator consent.
+
+### Response and remediation
+
+- Preserve the grant, consent records and subsequent access logs. Coordinate revocation of unapproved consent
+  with the identity team and investigate affected mailboxes, conversations and documents.
+"""
+references = [
+    "https://learn.microsoft.com/en-us/graph/permissions-reference",
+    "https://learn.microsoft.com/en-us/graph/api/resources/oauth2permissiongrant",
+    "https://learn.microsoft.com/en-us/entra/agent-id/sign-in-audit-logs-agents",
+    "https://learn.microsoft.com/en-us/security/operations/incident-response-playbook-app-consent",
+]
+risk_score = 47
+rule_id = "08a1c039-e65e-4b3f-99df-ea4b049cb6f2"
+setup = """## Setup
+
+Collect Microsoft Entra audit and service principal sign-in logs through the Azure integration. Requires the
+grant and a typed sign-in within the lookback. Preserve event.original with compact additionalDetails key/value
+pairs. Missing, differently serialized or reordered audit properties can prevent correlation.
+Updates to existing grants, application roles and inherited permissions are outside this rule.
+"""
+severity = "medium"
+tags = [
+    "Domain: Cloud",
+    "Domain: Identity",
+    "Data Source: Azure",
+    "Data Source: Microsoft Entra ID",
+    "Data Source: Microsoft Entra ID Audit Logs",
+    "Data Source: Microsoft Entra ID Sign-In Logs",
+    "Use Case: Threat Detection",
+    "Tactic: Privilege Escalation",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Platform: Entra ID",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+from logs-azure.auditlogs-*, logs-azure.signinlogs-* metadata _id, _index, _version
+| where azure.tenant_id is not null and (
+    (data_stream.dataset == "azure.auditlogs" and event.outcome in ("success", "Success")
+      and azure.auditlogs.operation_name == "Add delegated permission grant"
+      and `azure.auditlogs.properties.target_resources.0.modified_properties.0.display_name` == "DelegatedPermissionGrant.Scope"
+      and contains(event.original, "\"key\":\"AppId\",\"value\":\"00000003-0000-0000-c000-000000000000\""))
+    or (data_stream.dataset == "azure.signinlogs"
+      and azure.signinlogs.properties.agent.agent_type in ("agentIdentityBlueprintPrincipal", "agenticAppInstance")))
+| eval Esql.recipient_id = coalesce(`azure.auditlogs.properties.target_resources.1.id`, azure.signinlogs.properties.service_principal_id),
+       Esql.scopes = trim(replace(`azure.auditlogs.properties.target_resources.0.modified_properties.0.new_value`, "\"", "")),
+       Esql.consent_type = case(`azure.auditlogs.properties.target_resources.0.modified_properties.1.display_name` == "DelegatedPermissionGrant.ConsentType",
+         `azure.auditlogs.properties.target_resources.0.modified_properties.1.new_value`)
+| where Esql.recipient_id is not null
+| inline stats Esql.agent_type = values(azure.signinlogs.properties.agent.agent_type) by azure.tenant_id, Esql.recipient_id
+| where data_stream.dataset == "azure.auditlogs" and Esql.agent_type is not null
+  and concat(" ", to_lower(Esql.scopes), " ") rlike """.* (mail\.(read|readwrite|send)(\.shared)?|files\.(read|readwrite)\.all|sites\.(read|readwrite)\.all|chat\.(read|readwrite)|channelmessage\.(read\.all|send)) .*"""
+| keep @timestamp, _id, _index, _version, azure.tenant_id, azure.correlation_id, azure.auditlogs.operation_name,
+       azure.auditlogs.properties.initiated_by.user.id, azure.auditlogs.properties.initiated_by.app.servicePrincipalId,
+       Esql.*
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+[[rule.threat.technique.subtechnique]]
+id = "T1098.003"
+name = "Additional Cloud Roles"
+reference = "https://attack.mitre.org/techniques/T1098/003/"
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
