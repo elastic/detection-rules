@@ -1,0 +1,163 @@
+[metadata]
+creation_date = "2026/12/14"
+integration = ["azure"]
+maturity = "production"
+updated_date = "2026/12/14"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies Microsoft Entra agent blueprints from an external publisher that were installed through consent but did
+not authenticate during the following two hours. Consent creates a tenant-local blueprint principal with the
+approved permissions and the ability to create agent identities. An unused installation can be pre-positioned access
+from a consent phishing lure or an abandoned vendor onboarding that leaves an unreviewed integration in the tenant.
+"""
+false_positives = [
+    """
+    Approved vendor agents that are consented before their configuration is complete can match this rule. Confirm
+    the consent with the administrator and record the expected publisher and blueprint.
+    """,
+]
+from = "now-185m"
+interval = "60m"
+language = "esql"
+license = "Elastic License v2"
+name = "Entra ID External Agent Blueprint Consented Without Subsequent Use"
+note = """## Triage and analysis
+
+### Investigating Entra ID External Agent Blueprint Consented Without Subsequent Use
+
+The consent audit that creates the tenant-local principal records the publisher tenant. The consenting
+administrator's interactive sign-in to the same application is typed as an agent blueprint, which separates agent
+blueprints from ordinary multitenant applications. The rule reports installations two to three hours old with no
+successful sign-in by the blueprint principal or any of its agent identities. Absence of use within the window does
+not establish that the blueprint will remain unused.
+
+#### Possible investigation steps
+
+- Compare `Esql.publisher_id` with approved publishers, and confirm with the administrator in `Esql.consented_by`
+  that the consent was intended. Ownership outside the tenant includes legitimate vendors.
+- Review the permissions granted in the consent audit and any application role assignments to the blueprint
+  principal. Delegated grants for all users and application roles define what agent identities can inherit.
+- Investigate how the administrator reached the consent prompt, for example email, chat or web activity shortly
+  before `Esql.installed_at`.
+- Use the following query with the alert values to monitor later blueprint and agent identity activity.
+
+```esql
+FROM logs-azure.signinlogs-*
+| WHERE azure.tenant_id == "<tenant>" AND (azure.signinlogs.properties.app_id == "<blueprint_app_id>"
+  OR azure.signinlogs.properties.agent.parent_app_id == "<blueprint_app_id>")
+| KEEP @timestamp, azure.signinlogs.category, azure.signinlogs.properties.app_id,
+  azure.signinlogs.properties.agent.agent_type, azure.signinlogs.properties.resource_display_name, event.outcome
+| SORT @timestamp
+```
+
+### False positive analysis
+
+- Vendor onboarding can separate consent from configuration by hours or days. Create exceptions for approved
+  publisher and blueprint combinations in the affected tenant, not for a display name or a publisher alone.
+
+### Response and remediation
+
+- If the consent was not authorized, disable or delete the blueprint principal in the tenant, review delegated
+  grants and application role assignments for the principal, and investigate the consenting administrator's session.
+"""
+references = [
+    "https://www.proofpoint.com/us/blog/threat-insight/BluePhishing-Initial-Access-via-Third-Party-Agent-Blueprint-Consent",
+    "https://learn.microsoft.com/en-us/entra/agent-id/identity-platform/agent-blueprint",
+    "https://learn.microsoft.com/en-us/entra/agent-id/sign-in-audit-logs-agents",
+]
+risk_score = 47
+rule_id = "f5f25e96-948e-4755-a7c3-85682489fa40"
+setup = """## Setup
+
+Collect Microsoft Entra audit logs and interactive, non-interactive and service principal sign-in logs through the
+Azure integration. Preserve `event.original` for audit events. The rule expects compact key/value pairs in
+`additionalDetails`. Consents granted without an interactive sign-in to the blueprint, for example through Microsoft
+Graph, are not typed as agent blueprints and do not match.
+"""
+severity = "medium"
+tags = [
+    "Domain: Cloud",
+    "Domain: Identity",
+    "Data Source: Azure",
+    "Data Source: Microsoft Entra ID",
+    "Data Source: Microsoft Entra ID Audit Logs",
+    "Data Source: Microsoft Entra ID Sign-In Logs",
+    "Use Case: Threat Detection",
+    "Tactic: Initial Access",
+    "Tactic: Persistence",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Platform: Entra ID",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+from logs-azure.auditlogs-*, logs-azure.signinlogs-* metadata _id, _version, _index
+| where azure.tenant_id is not null
+| eval Esql.is_consent = data_stream.dataset == "azure.auditlogs" and azure.auditlogs.operation_name == "Consent to application"
+      and event.outcome in ("success", "Success"),
+    Esql.is_typed = data_stream.dataset == "azure.signinlogs"
+      and azure.signinlogs.properties.agent.agent_type in ("agenticApp", "agentIdentityBlueprintPrincipal")
+      and azure.signinlogs.category in ("SignInLogs", "NonInteractiveUserSignInLogs"),
+    Esql.is_used = data_stream.dataset == "azure.signinlogs" and azure.signinlogs.category == "ServicePrincipalSignInLogs"
+      and event.outcome in ("success", "Success")
+      and azure.signinlogs.properties.agent.agent_type in ("agentIdentityBlueprintPrincipal", "agenticAppInstance")
+| where Esql.is_consent or Esql.is_typed or Esql.is_used
+| eval raw = case(Esql.is_consent, event.original)
+// Keep keys paired with their own values rather than indexing the unordered additional_details.value array.
+| dissect raw """%{}"additionalDetails":[%{details}]%{}"""
+| dissect details """%{}"key":"AppId","value":"%{consent_app}"%{}"""
+| dissect details """%{}"key":"AppOwnerOrganizationId","value":"%{consent_owner}"%{}"""
+| dissect details """%{}"key":"ServicePrincipalProvisioningType","value":"%{provisioning}"%{}"""
+| eval Esql.is_install = Esql.is_consent and provisioning == "Consent",
+    blueprint = case(Esql.is_consent, consent_app,
+      Esql.is_used and azure.signinlogs.properties.agent.agent_type == "agenticAppInstance", azure.signinlogs.properties.agent.parent_app_id,
+      azure.signinlogs.properties.app_id)
+| where blueprint is not null
+| stats Esql.installed_at = min(@timestamp) where Esql.is_install,
+    Esql.audit_publisher_id = values(consent_owner) where Esql.is_install,
+    Esql.sign_in_publisher_id = values(azure.signinlogs.properties.app_owner_tenant_id) where Esql.is_typed,
+    Esql.consented_by = values(azure.auditlogs.properties.initiated_by.user.userPrincipalName) where Esql.is_install,
+    Esql.blueprint_name = values(azure.signinlogs.properties.app_display_name) where Esql.is_typed,
+    Esql.typed_sign_in_count = count(*) where Esql.is_typed,
+    Esql.use_count = count(*) where Esql.is_used
+  by azure.tenant_id, Esql.blueprint_app_id = blueprint
+| eval Esql.publisher_id = coalesce(mv_first(Esql.audit_publisher_id), mv_first(Esql.sign_in_publisher_id))
+| where Esql.installed_at is not null and Esql.typed_sign_in_count > 0 and Esql.use_count == 0
+    and Esql.publisher_id is not null and Esql.publisher_id != azure.tenant_id
+    and Esql.installed_at <= now() - 2 hours and Esql.installed_at > now() - 3 hours
+| keep azure.tenant_id, Esql.*
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1078"
+name = "Valid Accounts"
+reference = "https://attack.mitre.org/techniques/T1078/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1078.004"
+name = "Cloud Accounts"
+reference = "https://attack.mitre.org/techniques/T1078/004/"
+
+[rule.threat.tactic]
+id = "TA0001"
+name = "Initial Access"
+reference = "https://attack.mitre.org/tactics/TA0001/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
