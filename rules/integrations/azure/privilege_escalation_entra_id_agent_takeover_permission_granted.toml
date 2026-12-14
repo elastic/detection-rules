@@ -2,13 +2,13 @@
 creation_date = "2026/11/25"
 integration = ["azure"]
 maturity = "production"
-updated_date = "2026/12/09"
+updated_date = "2026/12/14"
 
 [rule]
 author = ["Elastic"]
 description = """
-Identifies a service principal receiving a Microsoft Graph application permission to manage agent identity blueprints
-or to write or delete user authentication methods. An actor with grant authority could assign one of these permissions
+Identifies a service principal receiving a Microsoft Graph application permission to manage agent identity blueprint
+credentials or authentication properties, or to write or delete user authentication methods. An actor with grant authority could assign one of these permissions
 to an application they control. The assignment changes what the recipient can do; it is not evidence that a blueprint
 credential or a user's authentication method has changed.
 """
@@ -35,8 +35,12 @@ from user authentication-method management. A custom API can publish the same ro
 
 - **Blueprint credentials:** Microsoft documents `AgentIdentityBlueprint.AddRemoveCreds.All` for credential updates
   and `AgentIdentityBlueprint.ReadWrite.All` as the broader alternative. Datadog Security Labs identifies both as
-  blueprint takeover risks. Branding-only, read-only and parent-scoped provisioning permissions do not convey that
-  same capability.
+  blueprint takeover risks. `AgentIdentityBlueprint.UpdateAuthProperties.All` can change blueprint redirect and
+  identifier URIs, which can redirect authorization codes for every agent created from the blueprint. Branding-only,
+  read-only and parent-scoped provisioning permissions do not convey that same capability. Tenant-wide
+  `Create.All`, `EnableDisable.All` and `DeleteRestore.All` permissions for agents, blueprints and blueprint principals
+  allow disruption or new agents, not control of an existing blueprint's credentials or sign-in flow, and are
+  not matched.
 - **User authentication methods:** Tenant-wide `UserAuthenticationMethod.ReadWrite.All` and method-specific
   `UserAuthMethod-*.ReadWrite.All` can change users' methods without a signed-in user. Check the exact method:
   phone and Temporary Access Pass grants are not interchangeable. The corresponding `Delete.All` roles are also
@@ -130,6 +134,7 @@ from logs-azure.auditlogs-* metadata _id, _version, _index
   ), "\"", "")
 | eval Esql.permission_family = case(
     Esql.app_role_value in ("AgentIdentityBlueprint.AddRemoveCreds.All", "AgentIdentityBlueprint.ReadWrite.All"), "blueprint management",
+    Esql.app_role_value == "AgentIdentityBlueprint.UpdateAuthProperties.All", "blueprint authentication properties",
     Esql.app_role_value in ("UserAuthenticationMethod.ReadWrite.All", "UserAuthenticationMethod.Delete.All")
       or Esql.app_role_value like "UserAuthMethod-*.ReadWrite.All"
       or Esql.app_role_value like "UserAuthMethod-*.Delete.All", "user authentication methods",
