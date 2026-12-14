@@ -2,16 +2,16 @@
 creation_date = "2026/11/25"
 integration = ["azure"]
 maturity = "production"
-updated_date = "2026/12/08"
+min_stack_comments = "ES|QL INLINE STATS is generally available in 9.3.0."
+min_stack_version = "9.3.0"
+updated_date = "2026/12/14"
 
 [rule]
 author = ["Elastic"]
 description = """
 Identifies alerts from three or more distinct detection rules on sign-ins for the same Microsoft Entra agent or
-blueprint application in one tenant. Multiple
-distinct detections converging on one agent or blueprint identity is a stronger indicator of blueprint credential abuse,
-a consented third-party blueprint being operated by an attacker ("BluePhishing"), or agent identity takeover than any
-single alert, and helps analysts prioritize triage.
+blueprint application in one tenant. Several rules can alert on the same sign-in during normal onboarding. Compare
+the number of source sign-ins with the rule count before investigating possible credential or consent abuse.
 """
 false_positives = [
     """
@@ -30,7 +30,8 @@ note = """## Triage and analysis
 ### Investigating Entra ID Multiple Alerts for a Single Agent or Blueprint Identity
 
 This rule groups alerts by tenant and application ID across its 70-minute search window. Repeated alerts from a
-single detection rule count once toward the threshold. Only alerts carrying an explicit agent or blueprint type qualify.
+single detection rule count once toward the threshold. The original sign-in supplies the tenant, application and agent
+type. `Esql.signin_count` counts the underlying sign-ins, not the number of independent malicious actions.
 
 #### Possible investigation steps
 
@@ -49,9 +50,8 @@ single detection rule count once toward the threshold. Only alerts carrying an e
 
 ### Response and remediation
 
-- If the convergence is unexpected, treat as a probable blueprint credential or consent incident: rotate blueprint
-  credentials, review and remove unapproved third-party consent, and review all agent identities and their inherited
-  permissions.
+- If the owner confirms unauthorized access, revoke the affected credentials or consent and review the blueprint's
+  children and their effective permissions.
 """
 references = [
     "https://www.proofpoint.com/us/blog/threat-insight/BluePhishing-Initial-Access-via-Third-Party-Agent-Blueprint-Consent",
@@ -63,9 +63,9 @@ risk_score = 73
 rule_id = "c9f4e8a2-1b73-4d6e-8c05-2a9f7e3b1d64"
 setup = """## Setup
 
-This rule is a higher-order rule that correlates alerts produced by the Entra agent identity sign-in detection rules.
-Those base rules must be enabled and writing alerts to the `.alerts-security.*` indices, and they must carry the
-`azure.signinlogs.properties.agent.agent_type` field (sign-in based New Terms rules copy the source event into the alert).
+Enable sign-in detections and grant the rule read access to both the security alerts and the original Azure sign-in
+logs. Each contributing alert must reference a single source event by index and document ID. Both records must be
+available in the search window. Alerts without a matching raw event or with multiple ancestors are excluded.
 """
 severity = "high"
 tags = [
@@ -87,20 +87,34 @@ type = "esql"
 
 query = '''
 from .alerts-security.*, logs-azure.signinlogs-* metadata _id, _version, _index
-| where event.kind == "signal"
+| eval is_alert = event.kind == "signal"
+| where (is_alert and kibana.alert.rule.rule_id is not null and kibana.alert.ancestors.type == "event"
+    and mv_count(kibana.alert.ancestors.id) == 1 and mv_count(kibana.alert.ancestors.index) == 1
+    and kibana.alert.ancestors.index like "*logs-azure.signinlogs-*")
+  or (event.kind == "event" and data_stream.dataset == "azure.signinlogs"
     and azure.signinlogs.properties.agent.agent_type in ("agentIdentityBlueprintPrincipal", "agenticApp", "agenticAppInstance")
-    and azure.tenant_id is not null and azure.signinlogs.properties.app_id is not null
-    and kibana.alert.rule.rule_id is not null
+    and azure.tenant_id is not null and azure.signinlogs.properties.app_id is not null)
+// Copied Azure fields can be unmapped on alerts. Resolve identity only from the exact source document.
+| eval src_index = case(is_alert, kibana.alert.ancestors.index, _index),
+       src_id = case(is_alert, kibana.alert.ancestors.id, _id)
+| inline stats tenant = values(azure.tenant_id) where not is_alert,
+    application = values(azure.signinlogs.properties.app_id) where not is_alert,
+    agent_type = values(azure.signinlogs.properties.agent.agent_type) where not is_alert,
+    ips = values(source.ip) where not is_alert
+  by src_index, src_id
+| where is_alert and mv_count(tenant) == 1 and mv_count(application) == 1
 | stats
     Esql.alert_count = count(*),
+    Esql.signin_count = count_distinct(concat(src_index, ":", src_id)),
     Esql.kibana_alert_rule_rule_id_count_distinct = count_distinct(kibana.alert.rule.rule_id),
     Esql.rule_names = values(kibana.alert.rule.name),
-    Esql.agent_types = values(azure.signinlogs.properties.agent.agent_type),
-    Esql.source_ips = values(source.ip),
+    Esql.agent_types = values(agent_type),
+    Esql.source_ips = values(ips),
     Esql.first_seen = min(@timestamp),
     Esql.last_seen = max(@timestamp)
-  by azure.tenant_id, azure.signinlogs.properties.app_id
+  by tenant, application
 | where Esql.kibana_alert_rule_rule_id_count_distinct >= 3
+| rename tenant as azure.tenant_id, application as azure.signinlogs.properties.app_id
 | keep azure.tenant_id, azure.signinlogs.properties.app_id, Esql.*
 '''
 
