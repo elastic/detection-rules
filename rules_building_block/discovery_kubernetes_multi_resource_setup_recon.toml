@@ -23,37 +23,6 @@ interval = "5m"
 language = "esql"
 license = "Elastic License v2"
 name = "Kubernetes Multi-Resource Discovery"
-note = """## Triage and analysis
-
-### Investigating Kubernetes Multi-Resource Discovery
-
-The rule groups Kubernetes audit `get`/`list` events on namespaces, pods, roles, and clusterroles into one-minute windows 
-per `user.name`, `source.ip`, `user_agent.original`, and flags windows where three or more distinct resource types appear. 
-That combination is consistent with someone sketching cluster layout and privilege structure rather than touching a single 
-resource type. **Allowed and denied** authorizations are both included: failures still signal probing and validate which 
-object types the caller attempted to reach.
-
-### Possible investigation steps
-
-- Pivot on `Esql.time_interval` and the same identity or IP in raw audit logs to see ordering (e.g. namespaces first,
-  then roles, then pods) and whether calls succeeded.
-- Review `Esql.decisions` and namespaces touched; correlate with RBAC for that identity to see if scope matches a
-  known job or breaks least-privilege expectations.
-- Hunt for follow-on activity: secret/configmap reads, rolebinding changes, pod exec, anonymous or unusual user agents.
-- Baseline automation: CI, GitOps, and some monitoring agents can read several resource types during sync; exclude
-  known service accounts or source networks if noisy.
-
-### False positive analysis
-
-- Platform operators or runbooks that reconcile RBAC and workload state may legitimately span these resource types in
-  a short window; tune by user, IP allowlist, or user agent when documented.
-- Some installers briefly query namespaces, pods, and roles during upgrades—correlate with change windows.
-
-### Response and remediation
-
-- If malicious, revoke or rotate the implicated credentials, review and tighten RBAC, and inspect for data access or
-  persistence established after the burst.
-"""
 references = [
     "https://attack.mitre.org/techniques/T1613/",
     "https://microsoft.github.io/Threat-Matrix-for-Kubernetes/",
@@ -66,7 +35,6 @@ tags = [
     "Domain: Kubernetes",
     "Use Case: Threat Detection",
     "Tactic: Discovery",
-    "Resources: Investigation Guide",
     "Noise: High",
     "Performance: Fast",
     "Profile: Aggressive",
