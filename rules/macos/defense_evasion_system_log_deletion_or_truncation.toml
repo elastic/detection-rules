@@ -2,25 +2,25 @@
 creation_date = "2026/11/10"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/11/10"
+updated_date = "2026/12/14"
 
 [rule]
 author = ["Elastic"]
 description = """
-Identifies when user on a macOS host deletes, securely erases, or truncates system, audit, or unified log
-data with the log, rm, srm, shred, unlink, truncate, or dd utilities. Adversaries clear these logs to remove evidence
-of their activity and hinder forensic investigation. Log rotation and cleanup are normally performed by newsyslog and
-periodic maintenance, which are excluded. The New Terms rule type alerts once per user and host, so a recurring
-cleanup by the same account does not alert again during the history window.
+Identifies when a user on a macOS host deletes, securely erases or truncates system, audit or unified log
+data with the log, rm, srm, shred, unlink, truncate or dd utilities. Adversaries clear these logs to remove evidence
+of their activity and hinder forensic investigation. Built-in rotation by newsyslog, logd and auditd does not launch these
+utilities, so it does not match. Activity whose effective parent is a common MDM agent, Elastic Agent or Elastic Defend
+is excluded, including cleanup scripts those agents run through a shell. Alerts are suppressed per user and host for one
+hour, so a burst of deletions produces a single alert while a later, separate wipe still alerts.
 """
 false_positives = [
-    "Administrators and support staff occasionally clear logs while troubleshooting disk usage. The same user on the same host alerts only once within the history window.",
+    "Administrators and support staff occasionally clear logs while troubleshooting disk usage. Repeated activity by the same user on the same host within one hour is grouped into a single alert.",
     "Third-party log shippers or cleanup utilities that prune /var/log with rm, truncate, or shred. Exclude a verified utility by its full process.parent.executable path.",
-    "MDM cleanup scripts other than Jamf. Exclude the agent by its full parent executable path after confirmation.",
+    "Cleanup scripts run by MDM agents. Jamf, Kandji, Iru, Mosyle, Intune, Addigy and FileWave agents are excluded by process.Ext.effective_parent.executable. Exclude other management agents by their full effective parent executable path after confirmation.",
 ]
 from = "now-9m"
-index = ["logs-endpoint.events.process-*"]
-language = "kuery"
+language = "esql"
 license = "Elastic License v2"
 name = "macOS System Log Deletion or Truncation"
 note = """## Triage and analysis
@@ -30,22 +30,22 @@ note = """## Triage and analysis
 
 ### Investigating macOS System Log Deletion or Truncation
 
-macOS records system activity in the unified log (`/private/var/db/diagnostics`, `/private/var/db/uuidtext`), in legacy text logs under `/private/var/log` and in BSM audit trails under `/private/var/audit`. Apple daemons rotate and prune these locations automatically, so a user-space process erasing them with `log erase`, `rm`, `srm`, `shred`, `unlink`, `truncate` or `dd` is rarely legitimate and is a common anti-forensics step after an intrusion.
+macOS records system activity in the unified log (`/private/var/db/diagnostics`, `/private/var/db/uuidtext`), in legacy text logs under `/private/var/log` and in BSM audit trails under `/private/var/audit`. Apple daemons rotate and prune these locations automatically, so a user-space process erasing them with `log erase`, `rm`, `srm`, `shred`, `unlink`, `truncate` or `dd` is rarely legitimate and is a common anti-forensics step after an intrusion. `log erase --ttl`, which only drops expired entries, is excluded. Path matching is case-insensitive because APFS volumes are case-insensitive by default, so `/VAR/LOG` resolves to the same files as `/var/log`.
 
-This rule alerts the first time a given `user.name` performs that action on a `host.id` within 14 days. A later wipe by the same account on the same host is suppressed until the pair ages out of the history window. Activity that runs as root, including `sudo`, collapses to that one account.
+Alerts are suppressed per `host.id` and `user.name` for one hour, so a script or loop that deletes many files produces one alert with a suppressed-alert count rather than one alert per process. A separate wipe on the same host after the suppression window alerts again.
 
 ### Possible investigation steps
 
 - Review `process.command_line` to identify which log store was targeted and whether the whole directory or a single file was removed.
-- Inspect `process.parent.executable` and the process tree to determine whether the action came from an interactive shell, a script, `osascript ... with administrator privileges` or a remote session.
+- Inspect `process.parent.executable` and the process tree to determine whether the action came from an interactive shell, a script, `osascript ... with administrator privileges` or a remote session. `process.Ext.effective_parent.executable` shows the application or agent that started the chain when the direct parent is a shell.
 - Identify the time window the cleared logs would have covered and pivot on other telemetry (Elastic Defend process, file and network events) for that window, since the local logs can no longer be relied on.
 - Look for preceding privilege escalation and for other defense evasion on the same host, such as shell history tampering, security software unloads or quarantine attribute removal.
 
 ### False positive analysis
 
-- Administrators and support staff occasionally clear logs while troubleshooting disk usage. Confirm with the user or a change ticket and close as benign rather than excluding the shell. The same user on the same host will not alert again for 14 days.
+- Administrators and support staff occasionally clear logs while troubleshooting disk usage. Confirm with the user or a change ticket and close as benign rather than excluding the shell.
 - Third-party log shippers or cleanup utilities that prune `/var/log` with `rm`, `truncate`, or `shred` can match. Exclude them by full `process.parent.executable` path once verified.
-- MDM agents running cleanup scripts are excluded for Jamf; add other management agents by full executable path.
+- Jamf, Kandji, Iru, Mosyle, Intune, Addigy and FileWave agents, Elastic Agent and Elastic Defend are excluded when they are the effective parent, which also covers cleanup scripts they run through a shell. As a result, a wipe pushed through a compromised MDM console is not detected by this rule; review MDM audit logs separately.
 
 ### Response and remediation
 
@@ -92,33 +92,73 @@ tags = [
     "Tactic: Defense Evasion",
     "Data Source: Elastic Defend",
     "Resources: Investigation Guide",
-    "Rule Type: New Terms",
+    "Rule Type: ES|QL",
     "Platform: macOS",
 ]
 timestamp_override = "event.ingested"
-type = "new_terms"
+type = "esql"
 
 query = '''
-event.category:process and host.os.type:macos and event.type:start and event.action:exec and
-user.name:* and host.id:* and
-(
-  (process.name:log and process.args:erase) or
-  (
-    process.name:(rm or srm or shred or gshred or unlink or truncate or gtruncate) and
-    process.args:(
-      /var/log or /var/log/* or /private/var/log or /private/var/log/* or
-      /var/audit or /var/audit/* or /private/var/audit or /private/var/audit/* or
-      /var/db/diagnostics or /var/db/diagnostics/* or /private/var/db/diagnostics or /private/var/db/diagnostics/* or
-      /var/db/uuidtext or /var/db/uuidtext/* or /private/var/db/uuidtext or /private/var/db/uuidtext/*
+FROM logs-endpoint.events.process-* METADATA _id, _index, _version
+| WHERE host.os.type == "macos"
+    AND event.type == "start"
+    AND event.action == "exec"
+    AND process.name IN ("log", "rm", "srm", "shred", "gshred", "unlink", "truncate", "gtruncate", "dd", "gdd")
+// lowercase because APFS is case-insensitive by default; collapse "//" and "/./" so path tricks still match
+| EVAL Esql.command_line_normalized = REPLACE(TO_LOWER(process.command_line), "/+([.]/+)*", "/")
+| WHERE (
+      process.name == "log" AND
+      Esql.command_line_normalized RLIKE "[^ ]+ erase( .*)?" AND
+      NOT Esql.command_line_normalized RLIKE ".* (--ttl|-h|--help)( .*)?"
+    ) OR (
+      process.name IN ("rm", "srm", "shred", "gshred", "unlink", "truncate", "gtruncate") AND
+      Esql.command_line_normalized RLIKE ".* (/private)?/var/(log|audit|db/diagnostics|db/uuidtext)([/ ].*)?"
+    ) OR (
+      process.name IN ("dd", "gdd") AND
+      Esql.command_line_normalized RLIKE ".* of=(/private)?/var/(log|audit|db/diagnostics|db/uuidtext)/.*"
     )
-  ) or
-  (process.name:(dd or gdd) and process.args:(of=/var/log/* or of=/private/var/log/*))
-) and
-not process.parent.executable:(
-  /usr/sbin/periodic or /usr/libexec/periodic-wrapper or /usr/sbin/newsyslog or
-  /usr/local/jamf/bin/jamf or /Library/Elastic/*
-)
+| WHERE process.Ext.effective_parent.executable IS NULL OR NOT (
+      process.Ext.effective_parent.executable IN (
+        "/usr/local/jamf/bin/jamf",
+        "/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfDaemon.app/Contents/MacOS/JamfDaemon",
+        "/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfManagementService.app/Contents/MacOS/JamfManagementService",
+        "/Library/Kandji/Kandji Agent.app/Contents/Helpers/Kandji Library Manager.app/Contents/MacOS/kandji-library-manager",
+        "/Library/Iru/Iru Agent.app/Contents/Helpers/Iru Library Manager.app/Contents/MacOS/kandji-library-manager",
+        "/Library/Application Support/Mosyle/MosyleMDM.app/Contents/MacOS/MosyleMDM",
+        "/Library/Intune/Microsoft Intune Agent.app/Contents/MacOS/IntuneMdmDaemon",
+        "/Library/Addigy/go-agent",
+        "/Library/Addigy/auditor",
+        "/usr/local/sbin/FileWave.app/Contents/MacOS/fwcld",
+        "/Library/Elastic/Endpoint/elastic-endpoint.app/Contents/MacOS/elastic-endpoint"
+      ) OR
+      process.Ext.effective_parent.executable LIKE "/Library/Elastic/Agent/data/elastic-agent-*/elastic-agent.app/Contents/MacOS/elastic-agent"
+    )
+| KEEP _id, _version, _index,
+    @timestamp,
+    data_stream.namespace,
+    host.name,
+    host.id,
+    user.id,
+    user.name,
+    process.entity_id,
+    process.pid,
+    process.name,
+    process.executable,
+    process.args,
+    process.command_line,
+    process.parent.name,
+    process.parent.executable,
+    process.parent.command_line,
+    process.Ext.effective_parent.executable
 '''
+
+[rule.alert_suppression]
+group_by = ["host.id", "user.name"]
+missing_fields_strategy = "suppress"
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1
 
 [rule.investigation_fields]
 field_names = [
@@ -130,6 +170,7 @@ field_names = [
     "process.command_line",
     "process.parent.executable",
     "process.parent.command_line",
+    "process.Ext.effective_parent.executable",
 ]
 
 [[rule.threat]]
@@ -154,10 +195,3 @@ reference = "https://attack.mitre.org/techniques/T1070/004/"
 id = "TA0005"
 name = "Defense Evasion"
 reference = "https://attack.mitre.org/tactics/TA0005/"
-
-[rule.new_terms]
-field = "new_terms_fields"
-value = ["host.id", "user.name","process.name"]
-[[rule.new_terms.history_window_start]]
-field = "history_window_start"
-value = "now-14d"
