@@ -9,9 +9,9 @@ updated_date = "2026/12/14"
 [rule]
 author = ["Elastic"]
 description = """
-Identifies an owner added to an application or service principal associated with a recently authenticated
-Microsoft Entra agent identity or blueprint. An unexpected owner may retain management access after the original
-administrator leaves. The sign-in identifies the workload, not the actor who added the owner.
+Identifies an owner added to an application or service principal associated with a Microsoft Entra agent identity
+or blueprint. An unexpected owner may retain management access after the original administrator leaves.
+Sign-ins or Microsoft Graph activity identify the workload, not the actor who added the owner.
 """
 false_positives = [
     "Initial owner assignment, approved ownership transfers and automated provisioning can match this rule.",
@@ -27,6 +27,8 @@ note = """## Triage and analysis
 
 The new owner is target zero. Target one is the managed object. The application client ID in the modified
 properties connects an application to its sign-in. A service principal instead uses its tenant-local object ID.
+An agent-specific Microsoft Graph owner request can identify a principal that has not signed in. Use the audit
+to confirm the actor and the assignment; the Graph and audit correlation IDs may differ.
 
 #### Possible investigation steps
 
@@ -57,6 +59,7 @@ FROM logs-azure.auditlogs-*
 """
 references = [
     "https://learn.microsoft.com/en-us/entra/agent-id/sign-in-audit-logs-agents",
+    "https://learn.microsoft.com/en-us/graph/microsoft-graph-activity-logs-overview",
     "https://learn.microsoft.com/en-us/graph/api/application-post-owners",
     "https://learn.microsoft.com/en-us/graph/api/serviceprincipal-post-owners",
 ]
@@ -64,8 +67,9 @@ risk_score = 47
 rule_id = "b674380d-f512-42c8-b0e8-f84dc8265af6"
 setup = """## Setup
 
-Collect Entra audit logs and service principal sign-ins through the Azure integration. Both records must arrive
-within the lookback. Inactive workloads, missing client IDs and changes to property order can prevent a match.
+Collect Entra audit logs, service principal sign-ins and Microsoft Graph activity through the Azure integration.
+An audit and at least one source of identity evidence must arrive within the lookback. Missing client IDs,
+untyped Graph routes and changes to property order can prevent a match.
 Generic ownership alerts may cover the same audit record without agent context.
 """
 severity = "medium"
@@ -76,6 +80,7 @@ tags = [
     "Data Source: Microsoft Entra ID",
     "Data Source: Microsoft Entra ID Audit Logs",
     "Data Source: Microsoft Entra ID Sign-In Logs",
+    "Data Source: Microsoft Graph Activity Logs",
     "Use Case: Threat Detection",
     "Tactic: Persistence",
     "Resources: Investigation Guide",
@@ -85,14 +90,18 @@ tags = [
 timestamp_override = "event.ingested"
 type = "esql"
 query = '''
-from logs-azure.auditlogs-*, logs-azure.signinlogs-* metadata _id, _index, _version
+from logs-azure.auditlogs-*, logs-azure.signinlogs-*, logs-azure.graphactivitylogs-* metadata _id, _index, _version
 | where azure.tenant_id is not null and (
     (data_stream.dataset == "azure.auditlogs" and event.outcome in ("success", "Success")
       and azure.auditlogs.operation_name in ("Add owner to application", "Add owner to service principal")
       and `azure.auditlogs.properties.target_resources.0.id` is not null
       and `azure.auditlogs.properties.target_resources.1.id` is not null)
+    or (data_stream.dataset == "azure.graphactivitylogs" and http.request.method == "POST"
+      and http.response.status_code == 204 and to_lower(url.path) like "*/serviceprincipals/*agentidentity*/owners/$ref")
     or (data_stream.dataset == "azure.signinlogs" and azure.signinlogs.properties.status.error_code == 0
       and azure.signinlogs.properties.agent.agent_type in ("agentIdentityBlueprintPrincipal", "agenticAppInstance")))
+| eval route = case(data_stream.dataset == "azure.graphactivitylogs", to_lower(url.path))
+| grok route """^/+(?:beta|v1\.0)/serviceprincipals/%{UUID:graph_id}/(?:microsoft\.)?graph\.agentidentity(?:blueprintprincipal)?/owners/\$ref$"""
 | eval Esql.target_id = `azure.auditlogs.properties.target_resources.1.id`,
        Esql.owner_id = `azure.auditlogs.properties.target_resources.0.id`,
        Esql.app_id = case(data_stream.dataset == "azure.signinlogs", azure.signinlogs.properties.app_id,
@@ -100,9 +109,12 @@ from logs-azure.auditlogs-*, logs-azure.signinlogs-* metadata _id, _index, _vers
            and `azure.auditlogs.properties.target_resources.0.modified_properties.2.display_name` == "Application.AppId",
          replace(`azure.auditlogs.properties.target_resources.0.modified_properties.2.new_value`, "\"", "")),
        Esql.principal_id = case(data_stream.dataset == "azure.signinlogs", azure.signinlogs.properties.service_principal_id,
-         azure.auditlogs.operation_name == "Add owner to service principal", Esql.target_id)
+         azure.auditlogs.operation_name == "Add owner to service principal", Esql.target_id, graph_id),
+       kind = case(route is null, azure.signinlogs.properties.agent.agent_type,
+         contains(route, "agentidentityblueprintprincipal"), "agentIdentityBlueprintPrincipal", "agenticAppInstance")
+| where Esql.app_id is not null or Esql.principal_id is not null
 | inline stats app_type = values(azure.signinlogs.properties.agent.agent_type) by azure.tenant_id, Esql.app_id
-| inline stats principal_type = values(azure.signinlogs.properties.agent.agent_type) by azure.tenant_id, Esql.principal_id
+| inline stats principal_type = values(kind) by azure.tenant_id, Esql.principal_id
 | where data_stream.dataset == "azure.auditlogs"
 | eval Esql.agent_type = case(Esql.app_id is not null, app_type, Esql.principal_id is not null, principal_type)
 | where Esql.agent_type is not null
