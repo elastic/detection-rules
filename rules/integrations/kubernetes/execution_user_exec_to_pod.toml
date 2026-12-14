@@ -2,7 +2,7 @@
 creation_date = "2022/05/17"
 integration = ["kubernetes"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/14"
 
 [rule]
 author = ["Elastic"]
@@ -89,8 +89,8 @@ timestamp_override = "event.ingested"
 type = "eql"
 query = '''
 any where data_stream.dataset == "kubernetes.audit_logs" and kubernetes.audit.verb in ("get", "create") and
-kubernetes.audit.objectRef.subresource == "exec" and kubernetes.audit.stage in ("ResponseComplete", "ResponseStarted") and
-kubernetes.audit.level == "Request" and `kubernetes.audit.annotations.authorization_k8s_io/decision` == "allow" and
+kubernetes.audit.objectRef.subresource == "exec" and kubernetes.audit.stage == "ResponseStarted" and
+`kubernetes.audit.annotations.authorization_k8s_io/decision` == "allow" and
 not (
   (kubernetes.audit.objectRef.namespace == "trident" and kubernetes.audit.objectRef.name like "trident-controller-*") or
   (kubernetes.audit.objectRef.namespace == "vuls" and kubernetes.audit.requestURI like "/api/v1/namespaces/vuls/pods/vuls-*/exec?command=sh&command=-c&command=*+%2Fvuls%2Fresults*") or
