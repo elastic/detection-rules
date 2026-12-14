@@ -2,8 +2,8 @@
 creation_date = "2026/12/14"
 integration = ["aws"]
 maturity = "production"
-min_stack_comments = "ES|QL aggregation requires the current 9.x detection engine."
-min_stack_version = "9.4.0"
+min_stack_comments = "ES|QL DATE_TRUNC, MV_MIN, MV_MAX, and STATS are supported in 8.19."
+min_stack_version = "8.19.0"
 updated_date = "2026/12/14"
 
 [rule]
@@ -18,7 +18,7 @@ false_positives = [
     federated identity, source IP, bucket, and expected object-access volume.
     """,
 ]
-from = "now-30m"
+from = "now-6m"
 language = "esql"
 license = "Elastic License v2"
 name = "AWS S3 Object Download by Federated User"
@@ -28,17 +28,17 @@ note = """## Triage and analysis
 
 AWS federated principals receive temporary credentials through an identity provider or federation broker. An adversary
 who steals the resulting session can use GetObject to collect sensitive data through the normal S3 API. This rule
-detects successful downloads and aggregates them by federated principal, source, account, region, bucket, and original
-five-minute event-time window. A single download is retained for coverage, while the event and resource counts expose
-bulk retrieval.
+detects successful downloads and aggregates them by federated principal, source, account, region, namespace, bucket, and
+original five-minute event-time window. A single download is retained for coverage, while the event and object counts
+expose bulk retrieval.
 
 #### Possible investigation steps
 
 **Identify the actor and session**
 
 - Review aws.cloudtrail.user_identity.arn and aws.cloudtrail.user_identity.access_key_id.
-- Confirm cloud.account.id and cloud.region, then identify the identity-provider account or team responsible for the
-  federated principal.
+- Confirm cloud.account.id, cloud.region, and data_stream.namespace, then identify the identity-provider account or team
+  responsible for the federated principal.
 - Search for GetSigninToken and ConsoleLogin activity during the preceding 30 minutes. Verify the identity-provider MFA,
   device, and conditional-access results.
 
@@ -129,17 +129,20 @@ FROM logs-aws.cloudtrail-* METADATA _id, _version, _index
     AND aws.cloudtrail.user_identity.arn IS NOT NULL
     AND aws.cloudtrail.resources.arn IS NOT NULL
     AND source.ip IS NOT NULL
+    AND data_stream.namespace IS NOT NULL
 | EVAL
     Esql.time_window_date_trunc = DATE_TRUNC(5 minutes, @timestamp),
-    Esql.bucket_arn = MV_MIN(aws.cloudtrail.resources.arn)
+    Esql.bucket_arn = MV_MIN(aws.cloudtrail.resources.arn),
+    Esql.object_arn = MV_MAX(aws.cloudtrail.resources.arn)
 | STATS
     Esql.event_count = COUNT(*),
-    Esql.object_arn_count_distinct = COUNT_DISTINCT(aws.cloudtrail.resources.arn),
-    Esql.object_arn_values = VALUES(aws.cloudtrail.resources.arn),
+    Esql.object_arn_count_distinct = COUNT_DISTINCT(Esql.object_arn),
+    Esql.object_arn_values = VALUES(Esql.object_arn),
     Esql.user_agent_values = VALUES(user_agent.original),
     Esql.first_seen = MIN(@timestamp),
     Esql.last_seen = MAX(@timestamp)
-  BY Esql.time_window_date_trunc, aws.cloudtrail.user_identity.arn, source.ip, cloud.account.id, cloud.region, Esql.bucket_arn
+  BY Esql.time_window_date_trunc, aws.cloudtrail.user_identity.arn, source.ip, cloud.account.id, cloud.region,
+    data_stream.namespace, Esql.bucket_arn
 | WHERE Esql.event_count >= 1
 | KEEP
     Esql.time_window_date_trunc,
@@ -147,6 +150,7 @@ FROM logs-aws.cloudtrail-* METADATA _id, _version, _index
     source.ip,
     cloud.account.id,
     cloud.region,
+    data_stream.namespace,
     Esql.bucket_arn,
     Esql.event_count,
     Esql.object_arn_count_distinct,
@@ -194,6 +198,7 @@ field_names = [
     "source.ip",
     "cloud.account.id",
     "cloud.region",
+    "data_stream.namespace",
     "Esql.bucket_arn",
     "Esql.event_count",
     "Esql.object_arn_count_distinct",
