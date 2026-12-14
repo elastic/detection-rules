@@ -1,0 +1,163 @@
+[metadata]
+creation_date = "2026/12/14"
+integration = ["kubernetes"]
+maturity = "production"
+updated_date = "2026/12/14"
+
+[rule]
+author = ["Elastic"]
+description = """
+This rule uses alert data to identify a single Kubernetes identity (user, service account, or node) that triggers alerts
+across at least three distinct behavior categories, such as secret access, RBAC changes, privileged workload creation,
+pod exec activity, or denied requests. Building block alerts are included, so low-severity signals that are not
+surfaced on their own contribute to the correlation. Analysts can use this to prioritize identities that are more
+likely to be compromised or abused.
+"""
+from = "now-4h"
+interval = "1h"
+language = "esql"
+license = "Elastic License v2"
+name = "Kubernetes Multiple Alert Behaviors from a Single Identity"
+note = """## Triage and analysis
+
+### Investigating Kubernetes Multiple Alert Behaviors from a Single Identity
+
+This rule correlates Kubernetes detection and building block alerts by `user.name` over a four-hour window. Rules that
+usually fire together for the same action are collapsed into a single behavior category so that one privileged pod or
+one denied request does not satisfy the threshold on its own:
+
+- Pod security context: privileged, host namespace, hostPath, excessive capabilities, debug images, and controller
+  service account assignment.
+- Secret access: secret reads by nodes or pods, cluster-wide listing, rapid retrieval, and unusual or scripted clients.
+- RBAC changes: sensitive role changes, cluster-admin bindings, service account bindings, and RBAC writes by service
+  accounts.
+- Pod exec: exec sessions and suspicious commands run through exec.
+- Denied requests: forbidden requests and forbidden creation attempts.
+
+Every other Kubernetes rule counts as its own category. An identity that reaches three categories, such as discovery
+followed by secret access and an RBAC change, often reflects a stolen token or a compromised workload moving through
+the cluster.
+
+### Possible investigation steps
+
+- Review `Esql.kibana_alert_rule_name_values` to understand which behaviors were observed and in what order.
+- Open the Alerts page, filter on `user.name`, and enable "Additional filters > Include building block alerts" to see
+  the contributing building block alerts alongside the detection alerts.
+- Check `Esql.source_ip_values` and `Esql.user_agent_original_values`. A credential used from an unfamiliar address or
+  with a scripting or offensive client is more suspicious than in-cluster traffic from a known controller.
+- If the identity is a service account, identify the pod that holds its token from the audit events
+  (`kubernetes.audit.user.extra.authentication.kubernetes.io/pod-name`) and review how that pod was created.
+- If the identity is a node (`system:node:*`), review the node for compromise, since kubelet credentials can read
+  secrets for scheduled pods and create mirror pods.
+- Use `Esql.agent_id_values` and `Esql.orchestrator_cluster_name_values` to confirm whether the activity comes from a
+  single cluster. Identities such as `kubernetes-admin` can share a name across clusters.
+
+### False positive analysis
+
+- Cluster administrators performing break-glass or migration work can create privileged workloads, change RBAC, and
+  read secrets in the same session. Confirm with the owner and correlate with change tickets.
+- Platform operators, GitOps controllers, and security agents can legitimately read secrets and manage RBAC. If a
+  dedicated identity repeatedly triggers this rule, tune the underlying detection rules for that identity rather than
+  excluding it here.
+- Attack simulation and red team exercises intentionally trigger multiple behaviors from one identity.
+
+### Response and remediation
+
+- Revoke or rotate the credential: delete and recreate the service account token or bound secret, rotate client
+  certificates, or disable the cloud IAM principal mapped to the Kubernetes user.
+- Remove RBAC bindings, roles, and workloads created by the identity during the alert window.
+- Rotate any secrets the identity read, prioritizing service account tokens and cloud credentials.
+- Isolate or cordon affected nodes and pods while the investigation is ongoing.
+"""
+references = [
+    "https://kubernetes.io/docs/tasks/debug/debug-cluster/audit/",
+    "https://kubernetes.io/docs/concepts/security/rbac-good-practices/",
+]
+risk_score = 73
+rule_id = "1fb2c95f-b20e-41df-8209-05932a178cd7"
+severity = "high"
+tags = [
+    "Data Source: Kubernetes",
+    "Domain: Kubernetes",
+    "Domain: Containers",
+    "Domain: Cloud",
+    "Platform: Kubernetes",
+    "Use Case: Threat Detection",
+    "Rule Type: Higher-Order Rule",
+    "Rule Type: ES|QL",
+    "Resources: Investigation Guide",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from .alerts-security.*
+| where KQL("""kibana.alert.rule.tags : "Data Source: Kubernetes" """) and
+  not KQL("""kibana.alert.rule.tags : "Rule Type: Higher-Order Rule" """) and
+  user.name is not null and
+  // Anonymous requests share one username across unrelated sources
+  not user.name in ("system:anonymous", "system:unauthenticated")
+
+// Rules that usually fire together for the same action count as one behavior
+| eval Esql.behavior = case(
+    kibana.alert.rule.rule_id in (
+      "12cbf709-69e8-4055-94f9-24314385c27e", "2abda169-416b-4bb3-9a6b-f8d239fd78ba", "63c05204-339a-11ed-a261-0242ac120002",
+      "7164081a-3930-11ed-a261-0242ac120002", "764c8437-a581-4537-8060-1fdb0e92c92d", "93120a05-caf5-47f6-a305-e8abee463fb9",
+      "c7908cac-337a-4f38-b50d-5eeb78bdb531", "df7fda76-c92b-4943-bc68-04460a5ea5ba"
+    ), "pod_security_context",
+    kibana.alert.rule.rule_id in (
+      "220d92c6-479d-4a49-9cc0-3a29756dad0c", "7e3f9a2b-1c4d-5e6f-8a0b-9c8d7e6f5a4b", "a4c8e901-2b7f-4d6e-9a3c-8e1f0d5b6c2a",
+      "b4c8e2a1-9f3d-4e7c-a2b1-0d5e6f7a8b9c", "cbda9a0e-2be4-4eaa-9571-8d6a503e9828", "f8a31c62-0d4e-4b9a-b7e1-6c2a9d4e8f10"
+    ), "secret_access",
+    kibana.alert.rule.rule_id in (
+      "0fb25791-d8d4-42ab-8fc7-4954642de85f", "3c82bf84-5941-495b-ac41-0302f28e1a90", "a2951930-dd35-438c-b10e-1bbdc5881cb4",
+      "c8f4a2e1-9b3d-4c7e-8f2a-1d0e5b6c7a89", "f2e21713-1eac-4908-a782-1b49c7e9d53b", "fd00769d-b18d-450a-a844-7a9f9c71995e"
+    ), "rbac_change",
+    kibana.alert.rule.rule_id in (
+      "14de811c-d60f-11ec-9fd7-f661ea17fbce", "a8e7d6c5-b4a3-2918-0f9e-8d7c6b5a4032", "b2c3d4e5-f6a7-4890-b1c2-d3e4f5a60789",
+      "c9d4e8f1-2a3b-4c5d-8e9f-0a1b2c3d4e5f", "f1a2b3c4-d5e6-4789-a012-3456789abc01"
+    ), "pod_exec",
+    kibana.alert.rule.rule_id in (
+      "ec81962e-4bc8-48e6-bfb0-545fc97d8f6a", "4b77d382-b78e-4aae-85a0-8841b80e4fc4"
+    ), "denied_request",
+    kibana.alert.rule.rule_id
+  )
+
+| stats
+    Esql.behavior_count_distinct = count_distinct(Esql.behavior),
+    Esql.alert_count = count(*),
+    Esql.building_block_alert_count = count(kibana.alert.building_block_type),
+    Esql.kibana_alert_rule_name_values = values(kibana.alert.rule.name),
+    Esql.kibana_alert_rule_threat_tactic_name_values = values(kibana.alert.rule.threat.tactic.name),
+    Esql.source_ip_values = values(source.ip),
+    Esql.user_agent_original_values = values(user_agent.original),
+    Esql.agent_id_values = values(agent.id),
+    Esql.orchestrator_cluster_name_values = values(orchestrator.cluster.name),
+    Esql.timestamp_min = min(@timestamp),
+    Esql.timestamp_max = max(@timestamp)
+  by user.name
+
+| where Esql.behavior_count_distinct >= 3
+| keep user.name, Esql.*
+'''
+
+[rule.investigation_fields]
+field_names = [
+    "user.name",
+    "Esql.behavior_count_distinct",
+    "Esql.alert_count",
+    "Esql.building_block_alert_count",
+    "Esql.kibana_alert_rule_name_values",
+    "Esql.source_ip_values",
+    "Esql.user_agent_original_values",
+    "Esql.timestamp_min",
+    "Esql.timestamp_max",
+]
+
+[rule.alert_suppression]
+group_by = ["user.name"]
+missing_fields_strategy = "suppress"
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 4
