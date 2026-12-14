@@ -1,0 +1,142 @@
+[metadata]
+creation_date = "2026/12/14"
+integration = ["azure"]
+maturity = "production"
+min_stack_comments = "ES|QL INLINE STATS is generally available in 9.3.0."
+min_stack_version = "9.3.0"
+updated_date = "2026/12/14"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies a redirect URI or application identifier URI added or replaced on a Microsoft Entra agent identity
+blueprint. The blueprint is identified from Microsoft Graph requests to blueprint-specific endpoints or from
+blueprint principal sign-ins in the same tenant. Agents inherit their authentication configuration from the
+blueprint, so an unexpected redirect or identifier change can affect every agent created from it.
+"""
+false_positives = [
+    """
+    Blueprint onboarding, development and planned configuration changes can add redirect or identifier URIs. Removal
+    of all URIs for a property is not reported.
+    """,
+]
+from = "now-65m"
+interval = "15m"
+language = "esql"
+license = "Elastic License v2"
+name = "Entra ID Agent Blueprint Redirect or Identifier URI Modified"
+note = """## Triage and analysis
+
+### Investigating Entra ID Agent Blueprint Redirect or Identifier URI Modified
+
+The audit establishes the change and `Esql.changed_property` names the first modified property, with
+`Esql.old_value` and `Esql.new_value`. `AppAddress` holds redirect URIs and `AppIdentifierUri` holds identifier URIs.
+`Esql.identity_sources` shows which data source identified the application as a blueprint. Correlation IDs differ
+between audit and Graph records of the same request.
+
+#### Possible investigation steps
+
+- Compare the old and new values. Review the domain of any new redirect URI and whether it belongs to the
+  organization. Check whether a new identifier URI matches the organization's naming convention.
+- Identify the initiating user or application and confirm the change with the blueprint owner. Check for recent
+  owner, sponsor or credential changes on the same blueprint.
+- Review blueprint principal and agent sign-ins after the change, and any consent or permission grants that rely on
+  the new URI.
+- The generic redirect URI rule can match the same redirect change. Use this alert for blueprint context and for
+  identifier URI changes.
+- Use the following query with the alert values to review the configuration history of the blueprint.
+
+```esql
+FROM logs-azure.auditlogs-*
+| WHERE azure.tenant_id == "<tenant>" AND `azure.auditlogs.properties.target_resources.0.id` == "<application>"
+| KEEP @timestamp, azure.auditlogs.operation_name, azure.auditlogs.properties.initiated_by.user.userPrincipalName, `azure.auditlogs.properties.target_resources.0.modified_properties.0.display_name`, `azure.auditlogs.properties.target_resources.0.modified_properties.0.new_value`
+| SORT @timestamp
+```
+
+### False positive analysis
+
+- Blueprints that require an identifier URI for delegated scenarios receive one during setup. Scope exceptions to the
+  documented deployment identity and blueprint rather than to the property.
+
+### Response and remediation
+
+- Remove unauthorized URIs, review tokens issued to the blueprint's agents since the change and revoke sessions of
+  the initiating identity if it is compromised.
+"""
+references = [
+    "https://learn.microsoft.com/en-us/entra/agent-id/identity-platform/agent-blueprint",
+    "https://learn.microsoft.com/en-us/entra/identity-platform/reply-url",
+    "https://learn.microsoft.com/en-us/graph/microsoft-graph-activity-logs-overview",
+]
+risk_score = 47
+rule_id = "4f149d2d-268c-4868-8d73-69edd7646c6d"
+setup = """## Setup
+
+Collect Entra audit, service principal sign-in and Microsoft Graph activity logs through the Azure integration.
+Blueprint evidence must arrive within the lookback. Sign-in evidence relies on a blueprint application having the
+same object ID and application ID. The rule misses blueprints without typed activity and changes where another
+property is listed first in the audit event.
+"""
+severity = "medium"
+tags = [
+    "Domain: Cloud",
+    "Domain: Identity",
+    "Data Source: Azure",
+    "Data Source: Microsoft Entra ID",
+    "Data Source: Microsoft Entra ID Audit Logs",
+    "Data Source: Microsoft Entra ID Sign-In Logs",
+    "Data Source: Microsoft Graph Activity Logs",
+    "Use Case: Threat Detection",
+    "Tactic: Persistence",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Platform: Entra ID",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+from logs-azure.auditlogs-*, logs-azure.signinlogs-*, logs-azure.graphactivitylogs-* metadata _id, _index, _version
+| where azure.tenant_id is not null and (
+    (data_stream.dataset == "azure.auditlogs" and azure.auditlogs.operation_name == "Update application"
+      and event.outcome in ("success", "Success")
+      and `azure.auditlogs.properties.target_resources.0.type` == "Application"
+      and `azure.auditlogs.properties.target_resources.0.modified_properties.0.display_name` in ("AppAddress", "AppIdentifierUri")
+      and `azure.auditlogs.properties.target_resources.0.modified_properties.0.new_value` != "[]")
+    or (data_stream.dataset == "azure.graphactivitylogs" and http.request.method in ("GET", "PATCH")
+      and http.response.status_code in (200, 204) and to_lower(url.path) like "*/applications/*agentidentityblueprint*")
+    or (data_stream.dataset == "azure.signinlogs"
+      and azure.signinlogs.properties.agent.agent_type == "agentIdentityBlueprintPrincipal"))
+| eval route = case(data_stream.dataset == "azure.graphactivitylogs", to_lower(url.path))
+| grok route """^/+(?:beta|v1\.0)/applications/(?:%{UUID:leading_id}/(?:microsoft\.)?graph\.agentidentityblueprint|(?:microsoft\.)?graph\.agentidentityblueprint/%{UUID:trailing_id})(?:/.*)?$"""
+| eval Esql.application_id = coalesce(`azure.auditlogs.properties.target_resources.0.id`,
+         azure.signinlogs.properties.app_id, leading_id, trailing_id)
+| where Esql.application_id is not null and Esql.application_id not in ("", "00000000-0000-0000-0000-000000000000")
+| inline stats Esql.identity_sources = values(data_stream.dataset) where data_stream.dataset != "azure.auditlogs"
+    by azure.tenant_id, Esql.application_id
+| where data_stream.dataset == "azure.auditlogs" and Esql.identity_sources is not null
+| eval Esql.changed_property = `azure.auditlogs.properties.target_resources.0.modified_properties.0.display_name`,
+       Esql.old_value = `azure.auditlogs.properties.target_resources.0.modified_properties.0.old_value`,
+       Esql.new_value = `azure.auditlogs.properties.target_resources.0.modified_properties.0.new_value`,
+       Esql.application_name = `azure.auditlogs.properties.target_resources.0.display_name`
+| keep @timestamp, _id, _index, _version, azure.tenant_id, azure.correlation_id, azure.auditlogs.operation_name,
+       azure.auditlogs.properties.initiated_by.user.id, azure.auditlogs.properties.initiated_by.user.userPrincipalName,
+       azure.auditlogs.properties.initiated_by.app.servicePrincipalId, source.ip, Esql.*
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+[[rule.threat.technique]]
+id = "T1556"
+name = "Modify Authentication Process"
+reference = "https://attack.mitre.org/techniques/T1556/"
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
