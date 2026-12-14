@@ -2,7 +2,7 @@
 creation_date = "2020/12/23"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/11/30"
 
 [rule]
 author = ["Elastic"]
@@ -69,7 +69,8 @@ process where host.os.type == "macos" and event.type in ("start", "process_start
   process.parent.name like~ ("Google Chrome", "Google Chrome Helper*", "firefox", "Opera", "Safari", "com.apple.WebKit.WebContent", "Microsoft Edge") and
   ((process.name like~ ("sh", "bash", "dash", "ksh", "tcsh", "zsh") and process.command_line : ("*curl*", "*nscurl*", "*wget*", "*whoami*", "*pwd*")) or
   process.name like~ ("curl", "wget", "python*", "perl*", "php*", "osascript", "pwsh")) and
-  process.command_line != null
+  process.command_line != null and
+  not process.args like~ "chrome-extension://*"
 '''
 note = """## Triage and analysis
 

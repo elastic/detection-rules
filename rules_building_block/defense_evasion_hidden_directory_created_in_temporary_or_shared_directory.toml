@@ -1,0 +1,63 @@
+[metadata]
+bypass_bbr_timing = true
+creation_date = "2026/12/02"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/02"
+
+[rule]
+author = ["Elastic"]
+building_block_type = "default"
+description = """
+Identifies mkdir creating a directory whose name starts with a dot anywhere under /tmp, /var/tmp or /Users/Shared on
+macOS. Finder and ls hide these directories by default, and adversaries use them to stage payloads and collected data in
+world-writable locations. Some applications keep hidden working directories there too, so each match produces a
+building block signal for correlation.
+"""
+from = "now-9m"
+index = ["logs-endpoint.events.process-*"]
+language = "eql"
+license = "Elastic License v2"
+name = "Hidden Directory Created in Temporary or Shared Directory"
+risk_score = 21
+rule_id = "49c7453a-470d-4ee4-bf33-dbc9cc17a4af"
+severity = "low"
+tags = [
+    "Domain: Endpoint",
+    "OS: macOS",
+    "Use Case: Threat Detection",
+    "Tactic: Defense Evasion",
+    "Data Source: Elastic Defend",
+    "Rule Type: BBR",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: macOS",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
+  process.name == "mkdir" and
+  process.args like ("/tmp/.*", "/private/tmp/.*", "/var/tmp/.*", "/private/var/tmp/.*", "/Users/Shared/.*",
+                     "/tmp/*/.*", "/private/tmp/*/.*", "/var/tmp/*/.*", "/private/var/tmp/*/.*", "/Users/Shared/*/.*") and
+  not process.args like "/Users/Shared/.keystone*"
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1564"
+name = "Hide Artifacts"
+reference = "https://attack.mitre.org/techniques/T1564/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1564.001"
+name = "Hidden Files and Directories"
+reference = "https://attack.mitre.org/techniques/T1564/001/"
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
