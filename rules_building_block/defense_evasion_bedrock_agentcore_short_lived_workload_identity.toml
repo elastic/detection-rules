@@ -19,50 +19,11 @@ CloudTrail: "CreateGateway"/"CreateMemory" only log the human-chosen "name" in t
 service-generated "gatewayId"/"memoryId" used by the corresponding "Delete*" call is never captured in the "Create*"
 event, so no common identifier is available to correlate those two resource types' full lifecycle from CloudTrail alone.
 """
-false_positives = [
-    """
-    Automated CI/CD pipelines, ephemeral test harnesses, and infrastructure-as-code teardown workflows routinely create
-    and destroy AgentCore Workload Identities within minutes as part of normal ephemeral-environment usage. This pattern
-    is common and expected in development and evaluation accounts. Validate the caller identity and naming convention
-    against known automation before escalating, and tune the lifetime threshold or add exceptions for known
-    ephemeral-environment service roles.
-    """,
-    """
-    This rule requires exactly one `CreateWorkloadIdentity` and one `DeleteWorkloadIdentity` event for the same
-    name/principal within the lookback window (`Esql.event_count == 2`) to avoid pairing an unrelated prior deletion
-    with a later, unrelated creation of a reused name. It does not verify that the create event precedes the delete
-    event chronologically, so the rare case of exactly one delete followed later by one unrelated create of the same
-    name within the window can still produce a technically-reversed pairing. Treat `Esql.timestamp_min`/`Esql.timestamp_max`
-    as the activity window to investigate rather than a guaranteed create-then-delete order.
-    """,
-]
 from = "now-120m"
 interval = "60m"
 language = "esql"
 license = "Elastic License v2"
 name = "AWS Bedrock AgentCore Short-Lived Workload Identity"
-note = """## Triage and analysis
-
-### Investigating AWS Bedrock AgentCore Short-Lived Workload Identity
-This is a building block rule: it does not create analyst-facing alerts on its own and is meant for correlation, hunting, and enrichment alongside other AgentCore and IAM signals for the same principal.
-
-This rule correlates a `CreateWorkloadIdentity` and a `DeleteWorkloadIdentity` call for the same `name` by the same principal, firing when the gap between the two is at or under one hour.
-AgentCore's `GetWorkloadAccessTokenForUserId` API lets a workload identity mint access tokens for any user ID with no validation of that ID, and CloudTrail never logs which user IDs were targeted (only the calling `workloadName`). A short-lived identity is therefore a useful corroborating signal: it is consistent with a workload identity minted specifically to abuse this token-issuance path and then deleted to reduce the trail, since the token-minting activity itself cannot be directly queried by target user.
-
-### Possible investigation steps
-- Review `aws.cloudtrail.user_identity.arn`, `Esql.source_ip_values`, and `Esql.user_agent_original_values` for the caller that created and deleted the identity.
-- Query `GetWorkloadAccessTokenForUserId`/`GetWorkloadAccessToken` calls using this `workloadName` during its lifetime (between `Esql.timestamp_min` and `Esql.timestamp_max`) for call volume -- the target user IDs themselves are not visible in CloudTrail, but an unusually high call count during a short lifetime is a further signal.
-- Confirm whether this caller and naming pattern matches a known CI/CD, test, or ephemeral-environment automation role.
-- Check for other AgentCore resources (Gateways, Memory, Code Interpreter sessions) created and destroyed by the same principal in the same window.
-
-### False positive analysis
-- Ephemeral test/CI automation that creates and tears down workload identities by design. Confirm the caller against known automation roles and naming conventions, and add an exceptions list entry if expected.
-
-### Response and remediation
-- If unauthorized, review all `GetWorkloadAccessTokenForUserId`/`GetWorkloadAccessToken` activity for this workload identity's name during its lifetime for signs of token abuse against unexpected user IDs or downstream resources.
-- Restrict `bedrock-agentcore:CreateWorkloadIdentity`/`DeleteWorkloadIdentity` to administrative roles if routine ephemeral use is not expected in this account.
-- Consider enabling a retention/soft-delete policy for AgentCore identity and audit artifacts if anti-forensics is a concern for this workload.
-"""
 references = [
     "https://docs.aws.amazon.com/bedrock-agentcore/latest/devguide/identity-getting-started.html",
     "https://docs.aws.amazon.com/bedrock-agentcore-apis-reference/latest/APIReference/API_amazon-bedrock-agentcore_GetWorkloadAccessTokenForUserId.html",
