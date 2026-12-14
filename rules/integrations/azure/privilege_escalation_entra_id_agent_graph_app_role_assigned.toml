@@ -1,0 +1,139 @@
+[metadata]
+creation_date = "2026/12/14"
+integration = ["azure"]
+maturity = "production"
+min_stack_comments = "ES|QL INLINE STATS is generally available in 9.3.0."
+min_stack_version = "9.3.0"
+updated_date = "2026/12/14"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies a sensitive Microsoft Graph application role assigned directly to a Microsoft Entra agent identity
+or blueprint principal. The assignment may give a workload unexpected access to directory data, communications,
+files or identity administration without a signed-in user. A grant to a blueprint does not establish inheritance.
+"""
+false_positives = [
+    "Approved directory synchronization, document search and agent management integrations may need these roles.",
+]
+from = "now-65m"
+interval = "15m"
+language = "esql"
+license = "Elastic License v2"
+name = "Entra ID Sensitive Graph Application Role Assigned to Agent Principal"
+note = """## Triage and analysis
+
+### Investigating Entra ID Sensitive Graph Application Role Assigned to Agent Principal
+
+This rule identifies the recipient of an application permission, not delegated user consent. In the assignment
+audit, target zero is the resource and target one is the recipient. The sign-in identifies the recipient's type.
+It can occur before or after the assignment and does not prove use of the role.
+
+#### Possible investigation steps
+
+- Confirm `Esql.recipient_id` against the service principal object ID in the alerted tenant. Review the initiating
+  user or application, change ticket, publisher and business reason for `Esql.role`.
+- For `agenticAppInstance`, compare this direct grant with the agent's approved permissions and those of its
+  parent blueprint. Use `Esql.parent_app_id` when present. A parent client ID is not a principal object ID.
+- For `agentIdentityBlueprintPrincipal`, inspect the inheritance configuration before assessing the impact on
+  children. Do not assume every child received the role.
+- Substitute the alert values to review related consent and assignment events. Compare each recipient and resource.
+
+```esql
+FROM logs-azure.auditlogs-*
+| WHERE azure.tenant_id == "<tenant>" AND azure.correlation_id == "<correlation>"
+| KEEP @timestamp, azure.auditlogs.operation_name, event.outcome, `azure.auditlogs.properties.target_resources.1.id`
+| SORT @timestamp
+```
+
+- Check subsequent Microsoft Graph activity for successful requests consistent with the grant. Prioritize
+  identity-management changes and access to data outside the workload's documented purpose.
+
+### False positive analysis
+
+- New agent deployments may include approved roles. Confirm the exact permission with the workload owner.
+  Scope exceptions to verified tenant, recipient, role and provisioning identity combinations.
+
+### Response and remediation
+
+- Preserve the assignment and relevant activity records. Coordinate removal of unauthorized grants with the
+  identity team. Review other assignments by the initiator and assess any affected resources.
+"""
+references = [
+    "https://learn.microsoft.com/en-us/graph/permissions-reference",
+    "https://learn.microsoft.com/en-us/graph/api/resources/approleassignment",
+    "https://learn.microsoft.com/en-us/entra/agent-id/sign-in-audit-logs-agents",
+    "https://securitylabs.datadoghq.com/articles/agent-id-protect-detect-respond/",
+]
+risk_score = 47
+rule_id = "01c4e2db-9222-4088-b7c7-9e053f58176b"
+setup = """## Setup
+
+Collect Entra audit logs and service principal sign-ins through the Azure integration. Preserve event.original
+with compact additionalDetails key/value pairs. The grant and a typed sign-in must arrive within the lookback.
+Missing sign-ins, differently formatted resource details or role values outside the first three properties can
+prevent matches. The role list is selective and does not cover custom APIs.
+"""
+severity = "medium"
+tags = [
+    "Domain: Cloud",
+    "Domain: Identity",
+    "Data Source: Azure",
+    "Data Source: Microsoft Entra ID",
+    "Data Source: Microsoft Entra ID Audit Logs",
+    "Data Source: Microsoft Entra ID Sign-In Logs",
+    "Use Case: Threat Detection",
+    "Tactic: Privilege Escalation",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Platform: Entra ID",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+from logs-azure.auditlogs-*, logs-azure.signinlogs-* metadata _id, _index, _version
+| where azure.tenant_id is not null and (
+    (data_stream.dataset == "azure.auditlogs" and event.outcome in ("success", "Success")
+      and azure.auditlogs.operation_name == "Add app role assignment to service principal"
+      and `azure.auditlogs.properties.target_resources.1.type` == "ServicePrincipal"
+      and contains(event.original, "\"key\":\"AppId\",\"value\":\"00000003-0000-0000-c000-000000000000\""))
+    or (data_stream.dataset == "azure.signinlogs"
+      and azure.signinlogs.properties.agent.agent_type in ("agentIdentityBlueprintPrincipal", "agenticAppInstance")))
+| eval Esql.recipient_id = coalesce(`azure.auditlogs.properties.target_resources.1.id`, azure.signinlogs.properties.service_principal_id),
+       Esql.role = replace(case(
+         `azure.auditlogs.properties.target_resources.0.modified_properties.1.display_name` == "AppRole.Value",
+         `azure.auditlogs.properties.target_resources.0.modified_properties.1.new_value`,
+         `azure.auditlogs.properties.target_resources.0.modified_properties.0.display_name` == "AppRole.Value",
+         `azure.auditlogs.properties.target_resources.0.modified_properties.0.new_value`,
+         `azure.auditlogs.properties.target_resources.0.modified_properties.2.display_name` == "AppRole.Value",
+         `azure.auditlogs.properties.target_resources.0.modified_properties.2.new_value`), "\"", "")
+| where Esql.recipient_id is not null and Esql.recipient_id not in ("", "00000000-0000-0000-0000-000000000000")
+  and (data_stream.dataset == "azure.signinlogs" or Esql.role in (
+    "AgentIdentityBlueprint.AddRemoveCreds.All", "AgentIdentityBlueprint.ReadWrite.All",
+    "Application.ReadWrite.All", "AppRoleAssignment.ReadWrite.All", "RoleManagement.ReadWrite.Directory",
+    "User.Read.All", "Group.Read.All", "Directory.Read.All", "Directory.ReadWrite.All",
+    "Mail.Read", "Mail.ReadWrite", "Mail.Send", "Files.Read.All", "Files.ReadWrite.All", "Sites.Read.All", "Sites.ReadWrite.All"))
+| inline stats Esql.agent_type = values(azure.signinlogs.properties.agent.agent_type),
+               Esql.parent_app_id = values(azure.signinlogs.properties.agent.parent_app_id)
+    by azure.tenant_id, Esql.recipient_id
+| where data_stream.dataset == "azure.auditlogs" and Esql.agent_type is not null
+| keep @timestamp, _id, _index, _version, azure.tenant_id, azure.correlation_id, azure.auditlogs.operation_name,
+       azure.auditlogs.properties.initiated_by.user.id, azure.auditlogs.properties.initiated_by.app.servicePrincipalId,
+       Esql.*
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+[[rule.threat.technique.subtechnique]]
+id = "T1098.003"
+name = "Additional Cloud Roles"
+reference = "https://attack.mitre.org/techniques/T1098/003/"
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
