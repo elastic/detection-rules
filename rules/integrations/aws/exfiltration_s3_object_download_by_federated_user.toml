@@ -26,22 +26,76 @@ note = """## Triage and analysis
 
 ### Investigating AWS S3 Object Download by Federated User
 
-The rule groups successful GetObject calls by federated ARN, source IP, account, region, and bucket. A single object
-download is sufficient for coverage; event and resource counts distinguish bulk activity.
+AWS federated principals receive temporary credentials through an identity provider or federation broker. An adversary
+who steals the resulting session can use GetObject to collect sensitive data through the normal S3 API. This rule
+detects successful downloads and aggregates them by federated principal, source, account, region, bucket, and original
+five-minute event-time window. A single download is retained for coverage, while the event and resource counts expose
+bulk retrieval.
 
-### Possible investigation steps
+#### Possible investigation steps
 
-- Review the object and bucket ARNs, object count, source IP, and user agent.
-- Correlate backward with ConsoleLogin and S3 discovery activity.
-- Determine whether the retrieved data is sensitive and compare with the principal's normal download volume.
+**Identify the actor and session**
+
+- Review aws.cloudtrail.user_identity.arn and aws.cloudtrail.user_identity.access_key_id.
+- Confirm cloud.account.id and cloud.region, then identify the identity-provider account or team responsible for the
+  federated principal.
+- Search for GetSigninToken and ConsoleLogin activity during the preceding 30 minutes. Verify the identity-provider MFA,
+  device, and conditional-access results.
+
+**Analyze the source and client**
+
+- Map source.ip to corporate egress, VPN, hosting, residential, or AWS infrastructure.
+- Compare the user agents used for authentication, discovery, and GetObject activity.
+- Investigate changes in IP, ASN, geography, or user agent that could indicate session relay.
+
+**Determine the affected data**
+
+- Use Esql.bucket_arn and Esql.object_arn_values to identify the affected bucket and objects.
+- Review the underlying CloudTrail aws.cloudtrail.request_parameters when object-key or version details are required.
+- Determine whether the objects contain credentials, application secrets, backups, source code, customer information,
+  logs, or regulated data.
+- Compare Esql.event_count, Esql.object_arn_count_distinct, Esql.first_seen, and Esql.last_seen with the principal's
+  normal S3-access volume.
+
+**Build the attack timeline**
+
+- Search backward for ListBuckets, GetBucketLocation, ListObjects, ListObjectsV2, and HeadObject by the same ARN.
+- Search forward for additional downloads, cross-account copies, external bucket-policy changes, credential access,
+  or attempts to maintain access.
+- Correlate alerts sharing the federated ARN, source IP, account, and access key.
+
+### False positive analysis
+
+- Legitimate S3 console use, backup and restore operations, data migrations, incident-response collection, and
+  administrator downloads can produce GetObject events.
+- A new identity-provider deployment or first-time access to a bucket may be expected. Validate the authentication,
+  accessed resources, source network, data volume, and an approved ticket before adding an exception.
+- Automated workflows should normally use a documented role and stable source context rather than an interactive
+  federated-user session.
 
 ### Response and remediation
 
-Revoke the session, restrict bucket access, and begin data-exposure assessment when the download is unauthorized.
+**Contain**
+
+- Revoke the identity-provider and federated AWS sessions.
+- Restrict the principal and protect affected buckets with temporary bucket-policy, SCP, or network controls.
+
+**Investigate**
+
+- Export the complete CloudTrail timeline and identify every object accessed during the session.
+- Confirm whether data left the expected trust boundary and initiate the appropriate privacy or data-exposure process.
+- Review adjacent IAM, STS, KMS, Secrets Manager, and S3 policy activity for additional compromise.
+
+**Recover and harden**
+
+- Rotate exposed secrets and credentials, and restore unauthorized policy changes.
+- Reduce S3 permissions and federation-session duration according to least privilege.
+- Require MFA and conditional access at the identity provider.
+- Enable CloudTrail S3 object data events for all sensitive buckets and verify that event.ingested is used for timely
+  detection of delayed CloudTrail records.
 """
 references = [
     "https://docs.aws.amazon.com/AmazonS3/latest/API/API_GetObject.html",
-    "https://attack.mitre.org/techniques/T1048/002/",
 ]
 risk_score = 73
 rule_id = "f7270b52-fb4a-4cc3-9e78-6f1544032727"
@@ -59,9 +113,6 @@ tags = [
     "Tactic: Collection",
     "Tactic: Exfiltration",
     "Resources: Investigation Guide",
-    "Noise: Medium",
-    "Performance: Normal",
-    "Profile: Aggressive",
     "Rule Type: ES|QL",
     "Platform: AWS",
 ]

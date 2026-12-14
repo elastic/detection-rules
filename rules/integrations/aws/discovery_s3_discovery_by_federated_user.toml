@@ -25,19 +25,73 @@ note = """## Triage and analysis
 
 ### Investigating AWS S3 Discovery by Federated User
 
-- Confirm the federated ARN and identity-provider authentication.
-- Review the source IP, user agent, and account for prior expected activity.
-- Review event.action and identify the bucket or object resources accessed.
-- Hunt backward for ConsoleLogin and forward for GetObject activity by the same ARN.
+AWS federated principals receive temporary credentials through an identity provider or custom federation broker. This
+rule identifies the first time in the history window that a federated principal performs a successful S3 discovery
+action. The new-terms key includes the principal ARN and event action, so bucket discovery and object discovery produce
+independent alerts.
+
+#### Possible investigation steps
+
+**Identify the actor and session**
+
+- Review aws.cloudtrail.user_identity.arn, aws.cloudtrail.user_identity.type, and
+  aws.cloudtrail.user_identity.access_key_id.
+- Use the ARN rather than user.name as the principal identifier. For federated sessions, user.name may represent the
+  identity that created the federation token rather than the federated session name.
+- Confirm the affected cloud.account.id and cloud.region, and determine which team owns the federated principal.
+
+**Validate the authentication**
+
+- Search the preceding 30 minutes for GetSigninToken and successful ConsoleLogin events with the same federated ARN.
+- Correlate with the identity-provider authentication and verify that MFA, device, and conditional-access requirements
+  were satisfied.
+- Compare the login source IP and user agent with the S3 events. Unexpected changes can indicate session relay or theft.
+
+**Assess the discovery activity**
+
+- Review event.action to determine whether the actor enumerated buckets, resolved a bucket location, listed object
+  keys, or probed individual objects.
+- Inspect aws.cloudtrail.resources.arn and the raw aws.cloudtrail.request_parameters to identify affected buckets and
+  object keys. ListBuckets may not contain resource ARNs, so pivot on the principal and adjacent events.
+- Determine whether the discovered buckets store credentials, backups, source code, logs, customer data, or other
+  sensitive assets.
+
+**Identify follow-on behavior**
+
+- Search for GetObject, CopyObject, PutObject, bucket-policy changes, or IAM activity by the same ARN.
+- Review other discovery events across IAM, EC2, Secrets Manager, KMS, and RDS to determine whether this was broader
+  post-compromise reconnaissance.
+- Identify other alerts sharing the principal, source IP, access key, or account.
+
+### False positive analysis
+
+- A user opening the S3 console for the first time or performing an action not seen during the history window can
+  legitimately trigger this rule.
+- Approved identity-provider migrations, temporary incident-response access, administrators working in a new account,
+  and inventory or backup tooling using federated credentials can generate the same events.
+- Validate the principal, source network, event timing, accessed resources, and change record before adding exceptions.
 
 ### Response and remediation
 
-Revoke the federated session and restrict S3 permissions if the activity was unauthorized.
+**Contain**
+
+- Revoke the identity-provider session and disable or restrict the federated principal when access is unauthorized.
+- Apply temporary bucket-policy, SCP, or network restrictions to protect sensitive data.
+
+**Investigate**
+
+- Build a complete timeline from the initial authentication through all S3 and follow-on AWS activity.
+- Determine whether object contents were downloaded or modified and assess the exposed data.
+
+**Harden**
+
+- Enforce MFA and conditional access at the identity provider.
+- Reduce S3 permissions and federation-session duration according to least privilege.
+- Ensure CloudTrail management and S3 object data events are enabled for all sensitive buckets.
 """
 references = [
     "https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListBuckets.html",
     "https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html",
-    "https://attack.mitre.org/techniques/T1619/",
 ]
 risk_score = 21
 rule_id = "cc92dc2b-244c-44c5-bf94-6f21b91f4dd0"
@@ -53,9 +107,6 @@ tags = [
     "Use Case: Threat Detection",
     "Tactic: Discovery",
     "Resources: Investigation Guide",
-    "Noise: Medium",
-    "Performance: Fast",
-    "Profile: Recommended",
     "Rule Type: New Terms",
     "Platform: AWS",
 ]
