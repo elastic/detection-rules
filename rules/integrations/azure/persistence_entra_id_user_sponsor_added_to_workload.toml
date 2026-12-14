@@ -1,0 +1,117 @@
+[metadata]
+creation_date = "2026/12/14"
+integration = ["azure"]
+maturity = "production"
+min_stack_comments = "ES|QL INLINE STATS is generally available in 9.3.0."
+min_stack_version = "9.3.0"
+updated_date = "2026/12/14"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies a user added as a sponsor of a Microsoft Entra application or service principal, including agent
+blueprints and agent identities. An unexpected sponsor can change who oversees the workload and participates in
+lifecycle decisions. Sponsorship is distinct from ownership and does not establish credential access.
+"""
+false_positives = [
+    "Initial provisioning, fleet onboarding and approved transfers of support responsibility can add sponsors.",
+]
+from = "now-35m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "Entra ID User Sponsor Added to Workload"
+note = """## Triage and analysis
+
+### Investigating Entra ID User Sponsor Added to Workload
+
+The audit target at position zero is the managed object. Position one is the new sponsor, not necessarily the
+initiating user. The audit object type alone does not establish whether this is an agent.
+
+#### Possible investigation steps
+
+- Prioritize `Esql.recent_sponsor` when true. The sponsor was created within 15 minutes before assignment.
+  A missing creation record leaves age unknown. Check for temporary provisioning accounts and unexpected guests.
+- Resolve `Esql.target_id` and `Esql.sponsor_id` in the alerted tenant. Confirm the workload type, parent blueprint,
+  sponsor account creation date, guest status and expected support team against directory inventory.
+- Review the change request and initiating user or application. Substitute the alert values in this query to check
+  for creation in the same request. Missing creation records do not establish that this is a later change.
+
+```esql
+FROM logs-azure.auditlogs-*
+| WHERE azure.tenant_id == "<tenant>" AND azure.correlation_id == "<correlation>"
+| KEEP @timestamp, azure.auditlogs.operation_name, `azure.auditlogs.properties.target_resources.0.id`, event.outcome
+| SORT @timestamp
+```
+
+- Check the target history for rapid sponsor removal, ownership changes or unexpected disablement.
+
+### False positive analysis
+
+- Confirm initial sponsorship with the provisioning team. If necessary, scope exceptions to a verified tenant,
+  provisioning identity, managed object and sponsor. Self-assignment or a familiar display name alone is insufficient.
+
+### Response and remediation
+
+- Preserve the original audit records. If unauthorized, coordinate removal of the assignment with the workload owner,
+  verify that an approved sponsor remains and review other changes by the initiator.
+"""
+references = [
+    "https://learn.microsoft.com/en-us/entra/agent-id/sign-in-audit-logs-agents",
+    "https://learn.microsoft.com/en-us/entra/agent-id/agent-id-creation-channels",
+]
+risk_score = 21
+rule_id = "a762ce47-0e5a-4fd5-96dd-20f0339a4c1c"
+setup = """## Setup
+
+Collect Microsoft Entra audit logs through the Azure integration. This rule covers user sponsors on application
+and service principal targets, not group sponsors, user targets or removals. It includes initial assignments.
+Creation enrichment requires a successful Add user event within the lookback. Late records may miss enrichment.
+"""
+severity = "low"
+tags = [
+    "Domain: Cloud",
+    "Domain: Identity",
+    "Data Source: Azure",
+    "Data Source: Microsoft Entra ID",
+    "Data Source: Microsoft Entra ID Audit Logs",
+    "Use Case: Configuration Audit",
+    "Tactic: Persistence",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Platform: Entra ID",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+from logs-azure.auditlogs-* metadata _id, _index, _version
+| where azure.tenant_id is not null and event.outcome in ("success", "Success") and (
+    azure.auditlogs.operation_name == "Add user" or
+    (azure.auditlogs.operation_name == "Add user sponsor"
+      and `azure.auditlogs.properties.target_resources.0.type` in ("Application", "ServicePrincipal")
+      and `azure.auditlogs.properties.target_resources.1.type` == "User"))
+| eval Esql.target_id = `azure.auditlogs.properties.target_resources.0.id`,
+       Esql.target_type = `azure.auditlogs.properties.target_resources.0.type`,
+       Esql.sponsor_id = case(azure.auditlogs.operation_name == "Add user", Esql.target_id,
+         `azure.auditlogs.properties.target_resources.1.id`)
+| where Esql.target_id is not null and Esql.sponsor_id is not null
+| inline stats Esql.sponsor_created = min(@timestamp) where azure.auditlogs.operation_name == "Add user"
+    by azure.tenant_id, Esql.sponsor_id
+| where azure.auditlogs.operation_name == "Add user sponsor"
+| eval Esql.recent_sponsor = Esql.sponsor_created <= @timestamp and Esql.sponsor_created >= @timestamp - 15 minutes
+| keep @timestamp, _id, _index, _version, azure.tenant_id, azure.correlation_id, azure.auditlogs.operation_name,
+       azure.auditlogs.properties.initiated_by.user.id, azure.auditlogs.properties.initiated_by.app.servicePrincipalId,
+       Esql.*
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
