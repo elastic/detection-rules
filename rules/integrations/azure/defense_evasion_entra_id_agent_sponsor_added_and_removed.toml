@@ -32,6 +32,8 @@ user, so the audit trail is the primary evidence.
 
 #### Possible investigation steps
 
+- Prioritize `Esql.guest_sponsor` when true. The sponsor's user principal name contains `#EXT#`, which marks an
+  external guest account.
 - Identify the sponsor user and the initiating actors of both events. Determine whether the sponsor is a member of
   the agent's owning team and whether the actors normally manage agents.
 - Review the activity of the sponsor user and the actors during the sponsorship window, including agent
@@ -98,7 +100,11 @@ from logs-azure.auditlogs-* metadata _id, _index, _version
 | where azure.auditlogs.operation_name == "Remove user sponsor" and Esql.sponsor_added_at <= @timestamp
 | eval Esql.minutes_sponsored = date_diff("minute", Esql.sponsor_added_at, @timestamp),
        Esql.sponsored_object_type = `azure.auditlogs.properties.target_resources.0.type`,
-       Esql.sponsored_object_name = `azure.auditlogs.properties.target_resources.0.display_name`
+       Esql.sponsored_object_name = `azure.auditlogs.properties.target_resources.0.display_name`,
+       Esql.sponsor_user_principal_name = case(
+         `azure.auditlogs.properties.target_resources.0.modified_properties.1.display_name` == "User.UPN",
+         replace(`azure.auditlogs.properties.target_resources.0.modified_properties.1.old_value`, "\"", "")),
+       Esql.guest_sponsor = coalesce(Esql.sponsor_user_principal_name like "*#EXT#*", false)
 | where Esql.minutes_sponsored <= 60
 | keep @timestamp, _id, _index, _version, azure.tenant_id, azure.correlation_id, azure.auditlogs.operation_name,
        azure.auditlogs.properties.initiated_by.user.id, azure.auditlogs.properties.initiated_by.user.userPrincipalName,
