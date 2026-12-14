@@ -1,0 +1,122 @@
+[metadata]
+creation_date = "2026/12/14"
+integration = ["aws"]
+maturity = "production"
+updated_date = "2026/12/14"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies the first successful S3 bucket or object discovery action performed by a federated principal in an AWS
+account. An unfamiliar federated identity enumerating storage can indicate use of a stolen cloud session.
+"""
+false_positives = [
+    """
+    New users browsing S3, approved federation migrations, or inventory workflows may trigger this rule. Validate the
+    identity-provider session, source network, and principal's expected access to S3.
+    """,
+]
+from = "now-6m"
+index = ["filebeat-*", "logs-aws.cloudtrail-*"]
+language = "kuery"
+license = "Elastic License v2"
+name = "AWS S3 Discovery by Federated User"
+note = """## Triage and analysis
+
+### Investigating AWS S3 Discovery by Federated User
+
+- Confirm the federated ARN and identity-provider authentication.
+- Review the source IP, user agent, and account for prior expected activity.
+- Review event.action and identify the bucket or object resources accessed.
+- Hunt backward for ConsoleLogin and forward for GetObject activity by the same ARN.
+
+### Response and remediation
+
+Revoke the federated session and restrict S3 permissions if the activity was unauthorized.
+"""
+references = [
+    "https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListBuckets.html",
+    "https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectsV2.html",
+    "https://attack.mitre.org/techniques/T1619/",
+]
+risk_score = 21
+rule_id = "cc92dc2b-244c-44c5-bf94-6f21b91f4dd0"
+setup = "S3 management and object-level data event logging must be enabled in CloudTrail."
+severity = "low"
+tags = [
+    "Domain: Cloud",
+    "Data Source: AWS",
+    "Data Source: Amazon Web Services",
+    "Data Source: AWS CloudTrail",
+    "Data Source: AWS S3",
+    "Service: AWS S3",
+    "Use Case: Threat Detection",
+    "Tactic: Discovery",
+    "Resources: Investigation Guide",
+    "Noise: Medium",
+    "Performance: Fast",
+    "Profile: Recommended",
+    "Rule Type: New Terms",
+    "Platform: AWS",
+]
+timestamp_override = "event.ingested"
+type = "new_terms"
+
+query = '''
+data_stream.dataset: "aws.cloudtrail" and
+    event.provider: "s3.amazonaws.com" and
+    event.action: (
+        "ListBuckets" or
+        "HeadBucket" or
+        "GetBucketLocation" or
+        "ListObjects" or
+        "ListObjectsV2" or
+        "HeadObject"
+    ) and
+    event.outcome: "success" and
+    aws.cloudtrail.user_identity.type: "FederatedUser" and
+    aws.cloudtrail.user_identity.arn: * and
+    source.ip: *
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1526"
+name = "Cloud Service Discovery"
+reference = "https://attack.mitre.org/techniques/T1526/"
+
+[[rule.threat.technique]]
+id = "T1619"
+name = "Cloud Storage Object Discovery"
+reference = "https://attack.mitre.org/techniques/T1619/"
+
+
+[rule.threat.tactic]
+id = "TA0007"
+name = "Discovery"
+reference = "https://attack.mitre.org/tactics/TA0007/"
+
+[rule.investigation_fields]
+field_names = [
+    "@timestamp",
+    "aws.cloudtrail.user_identity.arn",
+    "aws.cloudtrail.user_identity.type",
+    "aws.cloudtrail.user_identity.access_key_id",
+    "source.ip",
+    "source.as.organization.name",
+    "user_agent.original",
+    "event.action",
+    "event.outcome",
+    "aws.cloudtrail.resources.arn",
+    "cloud.account.id",
+    "cloud.region",
+]
+
+[rule.new_terms]
+field = "new_terms_fields"
+value = ["aws.cloudtrail.user_identity.arn", "event.action"]
+[[rule.new_terms.history_window_start]]
+field = "history_window_start"
+value = "now-10d"
