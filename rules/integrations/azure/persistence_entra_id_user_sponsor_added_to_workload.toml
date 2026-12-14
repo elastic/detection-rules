@@ -31,7 +31,10 @@ initiating user. The audit object type alone does not establish whether this is 
 #### Possible investigation steps
 
 - Prioritize `Esql.recent_sponsor` when true. The sponsor was created within 15 minutes before assignment.
-  A missing creation record leaves age unknown. Check for temporary provisioning accounts and unexpected guests.
+  A missing creation record leaves age unknown. Check for temporary provisioning accounts.
+- Prioritize `Esql.guest_sponsor` when true. The sponsor's user principal name contains `#EXT#`, which marks an
+  external guest account. A guest sponsor gives a user from another organization a role in the workload's
+  lifecycle. Check whether the invitation was redeemed and who invited the guest.
 - Resolve `Esql.target_id` and `Esql.sponsor_id` in the alerted tenant. Confirm the workload type, parent blueprint,
   sponsor account creation date, guest status and expected support team against directory inventory.
 - Review the change request and initiating user or application. Substitute the alert values in this query to check
@@ -98,7 +101,11 @@ from logs-azure.auditlogs-* metadata _id, _index, _version
 | inline stats Esql.sponsor_created = min(@timestamp) where azure.auditlogs.operation_name == "Add user"
     by azure.tenant_id, Esql.sponsor_id
 | where azure.auditlogs.operation_name == "Add user sponsor"
-| eval Esql.recent_sponsor = Esql.sponsor_created <= @timestamp and Esql.sponsor_created >= @timestamp - 15 minutes
+| eval Esql.recent_sponsor = Esql.sponsor_created <= @timestamp and Esql.sponsor_created >= @timestamp - 15 minutes,
+       Esql.sponsor_user_principal_name = case(
+         `azure.auditlogs.properties.target_resources.0.modified_properties.1.display_name` == "User.UPN",
+         replace(`azure.auditlogs.properties.target_resources.0.modified_properties.1.new_value`, "\"", "")),
+       Esql.guest_sponsor = coalesce(Esql.sponsor_user_principal_name like "*#EXT#*", false)
 | keep @timestamp, _id, _index, _version, azure.tenant_id, azure.correlation_id, azure.auditlogs.operation_name,
        azure.auditlogs.properties.initiated_by.user.id, azure.auditlogs.properties.initiated_by.app.servicePrincipalId,
        Esql.*
