@@ -95,7 +95,7 @@ FROM logs-aws.cloudtrail-*
     AND event.outcome == "success"
     AND aws.cloudtrail.user_identity.arn IS NOT NULL
     AND aws.cloudtrail.request_parameters IS NOT NULL
-| GROK aws.cloudtrail.request_parameters """name=(?<Esql.workload_identity_name>[^,}]+)"""
+| GROK aws.cloudtrail.request_parameters """name=%{DATA:Esql.workload_identity_name}[,}]"""
 | WHERE Esql.workload_identity_name IS NOT NULL
 | STATS
     Esql.action_values = VALUES(event.action),
