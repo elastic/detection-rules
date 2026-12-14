@@ -106,8 +106,9 @@ process where host.os.type == "windows" and event.type == "start" and
 (process.name: "gpresult.exe" or ?process.pe.original_file_name == "gprslt.exe") and process.args: ("/z", "/v", "/r", "/x") and
 not (
   /* Qualys scans run gpresult from a temporary PowerShell script */
-  process.parent.name : "powershell.exe" and
-  process.parent.args : "?:\\ProgramData\\Qualys\\QualysTemp\\*.ps1"
+  ?process.parent.args != null and
+  ?process.parent.name : "powershell.exe" and
+  ?process.parent.args : "?:\\ProgramData\\Qualys\\QualysTemp\\*.ps1"
 )
 '''
 
