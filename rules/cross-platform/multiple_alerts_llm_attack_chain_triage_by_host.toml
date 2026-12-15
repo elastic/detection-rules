@@ -6,7 +6,7 @@ ES|QL COMPLETION command requires Elastic Inference Service Claude Sonnet 4.6 (.
 available in 9.3.0+
 """
 min_stack_version = "9.4.0"
-updated_date = "2026/11/16"
+updated_date = "2026/12/11"
 
 [rule]
 author = ["Elastic"]
@@ -180,13 +180,10 @@ from .alerts-security.* METADATA _id, _version, _index
 
 | EVAL message = Esql.summary,
        event.reason = Esql.summary,
-       event.outcome = CASE(
-         Esql.triage_error, "unknown",
-         TO_LOWER(Esql.verdict)),
        event.category = "intrusion_detection",
        event.action = "attack_chain_triage"
 
 | KEEP host.name, host.id, message, event.reason,
-       event.outcome, event.category, event.action, Esql.*
+       event.category, event.action, Esql.*
 '''
 
