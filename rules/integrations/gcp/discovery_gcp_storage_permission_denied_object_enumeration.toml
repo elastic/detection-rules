@@ -1,0 +1,159 @@
+[metadata]
+creation_date = "2026/12/15"
+integration = ["gcp"]
+maturity = "production"
+updated_date = "2026/12/15"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects one source IP and user agent failing Cloud Storage object reads at high volume inside a one-minute window.
+The burst must include at least 100 storage.objects.get failures with Google RPC status code 7 (PERMISSION_DENIED),
+across at least 100 distinct objects and 20 distinct buckets. That pattern matches automated object enumeration and
+permission probing, including a stolen credential walking many buckets before attempted collection.
+"""
+false_positives = [
+    """
+    Approved CSPM, DLP, backup, or inventory jobs that call storage.objects.get across many buckets and receive
+    PERMISSION_DENIED can meet these thresholds. Confirm the source IP, user agent, and ASN organization against known
+    scanners, then exclude documented automation by source.ip.
+    """,
+    """
+    A misconfigured sync or migration client retrying object reads it is not allowed to access can look similar.
+    Correlate the calling principal in the raw audit events with the change window before treating the burst as
+    malicious.
+    """,
+]
+from = "now-6m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "GCP Cloud Storage Permission Denied Object Enumeration Burst"
+note = """## Triage and analysis
+
+### Investigating GCP Cloud Storage Permission Denied Object Enumeration Burst
+
+This rule aggregates failed Cloud Storage `storage.objects.get` audit events with Google RPC status code 7
+(`PERMISSION_DENIED`) per `source.ip`, user agent, ASN organization, and one-minute window. It alerts when that
+fingerprint produces at least 100 failures, 100 distinct object names, and 20 distinct buckets in the same minute.
+`storage.objects.get` reads object data or metadata. A permission-denied burst at this scale is consistent with
+automated enumeration of object names the caller is not allowed to read.
+
+### Possible investigation steps
+
+- Review `Esql.failure_count`, `Esql.distinct_objects`, `Esql.distinct_buckets`, `Esql.buckets`,
+  `Esql.duration_sec`, `Esql.first_seen`, and `Esql.last_seen` to size the burst and see which buckets were probed.
+- Confirm whether `source.ip`, `source.as.organization.name`, and `Esql.user_agents` match a known scanner, CI
+  runner, or corporate egress. An unfamiliar ASN or a short-lived cloud VM is higher priority.
+- Pivot in Discover on the same `source.ip` and user agent between `Esql.first_seen` and `Esql.last_seen`. Identify
+  the principal (`gcp.audit.authentication_info.principal_email` or `user.email`) and whether later
+  `storage.objects.get` or `storage.objects.list` calls succeeded.
+- Check the same principal for follow-on Cloud Storage activity: object downloads, bucket IAM changes, new HMAC keys,
+  or logging-sink updates.
+- Sample `gcp.audit.resource_name` values. Sequential or wordlist-style object names support guessing. Real
+  application object names support access to a previously listed inventory.
+
+### False positive analysis
+
+- Organization-wide security scanners and backup products often walk every bucket and record permission denied on
+  objects outside their scope. Exclude those source IPs after the principal and schedule are confirmed.
+- An application rollout with a stale service account can generate a short burst. Correlate with the deploy window
+  and the calling identity before rotating credentials.
+
+### Response and remediation
+
+- If the principal is unauthorized, revoke or rotate its keys and sessions, and review IAM bindings that expose
+  `storage.objects.get` more broadly than intended.
+- Restrict Cloud Storage object reads to least privilege. Prefer per-bucket roles over project-wide or organization-wide
+  `roles/storage.objectViewer` grants for human users.
+- Confirm DATA_READ audit logging stays enabled on Cloud Storage so later successful reads are visible.
+"""
+setup = """The GCP Fleet integration (or Filebeat module) with Cloud Storage audit logs is required. `storage.objects.get`
+is a data-access method. Enable DATA_READ audit logging for the Cloud Storage API so these events are ingested into
+`logs-gcp.audit-*`.
+
+See [Cloud Storage audit logging](https://cloud.google.com/storage/docs/audit-logging) and
+[Configure Data Access audit logs](https://cloud.google.com/logging/docs/audit/configure-data-access).
+"""
+references = [
+    "https://cloud.google.com/storage/docs/audit-logging",
+    "https://cloud.google.com/storage/docs/json_api/v1/objects/get",
+    "https://cloud.google.com/logging/docs/audit/configure-data-access",
+]
+risk_score = 73
+rule_id = "19e58d2f-3a89-45fa-a3fd-afe4a021e620"
+severity = "high"
+tags = [
+    "Domain: Cloud",
+    "Data Source: GCP",
+    "Data Source: Google Cloud Platform",
+    "Data Source: GCP Audit Logs",
+    "Use Case: Threat Detection",
+    "Tactic: Discovery",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Platform: GCP",
+    "Service: GCP Cloud Storage",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+from logs-gcp.audit-* metadata _id, _index, _version
+| where event.dataset == "gcp.audit"
+    and event.action == "storage.objects.get"
+    and event.outcome == "failure"
+    and gcp.audit.resource.type == "gcs_bucket"
+    and source.ip is not null
+    and gcp.audit.status.code == 7
+| dissect gcp.audit.resource_name "projects/_/buckets/%{bucket}/objects/%{object}"
+| eval Esql.time_window = date_trunc(1 minute, @timestamp)
+| stats
+    Esql.failure_count = count(*),
+    Esql.distinct_objects = count_distinct(object),
+    Esql.distinct_buckets = count_distinct(bucket),
+    Esql.buckets = values(bucket),
+    Esql.status_codes = values(gcp.audit.status.code),
+    Esql.user_agents = values(user_agent.original),
+    Esql.first_seen = min(@timestamp),
+    Esql.last_seen = max(@timestamp)
+  by source.ip, user_agent.original, Esql.time_window, source.`as`.organization.name
+| eval Esql.duration_sec = date_diff("seconds", Esql.first_seen, Esql.last_seen)
+| where Esql.failure_count >= 100 and Esql.distinct_objects >= 100 and Esql.distinct_buckets >= 20
+| sort Esql.failure_count desc
+| keep source.ip, user_agent.original, source.`as`.organization.name, Esql.*
+'''
+
+[rule.alert_suppression]
+group_by = ["source.ip"]
+duration = {value = 30, unit = "m"}
+missing_fields_strategy = "suppress"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1619"
+name = "Cloud Storage Object Discovery"
+reference = "https://attack.mitre.org/techniques/T1619/"
+
+[rule.threat.tactic]
+id = "TA0007"
+name = "Discovery"
+reference = "https://attack.mitre.org/tactics/TA0007/"
+
+[rule.investigation_fields]
+field_names = [
+    "source.ip",
+    "source.as.organization.name",
+    "user_agent.original",
+    "Esql.time_window",
+    "Esql.failure_count",
+    "Esql.distinct_objects",
+    "Esql.distinct_buckets",
+    "Esql.buckets",
+    "Esql.user_agents",
+    "Esql.status_codes",
+    "Esql.duration_sec",
+    "Esql.first_seen",
+    "Esql.last_seen",
+]
