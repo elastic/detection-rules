@@ -26,8 +26,7 @@ false_positives = [
     """,
 ]
 from = "now-30m"
-index = ["logs-aws.cloudtrail-*"]
-language = "kuery"
+language = "esql"
 license = "Elastic License v2"
 name = "AWS Permission Enumeration via Repeated DryRun Operations"
 note = """## Triage and analysis
@@ -70,16 +69,33 @@ tags = [
     "Use Case: Threat Detection",
     "Resources: Investigation Guide",
     "Tactic: Discovery",
-    "Rule Type: Threshold",
+    "Rule Type: ES|QL",
     "Platform: AWS",
 ]
 timestamp_override = "event.ingested"
-type = "threshold"
+type = "esql"
 
 query = '''
-event.dataset:"aws.cloudtrail" and aws.cloudtrail.error_code:"Client.DryRunOperation" and
-  not aws.cloudtrail.user_identity.type:"AWSService" and
-  not aws.cloudtrail.user_identity.invoked_by:*
+from logs-aws.cloudtrail-*
+| where event.dataset == "aws.cloudtrail" and
+    aws.cloudtrail.error_code == "Client.DryRunOperation" and
+    aws.cloudtrail.user_identity.type != "AWSService" and
+    aws.cloudtrail.user_identity.invoked_by is null
+| stats
+    Esql.event_action_count_distinct = count_distinct(event.action),
+    Esql.event_action_values = values(event.action),
+    Esql.event_count = count(*),
+    Esql.timestamp_min = min(@timestamp),
+    Esql.timestamp_max = max(@timestamp),
+    Esql.user_agent_original_values = values(user_agent.original),
+    Esql.source_ip_values = values(source.ip),
+    Esql.source_as_organization_name_values = values(source.as.organization.name),
+    Esql.cloud_region_values = values(cloud.region)
+  by aws.cloudtrail.user_identity.arn, aws.cloudtrail.user_identity.type, cloud.account.id
+| where Esql.event_action_count_distinct >= 5
+| keep aws.cloudtrail.user_identity.arn, aws.cloudtrail.user_identity.type, cloud.account.id,
+    Esql.event_action_count_distinct, Esql.event_action_values, Esql.event_count, Esql.timestamp_min, Esql.timestamp_max,
+    Esql.user_agent_original_values, Esql.source_ip_values, Esql.source_as_organization_name_values, Esql.cloud_region_values
 '''
 
 
@@ -133,9 +149,10 @@ field_names = [
     "aws.cloudtrail.request_id",
 ]
 
-[rule.threshold]
-field = ["aws.cloudtrail.user_identity.arn"]
-value = 1
-[[rule.threshold.cardinality]]
-field = "event.action"
-value = 5
+[rule.alert_suppression]
+group_by = ["aws.cloudtrail.user_identity.arn"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.alert_suppression.duration]
+unit = "m"
+value = 30

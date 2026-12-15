@@ -9,7 +9,7 @@ author = ["Elastic"]
 description = """
 Identifies a successful AWS CloudTrail API call whose user_agent.original carries an AI coding agent or AI SDK/
 orchestration-framework client token (for example claude-code, cursor, copilot, or opencode) while the calling
-identity is a non-console AssumedRole session backed by a compute role. This is a broad, best-effort catalog of
+identity is a non-console AssumedRole session whose session name is an EC2 instance ID (an instance profile role). This is a broad, best-effort catalog of
 known AI coding-agent and AI SDK/orchestration-framework product and package names; most have not been directly
 observed in telemetry and are included based on public product/package naming conventions rather than confirmed
 wire format. These client tokens are expected on an interactive developer session, not on a non-interactive
@@ -33,7 +33,7 @@ note = """## Triage and analysis
 
 ### Investigating AWS AI Coding Agent Client Used from a Non-Interactive Role
 
-AI coding agent and AI SDK/orchestration-framework clients identify themselves in `user_agent.original` and are expected to call AWS APIs from an interactive developer session, using a human/SSO identity or a locally assumed role. This rule flags a broad, best-effort list of known client tokens appearing on a non-console `AssumedRole` session issued by a Role (for example, an EC2 instance profile or other compute role) — a combination that suggests the agent tooling itself is running on infrastructure the legitimate owner does not control, or expect. Most of these tokens have not been directly observed in live telemetry; they are included on a product/package-naming basis and should be validated against your own environment's traffic.
+AI coding agent and AI SDK/orchestration-framework clients identify themselves in `user_agent.original` and are expected to call AWS APIs from an interactive developer session, using a human/SSO identity or a locally assumed role. This rule flags a broad, best-effort list of known client tokens appearing on a non-console `AssumedRole` session issued by a Role (for example, an EC2 instance profile or other compute role) — a combination that suggests the agent tooling itself is running on infrastructure the legitimate owner does not control, or expect. The rule requires the session name to be an EC2 instance ID (`i-*`), so ordinary developer AssumeRole sessions are not matched; compute roles on other services (ECS, Lambda, EKS) are not covered. Most of these tokens have not been directly observed in live telemetry; they are included on a product/package-naming basis and should be validated against your own environment's traffic.
 
 ### Possible investigation steps
 
@@ -89,7 +89,8 @@ from logs-aws.cloudtrail-* metadata _id, _version, _index
     ) and
     aws.cloudtrail.session_credential_from_console is null and
     aws.cloudtrail.user_identity.type == "AssumedRole" and
-    aws.cloudtrail.user_identity.session_context.session_issuer.type == "Role"
+    aws.cloudtrail.user_identity.session_context.session_issuer.type == "Role" and
+    aws.cloudtrail.user_identity.arn rlike """arn:aws[a-z-]*:sts::[0-9]{12}:assumed-role/[^/]+/i-[0-9a-f]{8,17}"""
 | keep _id, _version, _index, @timestamp, event.action, event.provider, event.outcome,
     aws.cloudtrail.user_identity.arn, aws.cloudtrail.user_identity.type,
     aws.cloudtrail.user_identity.session_context.session_issuer.arn,

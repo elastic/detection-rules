@@ -8,7 +8,7 @@ updated_date = "2026/12/04"
 author = ["Elastic"]
 description = """
 Identifies the first successful Amazon SageMaker endpoint invocation (InvokeEndpoint, InvokeEndpointAsync, or
-InvokeEndpointWithResponseStream) seen for a given combination of account, caller identity, and source IP address
+InvokeEndpointWithResponseStream) seen for a given combination of account, caller identity, and source network (ASN)
 over the last 7 days. SageMaker inference endpoints are normally invoked by a small, stable set of application
 backends; a brand-new account/identity/source-IP combination calling the endpoint can indicate stolen or leaked
 AWS credentials being replayed from a developer's own machine, a compromised host inside the account's VPC, or
@@ -18,7 +18,7 @@ cost and potentially extracting model outputs or proprietary model behavior.
 false_positives = [
     """
     A new, legitimate application backend, notebook, or automation host invoking the endpoint for the first time,
-    or an existing caller rotating to a new source IP address. Validate the caller identity and whether this usage
+    or an existing caller rotating to a new source network (ASN). Validate the caller identity and whether this usage
     pattern is expected before escalating.
     """,
 ]
@@ -31,7 +31,7 @@ note = """## Triage and analysis
 
 ### Investigating AWS SageMaker Endpoint Invocation Detected
 
-SageMaker inference endpoints are normally invoked by a small, stable set of application backends. This rule flags the first successful `InvokeEndpoint`/`InvokeEndpointAsync`/`InvokeEndpointWithResponseStream` call seen for a given `cloud.account.id`/`user.name`/`source.ip` combination in the last 7 days, since a brand-new combination is worth analyst review whether it originated from an expected internal backend, internal automation, or has been stolen/replayed from outside the organization. Note that this requires the SageMaker data-event CloudTrail logging to be enabled for the relevant endpoint/trail.
+SageMaker inference endpoints are normally invoked by a small, stable set of application backends. This rule flags the first successful `InvokeEndpoint`/`InvokeEndpointAsync`/`InvokeEndpointWithResponseStream` call seen for a given `cloud.account.id`/`user.name`/`source.as.organization.name` combination in the last 7 days, since a brand-new combination is worth analyst review whether it originated from an expected internal backend, internal automation, or has been stolen/replayed from outside the organization. Note that this requires the SageMaker data-event CloudTrail logging to be enabled for the relevant endpoint/trail.
 
 ### Possible investigation steps
 
@@ -43,7 +43,7 @@ SageMaker inference endpoints are normally invoked by a small, stable set of app
 
 ### False positive analysis
 
-- A legitimate application backend or automation host invoking the endpoint for the first time, or from a new source IP, as part of expected architecture. Validate and exclude known identities/hosts after confirmation.
+- A legitimate application backend or automation host invoking the endpoint for the first time, or from a new source network, as part of expected architecture. Validate and exclude known identities/hosts after confirmation.
 
 ### Response and remediation
 
@@ -127,13 +127,13 @@ field_names = [
 
 [rule.new_terms]
 field = "new_terms_fields"
-value = ["cloud.account.id", "user.name", "source.ip"]
+value = ["cloud.account.id", "user.name", "source.as.organization.name"]
 [[rule.new_terms.history_window_start]]
 field = "history_window_start"
 value = "now-7d"
 
 [rule.alert_suppression]
-group_by = ["cloud.account.id", "user.name", "source.ip"]
+group_by = ["cloud.account.id", "user.name", "source.as.organization.name"]
 missing_fields_strategy = "suppress"
 
 [rule.alert_suppression.duration]
