@@ -2,7 +2,7 @@
 creation_date = "2020/01/05"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/11/23"
+updated_date = "2026/12/11"
 
 [rule]
 author = ["Elastic"]
@@ -11,7 +11,7 @@ Identifies attempts to create a local account that will be hidden from the macOS
 attempt to evade user attention while maintaining persistence using a separate local account.
 """
 from = "now-9m"
-index = ["logs-endpoint.events.*"]
+index = ["logs-endpoint.events.process-*"]
 language = "eql"
 license = "Elastic License v2"
 name = "Potential Hidden Local User Account Creation"
@@ -60,7 +60,7 @@ timestamp_override = "event.ingested"
 type = "eql"
 
 query = '''
-process where host.os.type == "macos" and event.type in ("start", "process_started") and
+process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
  process.name == "dscl" and process.args like~ "IsHidden" and process.args like~ ("create", "-create") and 
  process.args like~ ("true", "1", "yes")
 '''
