@@ -1,0 +1,54 @@
+[metadata]
+bypass_bbr_timing = true
+creation_date = "2026/12/02"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/02"
+
+[rule]
+author = ["Elastic"]
+building_block_type = "default"
+description = """
+Identifies smbutil view or showmount on macOS, which list the SMB shares or NFS exports offered by a remote host.
+Adversaries enumerate shares to find data to collect and systems to move to. Users and administrators browse shares the
+same way, so each match produces a building block signal for correlation.
+"""
+from = "now-9m"
+index = ["logs-endpoint.events.process-*"]
+language = "eql"
+license = "Elastic License v2"
+name = "Network Share Discovery via Smbutil or Showmount"
+risk_score = 21
+rule_id = "7d29b7a2-6d2b-48c9-a412-9c5e13a398f6"
+severity = "low"
+tags = [
+    "Domain: Endpoint",
+    "OS: macOS",
+    "Use Case: Threat Detection",
+    "Tactic: Discovery",
+    "Data Source: Elastic Defend",
+    "Rule Type: BBR",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: macOS",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
+  ((process.name == "smbutil" and process.args == "view") or process.name == "showmount")
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1135"
+name = "Network Share Discovery"
+reference = "https://attack.mitre.org/techniques/T1135/"
+
+[rule.threat.tactic]
+id = "TA0007"
+name = "Discovery"
+reference = "https://attack.mitre.org/tactics/TA0007/"
