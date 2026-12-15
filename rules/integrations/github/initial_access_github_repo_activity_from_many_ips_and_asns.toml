@@ -1,0 +1,149 @@
+[metadata]
+creation_date = "2026/12/15"
+integration = ["github"]
+maturity = "production"
+min_stack_comments = "ES|QL IP_LOCATION requires 9.5.0+."
+min_stack_version = "9.5.0"
+updated_date = "2026/12/15"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects a single GitHub user, bot, or app identity accessing one repository from many distinct IP addresses spread
+across many autonomous systems (ASNs) in a short window. Source IPs are resolved to ASNs at query time. Adversaries that
+steal a GitHub token, or mint a GitHub App installation token, and route requests through a residential or rotating
+proxy service produce this pattern, with nearly every request coming from a different home or mobile IP on a different
+ISP.
+"""
+false_positives = [
+    """
+    Shared automation, CI runners hosted across several cloud providers, and users who roam across VPNs and mobile
+    networks can reach the thresholds. Review `Esql.asn_org_values` and add exceptions for known identities.
+    """,
+]
+from = "now-35m"
+interval = "10m"
+language = "esql"
+license = "Elastic License v2"
+name = "GitHub Account Activity on a Repository from Many IPs and ASNs"
+note = """## Triage and analysis
+
+### Investigating GitHub Account Activity on a Repository from Many IPs and ASNs
+
+This rule alerts when one identity touches one repository from at least 10 distinct IPs on at least 8 distinct ASNs within
+35 minutes. Legitimate use rarely spreads across that many unrelated networks. A residential proxy, which distributes
+requests across home and mobile connections to defeat IP-based blocking, does. The pattern applies to users, PATs, OAuth
+apps, and GitHub App bots. Installation tokens are logged under the app's bot name, so the bot identity may not reveal who
+requested the token. API request events (`api.request`) require GitHub audit log streaming with API Request Events enabled.
+
+### Possible investigation steps
+
+- Review `Esql.asn_org_values`. Many consumer ISPs and mobile carriers for a service account or bot, whose normal egress
+  is a small set of cloud networks, is a strong indicator of token theft behind a proxy.
+- Review `Esql.action_values` and `Esql.user_agent_values`. Clones with a `git/` client and API calls with `curl` from the
+  same identity are common in this pattern.
+- Check what the identity normally does: its usual repositories, ASNs, and clients over the previous weeks.
+- Determine how the credential was obtained. For a GitHub App bot, review the system that mints installation tokens and
+  the credential it used.
+- Identify the first event in the window. Earlier reconnaissance, such as repository lookups, branch listings, and failed
+  requests, often comes from a single IP before the proxy phase.
+
+### False positive analysis
+
+- Shared build systems or runners spread across several cloud providers can reach many IPs and ASNs.
+- Users on VPNs or switching between mobile and home networks rarely reach 8 ASNs on one repository in 35 minutes. If
+  they do, exclude the account.
+
+### Response and remediation
+
+- Revoke the token or credential and rotate the secret used to mint it.
+- Block the observed IPs where practical and review activity on other repositories from the same IPs.
+- Treat the repository content as exposed and rotate secrets it contains.
+- Restrict the identity's access to the minimum set of repositories.
+"""
+risk_score = 73
+rule_id = "7137fc6d-c276-4971-8a07-865cbaae1fbc"
+severity = "high"
+tags = [
+    "Domain: Cloud",
+    "Domain: SaaS",
+    "Platform: GitHub",
+    "Use Case: Threat Detection",
+    "Use Case: UEBA",
+    "Tactic: Initial Access",
+    "Tactic: Collection",
+    "Data Source: Github",
+    "Data Source: GitHub Audit Logs",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-github.audit-*
+| where data_stream.dataset == "github.audit"
+    and user.name is not null
+    and github.repo is not null
+    and github.actor_ip is not null
+    and event.action in ("git.clone", "git.fetch", "repo.download_zip", "api.request")
+| ip_location asn = github.actor_ip with { "database_file": "GeoLite2-ASN.mmdb", "properties": ["asn", "organization_name"] }
+| where asn.asn is not null
+| stats
+    Esql.event_count = count(*),
+    Esql.ip_count_distinct = count_distinct(github.actor_ip),
+    Esql.asn_count_distinct = count_distinct(asn.asn),
+    Esql.asn_org_values = values(asn.organization_name),
+    Esql.action_values = values(event.action),
+    Esql.user_agent_values = values(github.user_agent),
+    Esql.timestamp_min = min(@timestamp),
+    Esql.timestamp_max = max(@timestamp)
+  by user.name, github.repo
+| where Esql.ip_count_distinct >= 10 and Esql.asn_count_distinct >= 8
+| keep user.name, github.repo, Esql.*
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1078"
+name = "Valid Accounts"
+reference = "https://attack.mitre.org/techniques/T1078/"
+[[rule.threat.technique.subtechnique]]
+id = "T1078.004"
+name = "Cloud Accounts"
+reference = "https://attack.mitre.org/techniques/T1078/004/"
+
+
+
+[rule.threat.tactic]
+id = "TA0001"
+name = "Initial Access"
+reference = "https://attack.mitre.org/tactics/TA0001/"
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1213"
+name = "Data from Information Repositories"
+reference = "https://attack.mitre.org/techniques/T1213/"
+[[rule.threat.technique.subtechnique]]
+id = "T1213.003"
+name = "Code Repositories"
+reference = "https://attack.mitre.org/techniques/T1213/003/"
+
+
+
+[rule.threat.tactic]
+id = "TA0009"
+name = "Collection"
+reference = "https://attack.mitre.org/tactics/TA0009/"
+
+[rule.alert_suppression]
+group_by = ["user.name", "github.repo"]
+missing_fields_strategy = "suppress"
+
+[rule.alert_suppression.duration]
+unit = "m"
+value = 60
+

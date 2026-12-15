@@ -4,15 +4,16 @@ integration = ["github"]
 maturity = "production"
 min_stack_comments = "ES|QL IP_LOCATION requires 9.5.0+."
 min_stack_version = "9.5.0"
-updated_date = "2026/11/03"
+updated_date = "2026/12/15"
 
 [rule]
 author = ["Elastic"]
 description = """
-Detects git clone, git push, or ZIP download authenticated with a classic PAT, fine-grained PAT, or OAuth access token
-from an autonomous system (ASN) not previously seen for that user in the last 7 days. The source IP is resolved to its
-ASN at query time, so address churn inside the same ISP or cloud provider does not produce new alerts. A token used
-from an unfamiliar ASN can indicate credential theft or use from an unauthorized location.
+Detects git clone, git push, or ZIP download authenticated with a classic PAT, fine-grained PAT, OAuth access token, or
+GitHub App server-to-server token from an autonomous system (ASN) not previously seen for that user in the last 7 days.
+The source IP is resolved to its ASN at query time, so address churn inside the same ISP or cloud provider does not
+produce new alerts. A token used from an unfamiliar ASN can indicate credential theft or use from an unauthorized
+location.
 """
 false_positives = [
     """
@@ -29,7 +30,7 @@ note = """## Triage and analysis
 
 ### Investigating GitHub Token Clone Push or ZIP from Unusual ASN
 
-First-seen `user.name` + ASN on `git.clone`, `git.push`, or `repo.download_zip` over a 7-day look-back, using classic PATs, fine-grained PATs, or OAuth tokens. The IP is resolved to its ASN at query time (`IP_LOCATION` / GeoLite2-ASN), so this keys on the source network rather than the raw IP — address churn inside one ISP or cloud provider does not re-alert. Sibling production rule `GitHub Activity on a Private Repository from an Unusual ASN` applies the same ASN approach to clone/push on private repos.
+First-seen `user.name` + ASN on `git.clone`, `git.push`, or `repo.download_zip` over a 7-day look-back, using classic PATs, fine-grained PATs, OAuth tokens, or GitHub App server-to-server (installation) tokens. App tokens are logged under the app's bot name, so a stolen or minted installation token used from a new network shows up as the bot `user.name` appearing from a new ASN. The IP is resolved to its ASN at query time (`IP_LOCATION` / GeoLite2-ASN), so this keys on the source network rather than the raw IP — address churn inside one ISP or cloud provider does not re-alert. Sibling production rule `GitHub Activity on a Private Repository from an Unusual ASN` applies the same ASN approach to clone/push on private repos.
 
 ### Possible investigation steps
 
@@ -60,6 +61,7 @@ tags = [
     "Domain: SaaS",
     "Platform: GitHub",
     "Use Case: Threat Detection",
+    "Use Case: UEBA",
     "Tactic: Collection",
     "Tactic: Exfiltration",
     "Tactic: Initial Access",
@@ -77,7 +79,8 @@ query = '''
 FROM logs-github.audit-*
 | WHERE event.dataset == "github.audit"
   AND event.action IN ("git.clone", "git.push", "repo.download_zip")
-  AND github.programmatic_access_type IN ("OAuth access token", "Fine-grained personal access token", "Personal access token")
+  AND github.programmatic_access_type IN ("OAuth access token", "Fine-grained personal access token", "Personal access token", "Personal access token (classic)", "GitHub App server-to-server token")
+  AND NOT (github.programmatic_access_type == "GitHub App server-to-server token" AND user.name IN ("copilot", "github-actions[bot]"))
   AND user.name IS NOT NULL AND github.actor_ip IS NOT NULL
 | IP_LOCATION asn = github.actor_ip WITH { "database_file": "GeoLite2-ASN.mmdb", "properties": ["asn", "organization_name"] }
 | IP_LOCATION geo = github.actor_ip WITH { "properties": ["country_iso_code"] }
@@ -114,6 +117,7 @@ reference = "https://attack.mitre.org/techniques/T1567/"
 id = "T1567.001"
 name = "Exfiltration to Code Repository"
 reference = "https://attack.mitre.org/techniques/T1567/001/"
+
 
 
 [rule.threat.tactic]
@@ -166,10 +170,15 @@ name = "Application Access Token"
 reference = "https://attack.mitre.org/techniques/T1550/001/"
 
 
+
 [rule.threat.tactic]
 id = "TA0005"
 name = "Defense Evasion"
 reference = "https://attack.mitre.org/tactics/TA0005/"
+
+[rule.alert_suppression]
+group_by = ["user.name"]
+missing_fields_strategy = "suppress"
 
 [rule.investigation_fields]
 field_names = [
@@ -186,4 +195,7 @@ field_names = [
     "Esql_priv.token_id_values",
 ]
 
+[rule.alert_suppression.duration]
+unit = "m"
+value = 60
 
