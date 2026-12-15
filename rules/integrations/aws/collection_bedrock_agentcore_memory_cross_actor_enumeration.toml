@@ -7,14 +7,14 @@ updated_date = "2026/12/03"
 [rule]
 author = ["Elastic"]
 description = """
-Identifies a single caller querying Amazon Bedrock AgentCore Memory events for more than one distinct actor within the
-same Memory resource. AgentCore Memory's ListActors and ListSessions APIs take only a "memoryId" (ListActors) or an
-"actorId" (ListSessions) with no check that the caller "owns" that actor, and ListEvents returns full event content for
-any correctly paired "actorId"/"sessionId". A principal holding ListActors/ListSessions/ListEvents on a shared Memory
-resource can therefore enumerate every actor and session and read their stored history with no per-actor authorization
-check anywhere in the chain. A legitimate workload normally only ever queries its own actor's records, so one caller
-touching multiple distinct actors is a strong signal of this cross-tenant read path being exercised rather than routine
-use.
+Identifies a single caller reading Amazon Bedrock AgentCore Memory data with ListEvents, GetEvent, or ListSessions for
+more than one distinct actor within the same Memory resource. AgentCore Memory's ListActors API takes only a "memoryId",
+ListSessions takes an "actorId" with no check that the caller "owns" that actor, and ListEvents and GetEvent return the
+stored event content for any correctly paired "actorId"/"sessionId". A principal holding these permissions on a shared
+Memory resource can therefore enumerate every actor and session and read their stored history with no per-actor
+authorization check anywhere in the chain. A legitimate workload normally only ever queries its own actor's records, so
+one caller touching multiple distinct actors is a strong signal of this cross-tenant read path being exercised rather
+than routine use.
 """
 false_positives = [
     """
@@ -39,12 +39,12 @@ name = "AWS Bedrock AgentCore Memory Cross-Actor Enumeration"
 note = """## Triage and analysis
 
 ### Investigating AWS Bedrock AgentCore Memory Cross-Actor Enumeration
-This rule fires when a single caller's `ListEvents` calls against one AgentCore Memory resource span more than one distinct `actorId` within the rule's lookback window.
-AgentCore Memory's `ListActors` API takes only a `memoryId` and enumerates every actor on that resource with no caller-identity scoping; `ListSessions` takes an `actorId` but never verifies the caller owns it; `ListEvents` then returns full event content for any correctly paired `actorId`/`sessionId`. Combined, these three APIs let any caller with the right IAM permissions enumerate and read every actor's session history on a shared Memory resource.
+This rule fires when a single caller's `ListEvents`, `GetEvent`, or `ListSessions` calls against one AgentCore Memory resource span more than one distinct `actorId` within the rule's lookback window. Alerts are suppressed for 8 hours per caller and Memory resource, so continued reads by the same caller do not raise a new alert in that period.
+AgentCore Memory's `ListActors` API takes only a `memoryId` and enumerates every actor on that resource with no caller-identity scoping; `ListSessions` takes an `actorId` but never verifies the caller owns it; `ListEvents` and `GetEvent` then return stored event content for any correctly paired `actorId`/`sessionId`. Combined, these APIs let any caller with the right IAM permissions enumerate and read every actor's session history on a shared Memory resource. `ListActors` carries no `actorId`, so it is not matched by this rule but is useful context during triage.
 
 ### Possible investigation steps
 - Review `aws.cloudtrail.user_identity.arn`, `user_agent.original`, and `source.ip` for the caller and confirm whether this identity is expected to manage records for multiple actors.
-- Pull all `ListEvents`/`ListSessions`/`ListActors` calls from this caller against this `memoryId` in a wider window to see the full scope of enumeration.
+- Because alerts are suppressed for 8 hours per caller and Memory resource, check the suppressed alert count and pull all `ListEvents`/`GetEvent`/`ListSessions`/`ListActors` calls from this caller against this `memoryId` in a wider window to see the full scope of enumeration, including any actors read after the first alert.
 - Check whether a preceding `ListActors` call (memoryId-only, no actor scoping) from the same caller occurred shortly before, which would indicate active enumeration rather than incidental access to a couple of known actors.
 - Confirm with the team that owns the Memory resource whether this caller is a known multi-actor service identity.
 
@@ -52,7 +52,7 @@ AgentCore Memory's `ListActors` API takes only a `memoryId` and enumerates every
 - A legitimate shared orchestrator or administrative service that manages records for multiple actors by design. Confirm the caller identity is a known automation/service role and add it to a known-good exceptions list if so.
 
 ### Response and remediation
-- If unauthorized, restrict the caller's IAM policy to remove `bedrock-agentcore:ListActors`/`ListSessions`/`ListEvents` on this Memory resource, or scope access to only the actor(s) that caller is meant to serve.
+- If unauthorized, restrict the caller's IAM policy to remove `bedrock-agentcore:ListActors`/`ListSessions`/`ListEvents`/`GetEvent` on this Memory resource, or scope access to only the actor(s) that caller is meant to serve.
 - Review all records retrieved by this caller across every distinct actor touched for potential data exposure.
 - Consider whether the Memory resource should be split per-tenant/per-actor rather than shared, if cross-actor access is never expected.
 """
@@ -83,13 +83,14 @@ type = "esql"
 query = '''
 FROM logs-aws.cloudtrail-*
 | WHERE event.provider == "bedrock-agentcore.amazonaws.com"
-    AND event.action == "ListEvents"
+    AND event.action IN ("ListEvents", "GetEvent", "ListSessions")
     AND event.outcome == "success"
     AND aws.cloudtrail.user_identity.arn IS NOT NULL
     AND aws.cloudtrail.request_parameters IS NOT NULL
     AND NOT aws.cloudtrail.user_identity.arn RLIKE """arn:[^:]+:sts::[0-9]{12}:assumed-role/AmazonBedrockAgentCoreHarnessDefaultServiceRole[^/]*/[^/]+"""
 | GROK aws.cloudtrail.request_parameters """actorId=(?<Esql.actor_id>[^,}]+)"""
 | GROK aws.cloudtrail.request_parameters """memoryId=(?<Esql.memory_id>[^,}]+)"""
+| EVAL Esql.memory_id = TRIM(Esql.memory_id)
 | WHERE Esql.actor_id IS NOT NULL AND Esql.memory_id IS NOT NULL
 | STATS
     Esql.distinct_actors_count = COUNT_DISTINCT(Esql.actor_id),
@@ -143,4 +144,10 @@ id = "AML.TA0012"
 name = "Privilege Escalation"
 reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
 
+[rule.alert_suppression]
+group_by = ["aws.cloudtrail.user_identity.arn", "Esql.memory_id"]
+missing_fields_strategy = "doNotSuppress"
 
+[rule.alert_suppression.duration]
+unit = "h"
+value = 8
