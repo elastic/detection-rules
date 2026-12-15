@@ -28,6 +28,7 @@ from .rule_loader import DeprecatedCollection, RuleCollection
 from .utils import load_etc_dump, save_etc_dump
 
 REPO_DOCS_DIR = "docs-dev"
+EXCEL_MAX_TIP_LEN = 255  # Excel's maximum length for a hyperlink screen tip
 
 
 class PackageDocument(xlsxwriter.Workbook):
@@ -245,13 +246,18 @@ class PackageDocument(xlsxwriter.Workbook):
                     coverage_str = "\n\n"
                     coverage_str += "\n".join(f"{sub_dir}: {count}" for sub_dir, count in coverage.items())
 
+                tip = f"{technique_id}{coverage_str}"
+                # Excel limits hyperlink screen tips to 255 characters; XlsxWriter >= 3.3 raises if exceeded
+                if len(tip) > EXCEL_MAX_TIP_LEN:
+                    tip = tip[: EXCEL_MAX_TIP_LEN - 3] + "..."
+
                 _ = worksheet.write_url(  # type: ignore[reportUnknownMemberType]
                     row,
                     column,
                     technique_url + technique_id.replace(".", "/"),
                     cell_format=fmt,
                     string=technique["name"],
-                    tip=f"{technique_id}{coverage_str}",
+                    tip=tip,
                 )
 
         _ = worksheet.autofilter(0, 0, max([len(v) for _, v in matrix.items()]) + 1, len(tactics) - 1)  # type: ignore[reportUnknownMemberType]
