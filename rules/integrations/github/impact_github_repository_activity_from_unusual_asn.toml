@@ -9,17 +9,16 @@ updated_date = "2026/12/15"
 [rule]
 author = ["Elastic"]
 description = """
-Detects when a GitHub user pushes to or clones a private repository, or a GitHub bot or app makes API requests or ZIP
-downloads, from an autonomous system (ASN) not previously seen for that user in the last 7 days. The source IP is
-resolved to its ASN at query time, so address churn inside the same ISP or cloud provider does not produce new alerts.
-Adversaries may access private repositories from unfamiliar ASNs to exfiltrate sensitive code or data, potentially
-indicating a compromise or unauthorized access.
+Detects when a GitHub user pushes to or clones a private repository from an autonomous system (ASN) not previously seen
+for that user in the last 7 days. The source IP is resolved to its ASN at query time, so address churn inside the same
+ISP or cloud provider does not produce new alerts. Adversaries may access private repositories from unfamiliar ASNs to
+exfiltrate sensitive code or data, potentially indicating a compromise or unauthorized access.
 """
 false_positives = [
     """
     Developers travelling or switching between home, mobile and corporate networks will appear from a new ASN the first
-    time each is used. CI runners, cloud build services, and GitHub Apps appear once per cloud provider ASN; add
-    exceptions for known automation identities if the volume is high.
+    time each is used. CI runners and cloud build services appear once per cloud provider ASN; add exceptions for known
+    automation identities if the volume is high.
     """,
 ]
 from = "now-10085m"
@@ -58,11 +57,8 @@ type = "esql"
 
 query = '''
 FROM logs-github.audit-*
-| WHERE event.dataset == "github.audit"
-  AND (
-    (event.action IN ("git.push", "git.clone") AND github.repository_public == false)
-    OR (event.action IN ("api.request", "repo.download_zip") AND github.programmatic_access_type == "GitHub App server-to-server token")
-  )
+| WHERE event.dataset == "github.audit" AND event.action IN ("git.push", "git.clone")
+  AND github.repository_public == false
   AND user.name IS NOT NULL AND github.actor_ip IS NOT NULL
 | IP_LOCATION asn = github.actor_ip WITH { "database_file": "GeoLite2-ASN.mmdb", "properties": ["asn", "organization_name"] }
 | IP_LOCATION geo = github.actor_ip WITH { "properties": ["country_iso_code"] }
