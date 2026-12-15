@@ -80,7 +80,6 @@ FROM logs-github.audit-*
 | WHERE event.dataset == "github.audit"
   AND event.action IN ("git.clone", "git.push", "repo.download_zip")
   AND github.programmatic_access_type IN ("OAuth access token", "Fine-grained personal access token", "Personal access token", "Personal access token (classic)", "GitHub App server-to-server token")
-  AND NOT (github.programmatic_access_type == "GitHub App server-to-server token" AND user.name IN ("copilot", "github-actions[bot]"))
   AND user.name IS NOT NULL AND github.actor_ip IS NOT NULL
 | IP_LOCATION asn = github.actor_ip WITH { "database_file": "GeoLite2-ASN.mmdb", "properties": ["asn", "organization_name"] }
 | IP_LOCATION geo = github.actor_ip WITH { "properties": ["country_iso_code"] }
