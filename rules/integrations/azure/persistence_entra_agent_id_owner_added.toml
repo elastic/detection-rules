@@ -77,8 +77,8 @@ tags = [
     "Domain: Cloud",
     "Domain: Identity",
     "Data Source: Azure",
-    "Data Source: Microsoft Entra ID Audit Logs",
-    "Data Source: Microsoft Entra ID Sign-In Logs",
+    "Data Source: Entra ID Audit Logs",
+    "Data Source: Entra ID Sign-In Logs",
     "Data Source: Microsoft Graph Activity Logs",
     "Use Case: Threat Detection",
     "Tactic: Persistence",
@@ -100,7 +100,7 @@ from logs-azure.auditlogs-*, logs-azure.signinlogs-*, logs-azure.graphactivitylo
     or (data_stream.dataset == "azure.signinlogs" and azure.signinlogs.properties.status.error_code == 0
       and azure.signinlogs.properties.agent.agent_type in ("agentIdentityBlueprintPrincipal", "agenticAppInstance")))
 | eval route = case(data_stream.dataset == "azure.graphactivitylogs", to_lower(url.path))
-| grok route """^/+(?:beta|v1\.0)/serviceprincipals/%{UUID:graph_id}/(?:microsoft\.)?graph\.agentidentity(?:blueprintprincipal)?/owners/\$ref$"""
+| grok route """^/+(?:beta|v1\.0)/serviceprincipals/(?:(?:microsoft\.)?graph\.agentidentity(?:blueprintprincipal)?/%{UUID:trailing_id}|%{UUID:leading_id}/(?:microsoft\.)?graph\.agentidentity(?:blueprintprincipal)?)/owners/\$ref$"""
 | eval Esql.target_id = `azure.auditlogs.properties.target_resources.1.id`,
        Esql.owner_id = `azure.auditlogs.properties.target_resources.0.id`,
        Esql.app_id = case(data_stream.dataset == "azure.signinlogs", azure.signinlogs.properties.app_id,
@@ -108,7 +108,7 @@ from logs-azure.auditlogs-*, logs-azure.signinlogs-*, logs-azure.graphactivitylo
            and `azure.auditlogs.properties.target_resources.0.modified_properties.2.display_name` == "Application.AppId",
          replace(`azure.auditlogs.properties.target_resources.0.modified_properties.2.new_value`, "\"", "")),
        Esql.principal_id = case(data_stream.dataset == "azure.signinlogs", azure.signinlogs.properties.service_principal_id,
-         azure.auditlogs.operation_name == "Add owner to service principal", Esql.target_id, graph_id),
+         azure.auditlogs.operation_name == "Add owner to service principal", Esql.target_id, coalesce(leading_id, trailing_id)),
        kind = case(route is null, azure.signinlogs.properties.agent.agent_type,
          contains(route, "agentidentityblueprintprincipal"), "agentIdentityBlueprintPrincipal", "agenticAppInstance")
 | where Esql.app_id is not null or Esql.principal_id is not null

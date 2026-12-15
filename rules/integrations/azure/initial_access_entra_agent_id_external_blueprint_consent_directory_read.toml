@@ -67,8 +67,8 @@ tags = [
     "Domain: Cloud",
     "Domain: Identity",
     "Data Source: Azure",
-    "Data Source: Microsoft Entra ID Audit Logs",
-    "Data Source: Microsoft Entra ID Sign-In Logs",
+    "Data Source: Entra ID Audit Logs",
+    "Data Source: Entra ID Sign-In Logs",
     "Use Case: Threat Detection",
     "Tactic: Initial Access",
     "Resources: Investigation Guide",
@@ -86,7 +86,7 @@ from logs-azure.auditlogs-*, logs-azure.signinlogs-*, logs-azure.graphactivitylo
     instance = data_stream.dataset == "azure.signinlogs" and azure.signinlogs.properties.agent.agent_type == "agenticAppInstance"
       and event.outcome in ("success", "Success"),
     accessed = data_stream.dataset == "azure.graphactivitylogs" and http.request.method == "GET"
-      and url.path in ("/v1.0/users", "/v1.0/groups") and http.response.status_code == 200
+      and url.path in ("/v1.0/users", "/v1.0/groups", "/beta/users", "/beta/groups") and http.response.status_code == 200
 | where consent or instance or accessed
 | eval child = case(instance, azure.signinlogs.properties.app_id, accessed, azure.graphactivitylogs.properties.app_id),
     raw = case(consent, event.original)
