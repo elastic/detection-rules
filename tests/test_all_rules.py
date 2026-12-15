@@ -1109,22 +1109,22 @@ class TestRuleMetadata(BaseRuleTest):
                     failures.append(err_msg)
                 # checks if rule has index pattern integration and the integration tag exists
                 # ignore the External Alerts rule, Threat Indicator Matching Rules, Guided onboarding
-                elif any(
-                    re.search("|".join(non_dataset_packages), i, re.IGNORECASE)
-                    for i in rule.contents.data.get("index") or []
+                elif (
+                    any(
+                        re.search("|".join(non_dataset_packages), i, re.IGNORECASE)
+                        for i in rule.contents.data.get("index") or []
+                    )
+                    and not rule.contents.metadata.integration
+                    and rule.id not in definitions.IGNORE_IDS
+                    and rule.contents.data.type not in definitions.MACHINE_LEARNING
+                    and indices != [".alerts-security.*"]
                 ):
-                    if (
-                        not rule.contents.metadata.integration
-                        and rule.id not in definitions.IGNORE_IDS
-                        and rule.contents.data.type not in definitions.MACHINE_LEARNING
-                        and indices != [".alerts-security.*"]
-                    ):
-                        err_msg = (
-                            f"substrings {non_dataset_packages} found in "
-                            f"{self.rule_str(rule)} rule index patterns are {rule.contents.data.index},"
-                            f"but no integration tag found"
-                        )
-                        failures.append(err_msg)
+                    err_msg = (
+                        f"substrings {non_dataset_packages} found in "
+                        f"{self.rule_str(rule)} rule index patterns are {rule.contents.data.index},"
+                        f"but no integration tag found"
+                    )
+                    failures.append(err_msg)
 
                 # checks for a defined index pattern, the related integration exists in metadata
                 expected_integrations, missing_integrations = set(), set()
