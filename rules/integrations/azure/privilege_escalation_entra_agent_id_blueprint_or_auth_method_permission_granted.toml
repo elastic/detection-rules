@@ -21,10 +21,10 @@ false_positives = [
 from = "now-9m"
 language = "esql"
 license = "Elastic License v2"
-name = "Entra ID Sensitive Blueprint or User Authentication Method Permission Granted"
+name = "Entra Agent ID Blueprint or Authentication Method Write Permission Granted"
 note = """## Triage and analysis
 
-### Investigating Entra ID Sensitive Blueprint or User Authentication Method Permission Granted
+### Investigating Entra Agent ID Blueprint or Authentication Method Write Permission Granted
 
 This rule matches successful application-role assignments, not delegated consent. It checks the Microsoft Graph
 application ID in the assignment's additional details and the target resource's service principal names.
@@ -90,7 +90,6 @@ tags = [
     "Domain: Cloud",
     "Domain: Identity",
     "Data Source: Azure",
-    "Data Source: Microsoft Entra ID",
     "Data Source: Microsoft Entra ID Audit Logs",
     "Use Case: Identity and Access Audit",
     "Use Case: Threat Detection",
@@ -108,14 +107,14 @@ from logs-azure.auditlogs-* metadata _id, _version, _index
 | where data_stream.dataset == "azure.auditlogs"
     and azure.auditlogs.operation_name == "Add app role assignment to service principal"
     and event.outcome in ("success", "Success")
-    and MV_CONTAINS(azure.auditlogs.properties.additional_details.value, "00000003-0000-0000-c000-000000000000")
+    and mv_concat(azure.auditlogs.properties.additional_details.value, ";") like "*00000003-0000-0000-c000-000000000000*"
 // Additional details also contain arbitrary strings (for example, User-Agent). Confirm the ID on the resource itself.
 | eval Esql.resource_spns = replace(coalesce(
     case(`azure.auditlogs.properties.target_resources.0.modified_properties.8.display_name` == "TargetId.ServicePrincipalNames", `azure.auditlogs.properties.target_resources.0.modified_properties.8.new_value`, null),
     case(`azure.auditlogs.properties.target_resources.0.modified_properties.9.display_name` == "TargetId.ServicePrincipalNames", `azure.auditlogs.properties.target_resources.0.modified_properties.9.new_value`, null),
     case(`azure.auditlogs.properties.target_resources.0.modified_properties.10.display_name` == "TargetId.ServicePrincipalNames", `azure.auditlogs.properties.target_resources.0.modified_properties.10.new_value`, null)
   ), "\"", "")
-| where MV_CONTAINS(split(Esql.resource_spns, ";"), "00000003-0000-0000-c000-000000000000")
+| where concat(";", Esql.resource_spns, ";") like "*;00000003-0000-0000-c000-000000000000;*"
 // Use named properties, not the resource's or recipient's display name, to identify the grant.
 | eval Esql.app_role_value = replace(coalesce(
     case(`azure.auditlogs.properties.target_resources.0.modified_properties.0.display_name` == "AppRole.Value", `azure.auditlogs.properties.target_resources.0.modified_properties.0.new_value`, null),
