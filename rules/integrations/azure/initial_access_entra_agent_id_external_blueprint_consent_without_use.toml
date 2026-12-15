@@ -30,7 +30,8 @@ note = """## Triage and analysis
 The consent audit that creates the tenant-local principal records the publisher tenant. The consenting
 administrator's interactive sign-in to the same application is typed as an agent blueprint, which separates agent
 blueprints from ordinary multitenant applications. The rule reports installations two to three hours old with no
-successful sign-in by the blueprint principal or any of its agent identities. Absence of use within the window does
+successful sign-in by the blueprint principal or any of its agent identities during the two hours after consent.
+`Esql.first_used_at` shows any later first use. Absence of use within the window does
 not establish that the blueprint will remain unused.
 
 #### Possible investigation steps
@@ -81,8 +82,8 @@ tags = [
     "Domain: Cloud",
     "Domain: Identity",
     "Data Source: Azure",
-    "Data Source: Microsoft Entra ID Audit Logs",
-    "Data Source: Microsoft Entra ID Sign-In Logs",
+    "Data Source: Entra ID Audit Logs",
+    "Data Source: Entra ID Sign-In Logs",
     "Use Case: Threat Detection",
     "Tactic: Initial Access",
     "Tactic: Persistence",
@@ -121,10 +122,11 @@ from logs-azure.auditlogs-*, logs-azure.signinlogs-* metadata _id, _version, _in
     Esql.consented_by = values(azure.auditlogs.properties.initiated_by.user.userPrincipalName) where Esql.is_install,
     Esql.blueprint_name = values(azure.signinlogs.properties.app_display_name) where Esql.is_typed,
     Esql.typed_sign_in_count = count(*) where Esql.is_typed,
-    Esql.use_count = count(*) where Esql.is_used
+    Esql.first_used_at = min(@timestamp) where Esql.is_used
   by azure.tenant_id, Esql.blueprint_app_id = blueprint
 | eval Esql.publisher_id = coalesce(mv_first(Esql.audit_publisher_id), mv_first(Esql.sign_in_publisher_id))
-| where Esql.installed_at is not null and Esql.typed_sign_in_count > 0 and Esql.use_count == 0
+| where Esql.installed_at is not null and Esql.typed_sign_in_count > 0
+    and (Esql.first_used_at is null or Esql.first_used_at > Esql.installed_at + 2 hours)
     and Esql.publisher_id is not null and Esql.publisher_id != azure.tenant_id
     and Esql.installed_at <= now() - 2 hours and Esql.installed_at > now() - 3 hours
 | keep azure.tenant_id, Esql.*

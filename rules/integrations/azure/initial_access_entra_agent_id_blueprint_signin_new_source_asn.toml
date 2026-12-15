@@ -30,8 +30,8 @@ note = """## Triage and analysis
 ### Investigating Entra Agent ID Blueprint Sign-in from New Source ASN
 
 The rule groups successful blueprint principal sign-ins by blueprint and ASN over ten days. It reports an ASN first
-ingested during the last hour when the blueprint had already signed in from another ASN. First sign-ins of new
-blueprints do not match, and new ASNs owned by Microsoft are excluded. Earlier Microsoft-hosted sign-ins count as
+ingested during the last 65 minutes, which overlaps hourly runs to tolerate scheduling delay, when the blueprint had already signed in from another ASN. First sign-ins of new
+blueprints do not match, and new ASNs owned by Microsoft are excluded. ASNs without an organization name are kept. Earlier Microsoft-hosted sign-ins count as
 history, so a blueprint hosted in Azure that starts authenticating from another network matches.
 `Esql.blueprint_asn_values` lists every ASN observed for the blueprint in the window.
 
@@ -81,7 +81,7 @@ tags = [
     "Domain: Cloud",
     "Domain: Identity",
     "Data Source: Azure",
-    "Data Source: Microsoft Entra ID Sign-In Logs",
+    "Data Source: Entra ID Sign-In Logs",
     "Use Case: Threat Detection",
     "Tactic: Initial Access",
     "Resources: Investigation Guide",
@@ -108,8 +108,9 @@ from logs-azure.signinlogs-* metadata _id, _version, _index
   by azure.tenant_id, Esql.blueprint_app_id
 | eval Esql.source_as_organization = mv_first(Esql.source_as_organization_values)
 | where Esql.asn_first_seen > Esql.blueprint_first_seen
-    and Esql.asn_first_ingested >= now() - 60 minutes
-    and not (Esql.source_as_organization like "*MICROSOFT*" or Esql.source_as_organization like "*Microsoft*")
+    and Esql.asn_first_ingested >= now() - 65 minutes
+    and (Esql.source_as_organization is null
+      or not (Esql.source_as_organization like "*MICROSOFT*" or Esql.source_as_organization like "*Microsoft*"))
 | keep azure.tenant_id, Esql.*
 '''
 
