@@ -103,7 +103,7 @@ FROM logs-endpoint.events.process-* METADATA _id, _index, _version
 | WHERE host.os.type == "macos"
     AND event.type == "start"
     AND event.action == "exec"
-    AND process.name IN ("log", "rm", "srm", "shred", "gshred", "unlink", "truncate", "gtruncate", "dd", "gdd")
+    AND process.name IN ("log", "rm", "srm", "shred", "gshred", "unlink", "truncate", "gtruncate", "dd", "gdd", "find")
 // lowercase because APFS is case-insensitive by default; collapse "//" and "/./" so path tricks still match
 | EVAL Esql.command_line_normalized = REPLACE(TO_LOWER(process.command_line), "/+([.]/+)*", "/")
 | WHERE (
@@ -116,6 +116,10 @@ FROM logs-endpoint.events.process-* METADATA _id, _index, _version
     ) OR (
       process.name IN ("dd", "gdd") AND
       Esql.command_line_normalized RLIKE ".* of=(/private)?/var/(log|audit|db/diagnostics|db/uuidtext)/.*"
+    ) OR (
+      process.name == "find" AND
+      Esql.command_line_normalized RLIKE ".* (/private)?/var/(log|audit|db/diagnostics|db/uuidtext)([/ ].*)?" AND
+      Esql.command_line_normalized RLIKE ".* -delete( .*)?"
     )
 | WHERE process.Ext.effective_parent.executable IS NULL OR NOT (
       process.Ext.effective_parent.executable IN (
