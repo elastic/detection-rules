@@ -1,0 +1,85 @@
+[metadata]
+bypass_bbr_timing = true
+creation_date = "2026/12/02"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/02"
+
+[rule]
+author = ["Elastic"]
+building_block_type = "default"
+description = """
+Identifies kextload, kextutil or kmutil load loading a kernel extension that is not an Apple extension under
+/System/Library on macOS. Adversaries load kernel extensions for persistence or to run code with kernel privileges.
+Third-party drivers and virtualization tools load their extensions the same way, so each match produces a building
+block signal for correlation.
+"""
+from = "now-9m"
+index = ["logs-endpoint.events.process-*"]
+language = "eql"
+license = "Elastic License v2"
+name = "Kernel Extension Loaded via Command Line"
+risk_score = 21
+rule_id = "4badaf8e-45d0-4794-b74c-43e19715a141"
+severity = "low"
+tags = [
+    "Domain: Endpoint",
+    "OS: macOS",
+    "Use Case: Threat Detection",
+    "Tactic: Persistence",
+    "Tactic: Privilege Escalation",
+    "Data Source: Elastic Defend",
+    "Rule Type: BBR",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: macOS",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
+  (process.name in ("kextload", "kextutil") or (process.name == "kmutil" and process.args == "load")) and
+  /* the exclusion only applies to a single extension so that an Apple path cannot hide a second one */
+  not (
+    process.args like "/System/Library/*" and
+    ((process.name in ("kextload", "kextutil") and process.args_count == 2) or
+     (process.name == "kmutil" and process.args_count == 4))
+  )
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1547"
+name = "Boot or Logon Autostart Execution"
+reference = "https://attack.mitre.org/techniques/T1547/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1547.006"
+name = "Kernel Modules and Extensions"
+reference = "https://attack.mitre.org/techniques/T1547/006/"
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1547"
+name = "Boot or Logon Autostart Execution"
+reference = "https://attack.mitre.org/techniques/T1547/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1547.006"
+name = "Kernel Modules and Extensions"
+reference = "https://attack.mitre.org/techniques/T1547/006/"
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
