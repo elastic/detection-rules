@@ -41,12 +41,11 @@ type = "esql"
 query = '''
 FROM logs-endpoint.events.process-*
 | WHERE host.os.type == "macos"
-    AND event.type == "start"
     AND process.name == "osascript"
     AND TO_LOWER(process.parent.name) LIKE "python*"
     AND host.id IS NOT NULL
     AND process.parent.executable IS NOT NULL
-    AND KQL("""event.category:process and event.action:exec and process.args:("-l" and ("JavaScript" or "javascript"))""")
+    AND KQL("""event.category:process and event.type:start and event.action:exec and process.args:("-l" and ("JavaScript" or "javascript"))""")
 | STATS
     Esql.first_time_seen = MIN(@timestamp),
     Esql.event_count = COUNT(*),
