@@ -1,0 +1,195 @@
+[metadata]
+creation_date = "2026/12/16"
+integration = ["aws"]
+maturity = "production"
+min_stack_comments = "The AWS integration adds the aws.eks_audit data stream in package 8.9.0, which requires Kibana 9.6.0 or later."
+min_stack_version = "9.6.0"
+updated_date = "2026/12/16"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects AWS EKS API requests authenticated as kube-controller-manager, kube-scheduler, or one of the built-in
+controller service accounts that kube-controller-manager uses, where the user agent is not the corresponding control
+plane component. These identities are only expected to be used by the control plane binaries, which AWS runs in the
+managed control plane. Requests made with a different client indicate that the identity's credentials were stolen and
+are being replayed, for example a generic-garbage-collector token leaked through CVE-2026-126533. These identities hold
+broad cluster-wide permissions, including reading every Secret and modifying workloads.
+"""
+from = "now-9m"
+language = "esql"
+license = "Elastic License v2"
+name = "AWS EKS Control Plane Identity Used by Unexpected Client"
+note = """## Triage and analysis
+
+### Investigating AWS EKS Control Plane Identity Used by Unexpected Client
+
+kube-controller-manager and kube-scheduler authenticate to the API server with their own identities, or with
+per-controller service accounts in `kube-system` such as `generic-garbage-collector`. The user agent of every request
+from these components starts with `kube-controller-manager/` or `kube-scheduler/`. On EKS these components run in the
+AWS-managed control plane, so customers cannot run them or hold their credentials. A request using one of these
+identities from any other client means the credential is being used outside the component it belongs to.
+
+### Possible investigation steps
+
+- Review `aws.eks.audit.user.username`, `user_agent.original`, and `source.ip`. A pod IP, node IP, or an address
+  outside the VPC strongly indicates token theft.
+- Review `Esql.aws_eks_audit_verb_values`, `Esql.aws_eks_audit_objectref_resource_values`, and
+  `Esql.aws_eks_audit_requesturi_values` for the activity performed. Prioritize Secret reads, workload patches
+  (DaemonSets, Deployments), RBAC changes, and deletes.
+- If the identity is `generic-garbage-collector` or `system:kube-controller-manager`, search for proxy subresource
+  requests by the same identity and for objects created with owner reference names containing `/` or `%` shortly
+  before. Both are indicators of CVE-2026-126533 exploitation.
+- Check the cluster's Kubernetes platform version against AWS's fix for CVE-2026-126533.
+
+### False positive analysis
+
+- No legitimate use is expected, since customers do not have access to EKS control plane credentials. Validate the
+  identity list against the cluster's audit logs after upgrades, as controller service accounts can change between
+  Kubernetes versions.
+
+### Response and remediation
+
+- Engage AWS Support to rotate the affected control plane credential.
+- Assume every Secret readable by the identity is exposed and rotate high-value secrets.
+- Review DaemonSets, Deployments, and RBAC objects modified by the identity during the suspicious window and revert
+  unauthorized changes.
+"""
+references = [
+    "https://research.jfrog.com/post/garbage-in-tokens-out/",
+    "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#controller-roles",
+]
+risk_score = 73
+rule_id = "c4988969-7355-490e-b58f-a0479010d173"
+setup = """## Setup
+
+This rule reads EKS control plane audit logs collected by the AWS integration into `logs-aws.eks_audit-*`. Enable the
+`audit` control plane log type on the EKS cluster, send its CloudWatch log group through the AWS integration, and
+confirm events carry `data_stream.dataset: aws.eks_audit` before enabling this rule.
+"""
+severity = "high"
+tags = [
+    "Domain: Cloud",
+    "Domain: Containers",
+    "Platform: AWS",
+    "Platform: Kubernetes",
+    "Data Source: AWS",
+    "Data Source: Amazon Web Services",
+    "Data Source: Kubernetes API Server Audit Logs",
+    "Service: AWS EKS",
+    "Use Case: Threat Detection",
+    "Tactic: Lateral Movement",
+    "Tactic: Credential Access",
+    "Rule Type: ES|QL",
+    "Resources: Investigation Guide",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+FROM logs-aws.eks_audit-*
+| WHERE aws.eks.audit.stage == "ResponseComplete"
+    AND aws.eks.audit.user.username IN (
+      "system:kube-controller-manager",
+      "system:kube-scheduler",
+      "system:serviceaccount:kube-system:attachdetach-controller",
+      "system:serviceaccount:kube-system:bootstrap-signer",
+      "system:serviceaccount:kube-system:certificate-controller",
+      "system:serviceaccount:kube-system:clusterrole-aggregation-controller",
+      "system:serviceaccount:kube-system:cronjob-controller",
+      "system:serviceaccount:kube-system:daemon-set-controller",
+      "system:serviceaccount:kube-system:deployment-controller",
+      "system:serviceaccount:kube-system:disruption-controller",
+      "system:serviceaccount:kube-system:endpoint-controller",
+      "system:serviceaccount:kube-system:endpointslice-controller",
+      "system:serviceaccount:kube-system:endpointslicemirroring-controller",
+      "system:serviceaccount:kube-system:ephemeral-volume-controller",
+      "system:serviceaccount:kube-system:expand-controller",
+      "system:serviceaccount:kube-system:generic-garbage-collector",
+      "system:serviceaccount:kube-system:horizontal-pod-autoscaler",
+      "system:serviceaccount:kube-system:job-controller",
+      "system:serviceaccount:kube-system:legacy-service-account-token-cleaner",
+      "system:serviceaccount:kube-system:namespace-controller",
+      "system:serviceaccount:kube-system:node-controller",
+      "system:serviceaccount:kube-system:persistent-volume-binder",
+      "system:serviceaccount:kube-system:pod-garbage-collector",
+      "system:serviceaccount:kube-system:pv-protection-controller",
+      "system:serviceaccount:kube-system:pvc-protection-controller",
+      "system:serviceaccount:kube-system:replicaset-controller",
+      "system:serviceaccount:kube-system:replication-controller",
+      "system:serviceaccount:kube-system:resourcequota-controller",
+      "system:serviceaccount:kube-system:root-ca-cert-publisher",
+      "system:serviceaccount:kube-system:service-account-controller",
+      "system:serviceaccount:kube-system:statefulset-controller",
+      "system:serviceaccount:kube-system:token-cleaner",
+      "system:serviceaccount:kube-system:ttl-after-finished-controller",
+      "system:serviceaccount:kube-system:ttl-controller",
+      "system:serviceaccount:kube-system:validatingadmissionpolicy-status-controller"
+    )
+    AND (
+      user_agent.original IS NULL OR
+      NOT (user_agent.original LIKE "kube-controller-manager/*" OR user_agent.original LIKE "kube-scheduler/*")
+    )
+| STATS
+    Esql.event_count = COUNT(*),
+    Esql.timestamp_first_seen = MIN(@timestamp),
+    Esql.timestamp_last_seen = MAX(@timestamp),
+    Esql.aws_eks_audit_verb_values = VALUES(aws.eks.audit.verb),
+    Esql.aws_eks_audit_objectref_resource_values = VALUES(aws.eks.audit.objectRef.resource),
+    Esql.aws_eks_audit_objectref_namespace_values = VALUES(aws.eks.audit.objectRef.namespace),
+    Esql.aws_eks_audit_requesturi_values = VALUES(aws.eks.audit.requestURI),
+    Esql.aws_eks_audit_decision_values = VALUES(`aws.eks.audit.annotations.authorization_k8s_io/decision`),
+    Esql.data_stream_namespace_values = VALUES(data_stream.namespace)
+  BY aws.eks.audit.user.username, source.ip, user_agent.original
+| KEEP aws.eks.audit.user.username, source.ip, user_agent.original, Esql.*
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1550"
+name = "Use Alternate Authentication Material"
+reference = "https://attack.mitre.org/techniques/T1550/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1550.001"
+name = "Application Access Token"
+reference = "https://attack.mitre.org/techniques/T1550/001/"
+
+[rule.threat.tactic]
+id = "TA0008"
+name = "Lateral Movement"
+reference = "https://attack.mitre.org/tactics/TA0008/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1528"
+name = "Steal Application Access Token"
+reference = "https://attack.mitre.org/techniques/T1528/"
+
+[rule.threat.tactic]
+id = "TA0006"
+name = "Credential Access"
+reference = "https://attack.mitre.org/tactics/TA0006/"
+
+[rule.investigation_fields]
+field_names = [
+    "aws.eks.audit.user.username",
+    "source.ip",
+    "user_agent.original",
+    "Esql.event_count",
+    "Esql.aws_eks_audit_verb_values",
+    "Esql.aws_eks_audit_objectref_resource_values",
+    "Esql.aws_eks_audit_objectref_namespace_values",
+    "Esql.aws_eks_audit_requesturi_values",
+    "Esql.aws_eks_audit_decision_values",
+    "Esql.timestamp_first_seen",
+    "Esql.timestamp_last_seen",
+]
+
+[rule.alert_suppression]
+group_by = ["aws.eks.audit.user.username", "source.ip", "user_agent.original"]
+duration = { value = 1, unit = "h" }
+missing_fields_strategy = "suppress"
