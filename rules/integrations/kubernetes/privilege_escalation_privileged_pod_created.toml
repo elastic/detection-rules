@@ -2,7 +2,7 @@
 creation_date = "2022/07/05"
 integration = ["kubernetes"]
 maturity = "production"
-updated_date = "2026/11/13"
+updated_date = "2026/12/14"
 
 [rule]
 author = ["Elastic"]
@@ -19,7 +19,7 @@ false_positives = [
     access to all devices on the host. This allows the container nearly all the same access as processes running on the
     host. An administrator may want to run a privileged container to use operating system administrative capabilities
     such as manipulating the network stack or accessing hardware devices from within the cluster. Add exceptions for
-    trusted container images using the query field "kubernetes.audit.requestObject.spec.container.image"
+    trusted container images using the query field "kubernetes.audit.requestObject.spec.containers.image"
     """,
 ]
 index = ["logs-kubernetes.audit_logs-*"]
@@ -37,15 +37,16 @@ Kubernetes allows for the creation of privileged pods, which can access the host
 
 ### Possible investigation steps
 
-- Review the Kubernetes audit logs to identify the user or service account responsible for creating the privileged pod by examining the `kubernetes.audit.annotations.authorization_k8s_io/decision` and `kubernetes.audit.verb:create` fields.
+- Identify the user or service account that created the privileged pod from the `user.name` field, and review `source.ip` and `user_agent.original` to determine where the request came from and which client sent it.
+- If the pod was created by a controller, such as `system:serviceaccount:kube-system:daemon-set-controller` or `job-controller`, find who created or last modified the owning DaemonSet, Deployment, or Job, since that identity defined the privileged spec.
 - Investigate the context of the privileged pod creation by checking the `kubernetes.audit.requestObject.spec.containers.image` field to determine if the image used is known or potentially malicious.
 - Assess the necessity and legitimacy of the privileged pod by consulting with the relevant development or operations teams to understand if there was a valid reason for its creation.
-- Examine the `kubernetes.audit.objectRef.resource:pods` field to identify the specific pod and its associated namespace, and verify if it aligns with expected deployment patterns or environments.
+- Examine the `kubernetes.audit.objectRef.namespace` and `kubernetes.audit.objectRef.name` fields to identify the specific pod and its namespace, and verify if it aligns with expected deployment patterns or environments.
 - Check for any subsequent suspicious activities or anomalies in the Kubernetes environment that may indicate further exploitation attempts, such as lateral movement or data exfiltration, following the creation of the privileged pod.
 
 ### False positive analysis
 
-- Known safe images like "docker.elastic.co/beats/elastic-agent:8.4.0" are already excluded from triggering alerts. Ensure that any additional internal or third-party images that are verified as safe are added to the exclusion list to prevent unnecessary alerts.
+- Common infrastructure images, such as Elastic Agent, kube-proxy, Calico, CSI node drivers, and several security agents, are already excluded. Add exceptions for any additional internal or third-party images that are verified as safe to prevent unnecessary alerts.
 - Development and testing environments often use privileged pods for legitimate purposes. Consider creating separate rules or exceptions for these environments to avoid false positives while maintaining security in production.
 - Automated deployment tools or scripts might create privileged pods as part of their normal operation. Review these tools and, if they are deemed safe, add their specific actions or images to the exclusion list.
 - Regularly review and update the exclusion list to reflect changes in your environment, such as new safe images or changes in deployment practices, to maintain an accurate detection rule.
@@ -100,7 +101,9 @@ not kubernetes.audit.requestObject.spec.containers.image: (
   *amazonaws.com/eks/kube-proxy* or *amazonaws.com/eks/aws-efs-csi-driver* or *amazonaws.com/eks/livenessprobe* or *amazonaws.com/amazon-k8s-cni* or
   *amazonaws.com/amazon/aws-network-policy-agent* or mcr.microsoft.com/oss/kubernetes-csi* or openebs/node-disk-manager* or openebs/node-disk-exporter* or
   mcr.microsoft.com/oss/kubernetes/kube-proxy* or public.ecr.aws/eks-distro/kubernetes-csi/livenessprobe* or public.ecr.aws/eks-distro/kubernetes-csi/external-provisioner* or
-  amazon/aws-efs-csi-driver* or registry.k8s.io/kube-proxy* or registry.crowdstrike.com/falcon-sensor* or *octopus-deploy/tentacle* or */sysdig/* or *upwind*
+  amazon/aws-efs-csi-driver* or registry.k8s.io/kube-proxy* or registry.crowdstrike.com/falcon-sensor* or *octopus-deploy/tentacle* or */sysdig/* or *upwind* or
+  docker.elastic.co/elastic-agent/elastic-agent* or docker.elastic.co/beats/elastic-agent* or mcr.microsoft.com/oss/v2/kubernetes/kube-proxy* or
+  mcr.microsoft.com/oss/v2/calico/node* or mcr.microsoft.com/mirror/quay/calico/node* or mcr.microsoft.com/oss/azure/aad-pod-identity/nmi* or *neuvector/enforcer*
 )
 '''
 

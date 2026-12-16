@@ -2,15 +2,16 @@
 creation_date = "2022/09/13"
 integration = ["kubernetes"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/14"
 
 [rule]
 author = ["Elastic"]
 description = """
 This rule detects when an unauthenticated user request is authorized within the cluster via an unusual user agent.
 Attackers may attempt to use anonymous accounts to gain initial access to the cluster or to avoid attribution of
-their activities within the cluster. This rule excludes the /healthz, /livez, /version and /.well-known/oauth-authorization-server
-endpoints which are commonly accessed anonymously.
+their activities within the cluster. This rule excludes the /healthz, /livez, /readyz, /version and
+/.well-known/oauth-authorization-server endpoints, as well as the kube-public/cluster-info ConfigMap used for kubeadm
+bootstrap discovery, which are commonly accessed anonymously.
 """
 false_positives = [
     """
@@ -88,7 +89,10 @@ data_stream.dataset:"kubernetes.audit_logs" and
 kubernetes.audit.annotations.authorization_k8s_io/decision:"allow" and
 kubernetes.audit.user.username:("system:anonymous" or "system:unauthenticated" or not *) and
 user_agent.original:(* and not (*kubernetes/$Format)) and
-not kubernetes.audit.requestURI:(/healthz* or /livez* or /readyz* or /version or /.well-known/oauth-authorization-server)
+not kubernetes.audit.requestURI:(
+  /healthz* or /livez* or /readyz* or /version or /.well-known/oauth-authorization-server or
+  /api/v1/namespaces/kube-public/configmaps/cluster-info*
+)
 '''
 
 [[rule.threat]]
