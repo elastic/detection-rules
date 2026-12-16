@@ -2,7 +2,7 @@
 creation_date = "2020/12/23"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/11/30"
+updated_date = "2026/12/11"
 
 [rule]
 author = ["Elastic"]
@@ -20,7 +20,7 @@ references = [
     "https://objective-see.com/blog/blog_0x43.html",
     "https://fr.slideshare.net/codeblue_jp/cb19-recent-apt-attack-on-crypto-exchange-employees-by-heungsoo-kang",
 ]
-risk_score = 73
+risk_score = 47
 rule_id = "080bc66a-5d56-4d1f-8071-817671716db9"
 setup = """## Setup
 
@@ -47,7 +47,7 @@ For more details on Elastic Agent configuration settings, refer to the [helper g
 - To complete the integration, select "Add Elastic Agent to your hosts" and continue to the next section to install the Elastic Agent on your hosts.
 For more details on Elastic Defend refer to the [helper guide](https://www.elastic.co/guide/en/security/current/install-endpoint.html).
 """
-severity = "high"
+severity = "medium"
 tags = [
     "Domain: Endpoint",
     "OS: macOS",
@@ -65,7 +65,7 @@ timestamp_override = "event.ingested"
 type = "eql"
 
 query = '''
-process where host.os.type == "macos" and event.type in ("start", "process_started") and
+process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
   process.parent.name like~ ("Google Chrome", "Google Chrome Helper*", "firefox", "Opera", "Safari", "com.apple.WebKit.WebContent", "Microsoft Edge") and
   ((process.name like~ ("sh", "bash", "dash", "ksh", "tcsh", "zsh") and process.command_line : ("*curl*", "*nscurl*", "*wget*", "*whoami*", "*pwd*")) or
   process.name like~ ("curl", "wget", "python*", "perl*", "php*", "osascript", "pwsh")) and
