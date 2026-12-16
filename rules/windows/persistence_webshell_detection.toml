@@ -2,7 +2,7 @@
 creation_date = "2021/08/24"
 integration = ["endpoint", "windows", "system", "sentinel_one_cloud_funnel", "m365_defender", "crowdstrike"]
 maturity = "production"
-updated_date = "2026/10/23"
+updated_date = "2026/12/14"
 
 [rule]
 author = ["Elastic"]
@@ -165,18 +165,20 @@ process.parent.name: (
   not
   (
     process.command_line : (
-      "cmd.exe /c mode CON" or
-      "cmd.exe /s /c \"mode CON\"" or
-      "cmd.exe /c \"mode\"" or
-      "cmd.exe /s /c \"tput colors 2>&1\"" or
-      "cmd.exe /s /c \"stty 2> NUL\"" or
-      "cmd.exe /s /c \"stty 2>&1\"" or
-      "cmd.exe /c \"stty 2>&1\"" or
-      "cmd.exe /s /c \"ipconfig /all 2>&1\"" or
-      "cmd.exe /s /c \"echo '%os%'\"" or
+      "*mode CON*" or
+      "*mode con*" or
+      "*stty*" or
+      "*tput colors*" or
+      "*ipconfig /all*" or
+      "*echo '%os%'*" or
+      "*echo*windir*" or
+      "*echo*WINDIR*" or
+      "*REG UNLOAD*" or
+      "*reg unload*" or
+      "*netstat -rn*" or
       *.\\install\\awk.exe*
     ) or
-    process.args : (\(git or (*artisan* and *queue\:work*) or *rmdir* or "mode CON" or ver or ls or mode or dir) or
+    process.args : (\(git or (*artisan* and *queue\:work*) or *rmdir* or "mode CON" or ver or ls or mode or set or dir) or
 
     (process.name:cmd.exe and process.parent.args : "c:\\\\xampp\\\\htdocs\\\\open-audit\\\\index.php") or
 
