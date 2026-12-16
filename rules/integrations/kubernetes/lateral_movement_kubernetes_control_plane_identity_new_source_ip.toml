@@ -1,0 +1,210 @@
+[metadata]
+creation_date = "2026/12/15"
+integration = ["kubernetes"]
+maturity = "production"
+min_stack_comments = "ES|QL INLINE STATS requires Elastic Stack 9.3.0 or later."
+min_stack_version = "9.4.0"
+updated_date = "2026/12/16"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects Kubernetes API activity by a control plane identity from a source IP that no control plane identity has used in
+the same cluster over the last 7 days. kube-controller-manager, kube-scheduler, and the built-in controller service
+accounts connect from a small, stable set of control plane node addresses. A source IP that is new for the whole control
+plane, not just for one identity, may indicate credential replay from a pod or an external host, even when the attacker
+copies the component's user agent.
+"""
+false_positives = [
+    """
+    Adding, replacing, or re-addressing control plane nodes, or a control plane migration, produces a new source IP.
+    Correlate with planned maintenance and confirm the new IP belongs to a control plane node.
+    """,
+    """
+    If the audit policy drops leader election requests from standby control plane nodes, a leader failover to a node
+    that has not led in the last 7 days can produce a new source IP.
+    """,
+]
+from = "now-10100m"
+interval = "15m"
+language = "esql"
+license = "Elastic License v2"
+name = "Kubernetes Control Plane Identity Activity from New Source IP"
+note = """## Triage and analysis
+
+### Investigating Kubernetes Control Plane Identity Activity from New Source IP
+
+kube-controller-manager and kube-scheduler run on control plane nodes and authenticate to the API server with their
+own identities, or with per-controller service accounts in `kube-system`. The source IP baseline is shared across all
+of these identities in a cluster, so a standby control plane node that renews its leader election lease is already
+known when it takes over as leader. Clusters first seen less than 6 days ago are skipped until a baseline exists. This
+rule complements "Kubernetes Control Plane Identity Used by Unexpected Client" by catching token replay where the
+attacker copies the original user agent.
+
+### Possible investigation steps
+
+- Use `Esql.cluster_scope` to identify the cluster. Compare `source.ip` with its control plane node addresses and
+  recent infrastructure changes.
+- If the IP belongs to a pod, identify the pod and its owner, and review how it was created.
+- Review `Esql.user_name_values`, `Esql.user_agent_original_values`, `Esql.kubernetes_audit_verb_values`, and
+  `Esql.kubernetes_audit_objectref_resource_values` for requests from the new IP. A single controller identity with
+  Secret reads, workload patches, RBAC changes, or deletes is high-risk; the full set of controller identities appearing
+  together is consistent with a new control plane node.
+- If the identity is `generic-garbage-collector` or `system:kube-controller-manager`, search for earlier proxy
+  subresource requests by that identity in the same cluster.
+
+### False positive analysis
+
+- Control plane scaling, node replacement, or re-addressing. Verify against maintenance windows and node inventory.
+- Leader failover when the audit policy drops leader election requests from standby nodes.
+
+### Response and remediation
+
+- Rotate the affected credential and restart kube-controller-manager or kube-scheduler so new credentials are issued.
+- Assume every Secret readable by the identity is exposed and rotate high-value secrets.
+- Review and revert unauthorized changes made by the identity from the new source IP.
+"""
+references = [
+    "https://research.jfrog.com/post/garbage-in-tokens-out/",
+    "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#controller-roles",
+]
+risk_score = 47
+rule_id = "465f303c-491a-421a-9acf-08b565786691"
+setup = """## Setup
+
+The rule uses `orchestrator.cluster.id`, then `orchestrator.cluster.name`, to distinguish clusters within a data stream
+namespace. Populate one of these fields consistently with a value unique to each cluster in that namespace. If neither
+field is available, collect each cluster's audit logs under a separate Elastic Agent data stream namespace.
+
+The baseline is most complete when the audit policy records leader election lease requests from kube-controller-manager
+and kube-scheduler, because those requests reveal the addresses of standby control plane nodes.
+"""
+severity = "medium"
+tags = [
+    "Data Source: Kubernetes",
+    "Domain: Kubernetes",
+    "Use Case: Threat Detection",
+    "Tactic: Lateral Movement",
+    "Tactic: Credential Access",
+    "Resources: Investigation Guide",
+    "Noise: Unknown",
+    "Performance: Normal",
+    "Rule Type: ES|QL",
+    "Platform: Kubernetes",
+    "Domain: Containers",
+    "Domain: Cloud",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+FROM logs-kubernetes.audit_logs-*
+| WHERE data_stream.dataset == "kubernetes.audit_logs"
+    AND source.ip IS NOT NULL
+    AND user.name IN (
+      "system:kube-controller-manager",
+      "system:kube-scheduler",
+      "system:serviceaccount:kube-system:attachdetach-controller",
+      "system:serviceaccount:kube-system:bootstrap-signer",
+      "system:serviceaccount:kube-system:certificate-controller",
+      "system:serviceaccount:kube-system:clusterrole-aggregation-controller",
+      "system:serviceaccount:kube-system:cronjob-controller",
+      "system:serviceaccount:kube-system:daemon-set-controller",
+      "system:serviceaccount:kube-system:deployment-controller",
+      "system:serviceaccount:kube-system:disruption-controller",
+      "system:serviceaccount:kube-system:endpoint-controller",
+      "system:serviceaccount:kube-system:endpointslice-controller",
+      "system:serviceaccount:kube-system:endpointslicemirroring-controller",
+      "system:serviceaccount:kube-system:ephemeral-volume-controller",
+      "system:serviceaccount:kube-system:expand-controller",
+      "system:serviceaccount:kube-system:generic-garbage-collector",
+      "system:serviceaccount:kube-system:horizontal-pod-autoscaler",
+      "system:serviceaccount:kube-system:job-controller",
+      "system:serviceaccount:kube-system:legacy-service-account-token-cleaner",
+      "system:serviceaccount:kube-system:namespace-controller",
+      "system:serviceaccount:kube-system:node-controller",
+      "system:serviceaccount:kube-system:persistent-volume-binder",
+      "system:serviceaccount:kube-system:pod-garbage-collector",
+      "system:serviceaccount:kube-system:pv-protection-controller",
+      "system:serviceaccount:kube-system:pvc-protection-controller",
+      "system:serviceaccount:kube-system:replicaset-controller",
+      "system:serviceaccount:kube-system:replication-controller",
+      "system:serviceaccount:kube-system:resourcequota-controller",
+      "system:serviceaccount:kube-system:root-ca-cert-publisher",
+      "system:serviceaccount:kube-system:service-account-controller",
+      "system:serviceaccount:kube-system:statefulset-controller",
+      "system:serviceaccount:kube-system:token-cleaner",
+      "system:serviceaccount:kube-system:ttl-after-finished-controller",
+      "system:serviceaccount:kube-system:ttl-controller",
+      "system:serviceaccount:kube-system:validatingadmissionpolicy-status-controller"
+    )
+| EVAL Esql.cluster_scope = CONCAT(data_stream.namespace, "/", CASE(
+    orchestrator.cluster.id IS NOT NULL, CONCAT("id:", orchestrator.cluster.id),
+    orchestrator.cluster.name IS NOT NULL, CONCAT("name:", orchestrator.cluster.name),
+    "namespace"
+  ))
+| STATS
+    Esql.event_count = COUNT(*),
+    Esql.timestamp_first_seen = MIN(@timestamp),
+    Esql.timestamp_first_ingested = MIN(COALESCE(event.ingested, @timestamp)),
+    Esql.timestamp_last_seen = MAX(@timestamp),
+    Esql.user_name_values = VALUES(user.name),
+    Esql.user_agent_original_values = VALUES(user_agent.original),
+    Esql.kubernetes_audit_verb_values = VALUES(kubernetes.audit.verb),
+    Esql.kubernetes_audit_objectref_resource_values = VALUES(kubernetes.audit.objectRef.resource),
+    Esql.kubernetes_audit_requesturi_values = VALUES(kubernetes.audit.requestURI)
+  BY Esql.cluster_scope, source.ip
+| INLINE STATS Esql.cluster_first_seen = MIN(Esql.timestamp_first_seen) BY Esql.cluster_scope
+| WHERE Esql.cluster_first_seen <= NOW() - 6 days
+    AND Esql.timestamp_first_ingested >= NOW() - 20 minutes
+| KEEP Esql.cluster_scope, source.ip, Esql.*
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1550"
+name = "Use Alternate Authentication Material"
+reference = "https://attack.mitre.org/techniques/T1550/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1550.001"
+name = "Application Access Token"
+reference = "https://attack.mitre.org/techniques/T1550/001/"
+
+[rule.threat.tactic]
+id = "TA0008"
+name = "Lateral Movement"
+reference = "https://attack.mitre.org/tactics/TA0008/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1528"
+name = "Steal Application Access Token"
+reference = "https://attack.mitre.org/techniques/T1528/"
+
+[rule.threat.tactic]
+id = "TA0006"
+name = "Credential Access"
+reference = "https://attack.mitre.org/tactics/TA0006/"
+
+[rule.investigation_fields]
+field_names = [
+    "Esql.cluster_scope",
+    "source.ip",
+    "Esql.user_name_values",
+    "Esql.user_agent_original_values",
+    "Esql.event_count",
+    "Esql.kubernetes_audit_verb_values",
+    "Esql.kubernetes_audit_objectref_resource_values",
+    "Esql.kubernetes_audit_requesturi_values",
+    "Esql.timestamp_first_seen",
+    "Esql.timestamp_last_seen",
+]
+
+[rule.alert_suppression]
+group_by = ["Esql.cluster_scope", "source.ip"]
+duration = { value = 1, unit = "h" }
+missing_fields_strategy = "suppress"
