@@ -1,0 +1,216 @@
+[metadata]
+creation_date = "2026/12/16"
+integration = ["azure"]
+maturity = "production"
+min_stack_comments = "field_extract (flattened field support) is available starting in 9.5.0, as a Technical Preview function; GA in 9.6.0."
+min_stack_version = "9.5.0"
+updated_date = "2026/12/16"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects Azure AKS API requests authenticated as kube-controller-manager, kube-scheduler, or one of the built-in
+controller service accounts that kube-controller-manager uses, where the user agent is not the corresponding control
+plane component or identifies a different controller service account. These components run in the Microsoft-managed
+control plane, so customers do not hold their credentials. A mismatch or missing user agent may indicate credential
+replay, such as misuse of a generic-garbage-collector token exposed through CVE-2026-126533.
+"""
+from = "now-9m"
+language = "esql"
+license = "Elastic License v2"
+name = "Azure AKS Control Plane Identity Used by Unexpected Client"
+note = """## Triage and analysis
+
+### Investigating Azure AKS Control Plane Identity Used by Unexpected Client
+
+AKS kube-audit events are carried under the flattened `azure.platformlogs.properties.log.*` subtree, so this rule
+filters on it with `KQL()` and extracts the fields used for grouping and triage into `Esql.*` columns. Upstream
+kube-controller-manager and kube-scheduler requests use a component-specific prefix, either `kube-controller-manager/`
+or `kube-scheduler/`. For a controller service account, the controller manager client also appends the full service
+account username, and controller service accounts are checked by that suffix alone. An unexpected or missing user agent
+warrants investigation but does not by itself establish credential theft.
+
+### Possible investigation steps
+
+- Use `azure.resource.id` to identify the cluster.
+- Review `Esql.username`, `Esql.user_agent`, and `Esql.source_ips_values`. AKS `sourceIPs` also contains a control plane
+  proxy address (`172.31.x.x`); ignore it and focus on the remaining client address. A pod IP, node IP, or an address
+  outside the virtual network strongly indicates token theft.
+- Review `Esql.verb_values`, `Esql.resource_values`, and `Esql.request_uri_values` for the activity performed.
+  Prioritize Secret reads, workload patches (DaemonSets, Deployments), RBAC changes, and deletes.
+- If the identity is `generic-garbage-collector` or `system:kube-controller-manager`, search for earlier proxy
+  subresource requests by the same identity.
+- Check the cluster's Kubernetes version against Microsoft's fix for CVE-2026-126533.
+
+### False positive analysis
+
+- No legitimate use is expected, since customers do not have access to AKS control plane credentials. Validate the
+  identity list against the cluster's audit logs after upgrades, as controller service accounts can change between
+  Kubernetes versions.
+
+### Response and remediation
+
+- Engage Microsoft Support to rotate the affected control plane credential, and upgrade to a patched Kubernetes version.
+- Assume every Secret readable by the identity is exposed and rotate high-value secrets.
+- Review DaemonSets, Deployments, and RBAC objects modified by the identity during the suspicious window and revert
+  unauthorized changes.
+"""
+references = [
+    "https://research.jfrog.com/post/garbage-in-tokens-out/",
+    "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#controller-roles",
+]
+risk_score = 73
+rule_id = "9e2c078a-32f3-4c68-b010-354d9e95569c"
+setup = """## Setup
+
+The Azure Fleet integration collecting AKS diagnostic logs with the `kube-audit` or `kube-audit-admin` category
+forwarded through Event Hub into the `azure.platformlogs` data stream is required for this rule. The `kube-audit-admin`
+category drops `get`, `list`, and `watch` requests, so only write activity by a stolen token is visible with it alone.
+When both categories are enabled, write events are counted twice in `Esql.event_count`.
+"""
+severity = "high"
+tags = [
+    "Domain: Cloud",
+    "Domain: Kubernetes",
+    "Domain: Containers",
+    "Data Source: Azure",
+    "Data Source: Azure Platform Logs",
+    "Data Source: Kubernetes",
+    "Platform: Azure",
+    "Platform: Kubernetes",
+    "Use Case: Threat Detection",
+    "Tactic: Lateral Movement",
+    "Tactic: Credential Access",
+    "Rule Type: ES|QL",
+    "Resources: Investigation Guide",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+FROM logs-azure.platformlogs-*
+| WHERE data_stream.dataset == "azure.platformlogs"
+    AND event.action == "Microsoft.ContainerService/managedClusters/diagnosticLogs/Read"
+    AND azure.platformlogs.category IN ("kube-audit", "kube-audit-admin")
+    AND KQL("""azure.platformlogs.properties.log.stage:ResponseComplete""")
+    AND KQL("""azure.platformlogs.properties.log.user.username:(system\:kube-controller-manager or system\:kube-scheduler or system\:serviceaccount\:kube-system\:*)""")
+| EVAL
+    Esql.username = FIELD_EXTRACT(azure.platformlogs.properties, "log.user.username"),
+    Esql.user_agent = FIELD_EXTRACT(azure.platformlogs.properties, "log.userAgent")
+| WHERE Esql.username IN (
+      "system:kube-controller-manager",
+      "system:kube-scheduler",
+      "system:serviceaccount:kube-system:attachdetach-controller",
+      "system:serviceaccount:kube-system:bootstrap-signer",
+      "system:serviceaccount:kube-system:certificate-controller",
+      "system:serviceaccount:kube-system:clusterrole-aggregation-controller",
+      "system:serviceaccount:kube-system:cronjob-controller",
+      "system:serviceaccount:kube-system:daemon-set-controller",
+      "system:serviceaccount:kube-system:deployment-controller",
+      "system:serviceaccount:kube-system:disruption-controller",
+      "system:serviceaccount:kube-system:endpoint-controller",
+      "system:serviceaccount:kube-system:endpointslice-controller",
+      "system:serviceaccount:kube-system:endpointslicemirroring-controller",
+      "system:serviceaccount:kube-system:ephemeral-volume-controller",
+      "system:serviceaccount:kube-system:expand-controller",
+      "system:serviceaccount:kube-system:generic-garbage-collector",
+      "system:serviceaccount:kube-system:horizontal-pod-autoscaler",
+      "system:serviceaccount:kube-system:job-controller",
+      "system:serviceaccount:kube-system:legacy-service-account-token-cleaner",
+      "system:serviceaccount:kube-system:namespace-controller",
+      "system:serviceaccount:kube-system:node-controller",
+      "system:serviceaccount:kube-system:persistent-volume-binder",
+      "system:serviceaccount:kube-system:pod-garbage-collector",
+      "system:serviceaccount:kube-system:pv-protection-controller",
+      "system:serviceaccount:kube-system:pvc-protection-controller",
+      "system:serviceaccount:kube-system:replicaset-controller",
+      "system:serviceaccount:kube-system:replication-controller",
+      "system:serviceaccount:kube-system:resourcequota-controller",
+      "system:serviceaccount:kube-system:root-ca-cert-publisher",
+      "system:serviceaccount:kube-system:service-account-controller",
+      "system:serviceaccount:kube-system:statefulset-controller",
+      "system:serviceaccount:kube-system:token-cleaner",
+      "system:serviceaccount:kube-system:ttl-after-finished-controller",
+      "system:serviceaccount:kube-system:ttl-controller",
+      "system:serviceaccount:kube-system:validatingadmissionpolicy-status-controller"
+    )
+    AND (
+      Esql.user_agent IS NULL OR
+      (
+        Esql.username LIKE "system:serviceaccount:kube-system:*" AND
+        NOT ENDS_WITH(Esql.user_agent, CONCAT("/", Esql.username))
+      ) OR
+      (Esql.username == "system:kube-controller-manager" AND NOT Esql.user_agent LIKE "kube-controller-manager/*") OR
+      (Esql.username == "system:kube-scheduler" AND NOT Esql.user_agent LIKE "kube-scheduler/*")
+    )
+| EVAL
+    Esql.source_ips = FIELD_EXTRACT(azure.platformlogs.properties, "log.sourceIPs"),
+    Esql.verb = FIELD_EXTRACT(azure.platformlogs.properties, "log.verb"),
+    Esql.resource = FIELD_EXTRACT(azure.platformlogs.properties, "log.objectRef.resource"),
+    Esql.namespace = FIELD_EXTRACT(azure.platformlogs.properties, "log.objectRef.namespace"),
+    Esql.request_uri = FIELD_EXTRACT(azure.platformlogs.properties, "log.requestURI"),
+    Esql.decision = FIELD_EXTRACT(azure.platformlogs.properties, "log.annotations.authorization.k8s.io/decision")
+| STATS
+    Esql.event_count = COUNT(*),
+    Esql.timestamp_first_seen = MIN(@timestamp),
+    Esql.timestamp_last_seen = MAX(@timestamp),
+    Esql.source_ips_values = VALUES(Esql.source_ips),
+    Esql.verb_values = VALUES(Esql.verb),
+    Esql.resource_values = VALUES(Esql.resource),
+    Esql.namespace_values = VALUES(Esql.namespace),
+    Esql.request_uri_values = VALUES(Esql.request_uri),
+    Esql.decision_values = VALUES(Esql.decision)
+  BY azure.resource.id, Esql.username, Esql.user_agent
+| KEEP azure.resource.id, Esql.*
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1550"
+name = "Use Alternate Authentication Material"
+reference = "https://attack.mitre.org/techniques/T1550/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1550.001"
+name = "Application Access Token"
+reference = "https://attack.mitre.org/techniques/T1550/001/"
+
+[rule.threat.tactic]
+id = "TA0008"
+name = "Lateral Movement"
+reference = "https://attack.mitre.org/tactics/TA0008/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1528"
+name = "Steal Application Access Token"
+reference = "https://attack.mitre.org/techniques/T1528/"
+
+[rule.threat.tactic]
+id = "TA0006"
+name = "Credential Access"
+reference = "https://attack.mitre.org/tactics/TA0006/"
+
+[rule.investigation_fields]
+field_names = [
+    "azure.resource.id",
+    "Esql.username",
+    "Esql.user_agent",
+    "Esql.source_ips_values",
+    "Esql.event_count",
+    "Esql.verb_values",
+    "Esql.resource_values",
+    "Esql.namespace_values",
+    "Esql.request_uri_values",
+    "Esql.decision_values",
+    "Esql.timestamp_first_seen",
+    "Esql.timestamp_last_seen",
+]
+
+[rule.alert_suppression]
+group_by = ["azure.resource.id", "Esql.username", "Esql.user_agent"]
+duration = { value = 1, unit = "h" }
+missing_fields_strategy = "suppress"

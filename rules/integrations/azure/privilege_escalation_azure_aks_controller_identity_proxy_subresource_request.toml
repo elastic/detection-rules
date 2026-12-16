@@ -1,0 +1,150 @@
+[metadata]
+creation_date = "2026/12/16"
+integration = ["azure"]
+maturity = "production"
+min_stack_comments = "field_extract (flattened field support) is available starting in 9.5.0, as a Technical Preview function; GA in 9.6.0."
+min_stack_version = "9.5.0"
+updated_date = "2026/12/16"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects allowed requests to the pods, services, or nodes proxy subresource made by the generic-garbage-collector
+service account or the kube-controller-manager identity in Azure AKS audit logs. These identities do not normally proxy
+requests through the API server to workloads or kubelets. Unexpected proxy use may indicate credential misuse or an
+attempt to exploit CVE-2026-126533.
+"""
+language = "esql"
+license = "Elastic License v2"
+name = "Azure AKS Controller Identity Requested Proxy Subresource"
+note = """## Triage and analysis
+
+### Investigating Azure AKS Controller Identity Requested Proxy Subresource
+
+AKS kube-audit events are carried under the flattened `azure.platformlogs.properties.log.*` subtree, so this rule
+filters on it with `KQL()` and extracts the fields shown in the alert into `Esql.*` columns. The `proxy` subresource of
+pods, services, and nodes forwards a request from the API server to a workload or kubelet. CVE-2026-126533 can cause the
+garbage collector to make an unexpected proxy request and expose its credential. The rule matches requests that passed
+authorization, even if the proxy request itself failed.
+
+### Possible investigation steps
+
+- Use `azure.resource.id` to identify the cluster.
+- Review `Esql.request_uri`, `Esql.namespace`, and `Esql.name` to identify the targeted pod, service, or node.
+- Identify who created the targeted object and review their recent Kubernetes activity.
+- Check `Esql.response_code`. A redirect response warrants checking subsequent requests for evidence of credential
+  exposure. Use `Esql.audit_id` to find other audit stages for the same request.
+- Search for subsequent requests by the same identity from an unexpected source IP or with a user agent other than
+  `kube-controller-manager/`.
+- Check the cluster's Kubernetes version against Microsoft's fix for CVE-2026-126533.
+
+### False positive analysis
+
+- No legitimate use is expected.
+
+### Response and remediation
+
+- Delete the targeted pod or service and the object carrying the malformed owner reference.
+- Assume every Secret readable by the identity is exposed and rotate high-value secrets.
+- Upgrade the cluster to a patched Kubernetes version, and engage Microsoft Support to rotate control plane
+  credentials if the token may have leaked.
+"""
+references = [
+    "https://research.jfrog.com/post/garbage-in-tokens-out/",
+    "https://kubernetes.io/docs/concepts/cluster-administration/proxies/",
+]
+risk_score = 73
+rule_id = "aea01cad-a8c3-4df0-84fc-098d222c8a38"
+setup = """## Setup
+
+The Azure Fleet integration collecting AKS diagnostic logs with the `kube-audit` category forwarded through Event Hub
+into the `azure.platformlogs` data stream is required for this rule. The `kube-audit-admin` category does not include
+`get` requests and is not sufficient.
+"""
+severity = "high"
+tags = [
+    "Domain: Cloud",
+    "Domain: Kubernetes",
+    "Domain: Containers",
+    "Data Source: Azure",
+    "Data Source: Azure Platform Logs",
+    "Data Source: Kubernetes",
+    "Platform: Azure",
+    "Platform: Kubernetes",
+    "Use Case: Threat Detection",
+    "Use Case: Vulnerability",
+    "Tactic: Privilege Escalation",
+    "Tactic: Credential Access",
+    "Rule Type: ES|QL",
+    "Resources: Investigation Guide",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+FROM logs-azure.platformlogs-* METADATA _id, _index, _version
+| WHERE data_stream.dataset == "azure.platformlogs"
+    AND event.action == "Microsoft.ContainerService/managedClusters/diagnosticLogs/Read"
+    AND azure.platformlogs.category == "kube-audit"
+    AND KQL("""azure.platformlogs.properties.log.stage:ResponseStarted""")
+    AND KQL("""azure.platformlogs.properties.log.user.username:("system:serviceaccount:kube-system:generic-garbage-collector" or "system:kube-controller-manager")""")
+    AND KQL("""azure.platformlogs.properties.log.objectRef.resource:(pods or services or nodes)""")
+    AND KQL("""azure.platformlogs.properties.log.objectRef.subresource:proxy""")
+| EVAL Esql.decision = FIELD_EXTRACT(azure.platformlogs.properties, "log.annotations.authorization.k8s.io/decision")
+| WHERE Esql.decision == "allow"
+| EVAL
+    Esql.audit_id = FIELD_EXTRACT(azure.platformlogs.properties, "log.auditID"),
+    Esql.username = FIELD_EXTRACT(azure.platformlogs.properties, "log.user.username"),
+    Esql.resource = FIELD_EXTRACT(azure.platformlogs.properties, "log.objectRef.resource"),
+    Esql.namespace = FIELD_EXTRACT(azure.platformlogs.properties, "log.objectRef.namespace"),
+    Esql.name = FIELD_EXTRACT(azure.platformlogs.properties, "log.objectRef.name"),
+    Esql.request_uri = FIELD_EXTRACT(azure.platformlogs.properties, "log.requestURI"),
+    Esql.user_agent = FIELD_EXTRACT(azure.platformlogs.properties, "log.userAgent"),
+    Esql.source_ips = FIELD_EXTRACT(azure.platformlogs.properties, "log.sourceIPs"),
+    Esql.response_code = FIELD_EXTRACT(azure.platformlogs.properties, "log.responseStatus.code")
+| KEEP @timestamp, azure.resource.id, Esql.*, event.action, data_stream.namespace, _id, _version, _index
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1068"
+name = "Exploitation for Privilege Escalation"
+reference = "https://attack.mitre.org/techniques/T1068/"
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1528"
+name = "Steal Application Access Token"
+reference = "https://attack.mitre.org/techniques/T1528/"
+
+[rule.threat.tactic]
+id = "TA0006"
+name = "Credential Access"
+reference = "https://attack.mitre.org/tactics/TA0006/"
+
+[rule.investigation_fields]
+field_names = [
+    "azure.resource.id",
+    "Esql.audit_id",
+    "Esql.username",
+    "Esql.source_ips",
+    "Esql.user_agent",
+    "Esql.resource",
+    "Esql.namespace",
+    "Esql.name",
+    "Esql.request_uri",
+    "Esql.response_code",
+]
+
+[rule.alert_suppression]
+group_by = ["azure.resource.id", "Esql.namespace", "Esql.name"]
+duration = { value = 1, unit = "h" }
+missing_fields_strategy = "doNotSuppress"
