@@ -8,6 +8,7 @@
 import unittest
 from functools import lru_cache
 from pathlib import Path
+from unittest.mock import patch
 
 from hunting.definitions import HUNTING_DIR, Hunt
 from hunting.markdown import load_toml
@@ -49,6 +50,19 @@ class TestHunt(unittest.TestCase):
         self.assertEqual(config.integration, "aws_bedrock.invocation")
         self.assertEqual(config.name, "Denial of Service or Resource Exhaustion Attacks Detection")
         self.assertEqual(config.language, "ES|QL")
+
+    def test_unversioned_hunt_does_not_inherit_release_package_floor(self) -> None:
+        with patch("detection_rules.config.load_current_package_version", return_value="8.19.0"):
+            Hunt(
+                author="Elastic",
+                description="Hunts are not tied to a rule-package version.",
+                integration=["endpoint"],
+                uuid="00000000-0000-0000-0000-000000000003",
+                name="Unversioned hunt",
+                language=["ES|QL"],
+                license="Elastic License v2",
+                query=['FROM logs-* | EVAL parsed = JSON_EXTRACT(message, "key") | KEEP parsed'],
+            )
 
     def test_invalid_esql_query_is_rejected(self):
         """A hunt query that is not valid ES|QL fails before the keep/stats check."""

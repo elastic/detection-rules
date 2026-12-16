@@ -3,7 +3,7 @@ creation_date = "2026/11/30"
 maturity = "production"
 min_stack_comments = "ES|QL STATS, RLIKE, MV_FIRST, and alert suppression are supported on the oldest supported stack, 8.19.0."
 min_stack_version = "8.19.0"
-updated_date = "2026/11/30"
+updated_date = "2026/12/02"
 
 [rule]
 author = ["Elastic"]
@@ -11,7 +11,7 @@ description = """
 Detects a host with Elastic Defend behavior alerts from an agentic attack. The command line, parent command line,
 executable path, or file path carries an intent ID such as i42463_dbg.b64 or i43345sys, or the command line prints at
 least three section banners that each end in a semicolon, such as echo "===SQL_CTX===" followed by a semicolon.
-The rule fires when one host.id has ten or more such alerts in the one-hour lookback, or alerts from at least two behavior rules. 
+The rule fires when one host.id has ten or more such alerts in the one-hour lookback, or multiple behavior rules. 
 Repeat alerts for that host are suppressed for one hour.
 """
 false_positives = [
@@ -33,7 +33,7 @@ note = """## Triage and analysis
 
 ### Investigating Multiple Elastic Defend Alerts from an Agentic Attack
 
-Elastic Defend behavior alerts on one host show an agentic attack in one of two ways. An intent ID is the letter i, then four to seven digits, then a short filename token. ARTEX-family harnesses assign that number from one database sequence and the model copies it into scripts, scheduled tasks, and service names. A section banner is `echo` followed by a quoted `===label===` and a semicolon, repeated at least three times in one command line, as in `echo "===SQL_CTX===";`. The rule fires when one host has ten or more such alerts in an hour, or alerts from at least two behavior rules. The one-hour lookback is the rule's `from` window. A repeat for the same host.id is suppressed for one hour.
+Elastic Defend behavior alerts on one host show an agentic attack in one of two ways. An intent ID is the letter i, then four to seven digits, then a short filename token. ARTEX-family harnesses assign that number from one database sequence and the model copies it into scripts, scheduled tasks, and service names. A section banner is `echo` followed by a quoted `===label===` and a semicolon, repeated at least three times in one command line, as in `echo "===SQL_CTX===";`. The rule fires when one host has ten or more such alerts in an hour, or alerts from multiple behavior rules. The one-hour lookback is the rule's `from` window. A repeat for the same host.id is suppressed for one hour.
 
 The pattern starts at four digits. Two- and three-digit forms (`i18n`, `i386`, a directory named `i17`) match ordinary software. The token after the digits is capped at 16 characters, and an underscore stays inside the token, so a long random string such as an SSH control socket does not match. ES|QL `RLIKE` uses Lucene regular expressions, which match the whole field and do not support lookaround, so the pattern is anchored with a leading prefix and an optional trailing separator.
 
@@ -76,30 +76,44 @@ timestamp_override = "event.ingested"
 type = "esql"
 query = '''
 from logs-endpoint.alerts-* metadata _id
-| where data_stream.dataset == "endpoint.alerts"
+| where data_stream.dataset == "endpoint.alerts" and event.code == "behavior"
 // Lucene RLIKE is a whole-string match and has no lookaround.
-// Arm 1: i + 4-7 digits + at most 16 token characters (e.g. i42693_logon.txt).
-// Arm 2: anchored bare IDs (e.g. probe_i21481, artex-i42463).
-// Arm 3: path-shaped bare IDs (e.g. /tmp/i21481/, Temp\i44184\). Not fully open bare iNNNN.
-// Three or more echo "===section===" banners, each ending in ;. A label followed by && does not match.
-| where process.command_line rlike "(.*[^A-Za-z0-9])?i[0-9]{4,7}[A-Za-z_][A-Za-z0-9_]{0,15}([^A-Za-z0-9_].*)?"
-    or process.command_line rlike ".*(artex|pentest|probe|canary)[-_]?i[0-9]{4,7}([^A-Za-z0-9].*)?"
-    or process.command_line rlike ".*[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
-    or process.parent.command_line rlike "(.*[^A-Za-z0-9])?i[0-9]{4,7}[A-Za-z_][A-Za-z0-9_]{0,15}([^A-Za-z0-9_].*)?"
-    or process.parent.command_line rlike ".*(artex|pentest|probe|canary)[-_]?i[0-9]{4,7}([^A-Za-z0-9].*)?"
-    or process.parent.command_line rlike ".*[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
-    or process.executable rlike "(.*[^A-Za-z0-9])?i[0-9]{4,7}[A-Za-z_][A-Za-z0-9_]{0,15}([^A-Za-z0-9_].*)?"
-    or process.executable rlike ".*(artex|pentest|probe|canary)[-_]?i[0-9]{4,7}([^A-Za-z0-9].*)?"
-    or process.executable rlike ".*[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
-    or process.parent.executable rlike "(.*[^A-Za-z0-9])?i[0-9]{4,7}[A-Za-z_][A-Za-z0-9_]{0,15}([^A-Za-z0-9_].*)?"
-    or process.parent.executable rlike ".*(artex|pentest|probe|canary)[-_]?i[0-9]{4,7}([^A-Za-z0-9].*)?"
-    or process.parent.executable rlike ".*[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
-    or file.path rlike "(.*[^A-Za-z0-9])?i[0-9]{4,7}[A-Za-z_][A-Za-z0-9_]{0,15}([^A-Za-z0-9_].*)?"
-    or file.path rlike ".*(artex|pentest|probe|canary)[-_]?i[0-9]{4,7}([^A-Za-z0-9].*)?"
-    or file.path rlike ".*[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
-    or process.command_line rlike "((.|\n|\r)*echo[^A-Za-z0-9\n\r]{0,3}={3}[^=\n\r]{1,80}={3}[^A-Za-z0-9\n\r;]{0,3};(.|\n|\r)*){3}"
+// id_match (Arms 1-3):
+//   Arm 1: i + 4-7 digits + letter/_ + at most 15 token chars (e.g. i42693_logon.txt).
+//          Must be preceded by start or a delimiter (space / \ = " ' : ; ( ), never - . _ or alnum,
+//          so mkdtemp names like apt-dpkg-install-i9939n do not match.
+//   Arm 2: anchored bare IDs (e.g. probe_i21481, artex-i42463).
+//   Arm 3: bare ID directory directly under a scratch dir (e.g. /tmp/i21481/, Temp\i44184\).
+//          Profile dirs (Users\i802668, /home/i802668) intentionally do not match.
+// banner_echo (Arm 4): three or more echo "===section===" banners, each ending in ;.
+//          Banner shape alone is common in benign agent sysadmin sessions, so this arm needs
+//          3+ distinct rules in the same host/hour bucket.
+// Thresholds are evaluated per host per 1h bucket (clock-aligned).
+| eval Esql.id_match =
+        process.command_line rlike "(.*[ /\\\\=\"':;(])?i[0-9]{4,7}[A-Za-z_][A-Za-z0-9_]{0,15}([^A-Za-z0-9_].*)?"
+        or process.command_line rlike ".*(artex|pentest|probe|canary)[-_]?i[0-9]{4,7}([^A-Za-z0-9].*)?"
+        or process.command_line rlike ".*(Temp|temp|TEMP|tmp|ProgramData|var|opt|shm)[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
+        or process.parent.command_line rlike "(.*[ /\\\\=\"':;(])?i[0-9]{4,7}[A-Za-z_][A-Za-z0-9_]{0,15}([^A-Za-z0-9_].*)?"
+        or process.parent.command_line rlike ".*(artex|pentest|probe|canary)[-_]?i[0-9]{4,7}([^A-Za-z0-9].*)?"
+        or process.parent.command_line rlike ".*(Temp|temp|TEMP|tmp|ProgramData|var|opt|shm)[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
+        or process.executable rlike "(.*[ /\\\\=\"':;(])?i[0-9]{4,7}[A-Za-z_][A-Za-z0-9_]{0,15}([^A-Za-z0-9_].*)?"
+        or process.executable rlike ".*(artex|pentest|probe|canary)[-_]?i[0-9]{4,7}([^A-Za-z0-9].*)?"
+        or process.executable rlike ".*(Temp|temp|TEMP|tmp|ProgramData|var|opt|shm)[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
+        or process.parent.executable rlike "(.*[ /\\\\=\"':;(])?i[0-9]{4,7}[A-Za-z_][A-Za-z0-9_]{0,15}([^A-Za-z0-9_].*)?"
+        or process.parent.executable rlike ".*(artex|pentest|probe|canary)[-_]?i[0-9]{4,7}([^A-Za-z0-9].*)?"
+        or process.parent.executable rlike ".*(Temp|temp|TEMP|tmp|ProgramData|var|opt|shm)[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
+        or file.path rlike "(.*[ /\\\\=\"':;(])?i[0-9]{4,7}[A-Za-z_][A-Za-z0-9_]{0,15}([^A-Za-z0-9_].*)?"
+        or file.path rlike ".*(artex|pentest|probe|canary)[-_]?i[0-9]{4,7}([^A-Za-z0-9].*)?"
+        or file.path rlike ".*(Temp|temp|TEMP|tmp|ProgramData|var|opt|shm)[/\\\\]i[0-9]{4,7}([/\\\\].*)?"
+| eval Esql.banner_echo = process.command_line rlike "((.|\n|\r)*echo[^A-Za-z0-9\n\r]{0,3}={3}[^=\n\r]{1,80}={3}[^A-Za-z0-9\n\r;]{0,3};(.|\n|\r)*){3}"
+| where Esql.id_match or Esql.banner_echo
 | stats Esql.alert_count = count(*),
-        Esql.rule_name_count_distinct = count_distinct(rule.name),
+        Esql.first_seen = min(@timestamp),
+        Esql.last_seen = max(@timestamp),
+        Esql.id_alert_count = count(*) where Esql.id_match,
+        Esql.id_rule_count_distinct = count_distinct(rule.name) where Esql.id_match,
+        Esql.banner_alert_count = count(*) where Esql.banner_echo,
+        Esql.banner_rule_count_distinct = count_distinct(rule.name) where Esql.banner_echo,
         Esql.rule_name_values = values(rule.name),
         Esql.process_command_line_values = values(process.command_line),
         Esql.process_parent_command_line_values = values(process.parent.command_line),
@@ -108,7 +122,8 @@ from logs-endpoint.alerts-* metadata _id
         Esql.file_path_values = values(file.path),
         Esql.user_name_values = values(user.name)
     by host.id, agent.id
-| where Esql.alert_count >= 10 or Esql.rule_name_count_distinct >= 2
+| where (Esql.id_alert_count >= 10 or Esql.id_rule_count_distinct >= 2)
+     or Esql.banner_rule_count_distinct >= 3
 | eval process.command_line = mv_first(Esql.process_command_line_values),
        process.parent.command_line = mv_first(Esql.process_parent_command_line_values),
        process.executable = mv_first(Esql.process_executable_values),
