@@ -1,0 +1,164 @@
+[metadata]
+creation_date = "2026/10/01"
+integration = ["aws"]
+maturity = "production"
+updated_date = "2026/10/01"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects successful creation of an IAM Identity Center SCIM provisioning tenant or bearer token. A SCIM bearer token is
+a long-lived credential that authorises the holder to create, modify and delete Identity Store users, groups and group
+memberships through the SCIM endpoint. It is not an Identity Center identity and is not covered by any permission set.
+Creating an additional tenant or token therefore establishes a durable identity-management channel outside the
+Identity Center entitlement model and is the precondition for SCIM-driven privileged group changes and attribute
+rebinding.
+"""
+false_positives = [
+    """
+    Onboarding or re-onboarding an identity provider for automatic provisioning legitimately creates a tenant and a
+    bearer token, and AWS requires token rotation, so a periodic CreateBearerToken is expected. Confirm the creation
+    corresponds to a planned onboarding or a scheduled rotation, and that the number of active tokens afterwards matches
+    what your identity provider needs. More tokens than providers is the condition worth investigating.
+    """,
+]
+from = "now-15m"
+index = ["logs-aws.cloudtrail-*"]
+interval = "10m"
+language = "kuery"
+license = "Elastic License v2"
+name = "AWS Identity Center SCIM Provisioning Token Created"
+note = """## Triage and analysis
+
+### Investigating AWS Identity Center SCIM Provisioning Token Created
+
+Detects successful creation of an IAM Identity Center SCIM provisioning tenant or bearer token. A SCIM bearer token is a long-lived credential that authorises the holder to create, modify and delete Identity Store users, groups and group memberships through the SCIM endpoint.
+
+### Possible investigation steps
+
+- Understand what the token confers. The holder can create, modify and delete Identity Store users, groups and memberships through the SCIM endpoint. That is sufficient to add an attacker-controlled user to a group carrying an administrative permission set, or to rewrite a user's binding attributes, without holding any Identity Center entitlement and without appearing in Identity Center's own authorisation model.
+- Attribute the creation. Review the actor, source address, user agent, account, and request identifier, then compare them with the identity provider onboarding or token-rotation workflow expected in your environment.
+- Review subsequent SCIM activity separately. SCIM events use `identitystore-scim.amazonaws.com` and identify the bearer token through `userIdentity.accessKeyId`. Compare their source addresses with your identity provider's published egress ranges.
+
+### False positive analysis
+
+- Onboarding or re-onboarding an identity provider for automatic provisioning legitimately creates a tenant and a bearer token, and AWS requires token rotation, so a periodic CreateBearerToken is expected. Confirm the creation corresponds to a planned onboarding or a scheduled rotation, and that the number of active tokens afterwards matches what your identity provider needs. More tokens than providers is the condition worth investigating.
+
+### Response and remediation
+
+- Establish whether the creation was expected. A SCIM bearer token is created when an identity provider is connected for automatic provisioning and when a token is rotated; outside those two cases it should not appear. Confirm against change management and against the number of identity providers you actually provision from.
+- Enumerate the current state out of band with the Identity Center console's automatic-provisioning view, and revoke any token that does not correspond to a provider you operate. Revoking a token immediately stops further SCIM operations but does not reverse identity changes already made, so review users, groups and memberships created or modified in the window.
+"""
+references = [
+    "https://docs.aws.amazon.com/service-authorization/latest/reference/list_sso-directory.html",
+    "https://docs.aws.amazon.com/singlesignon/latest/userguide/scim-logging-using-cloudtrail.html",
+    "https://docs.aws.amazon.com/singlesignon/latest/userguide/provision-automatically.html",
+    "https://docs.aws.amazon.com/singlesignon/latest/userguide/rotate-token.html",
+    "https://www.elastic.co/docs/reference/integrations/aws/cloudtrail",
+    "https://ammune.ai/blog/scim-api-security-best-practices",
+]
+risk_score = 47
+rule_id = "907803c1-0b2b-571c-83d7-889068cdf776"
+setup = """## Setup
+
+This rule reads the AWS integration CloudTrail data stream `logs-aws.cloudtrail-*`.
+
+- Collect management write events from the Identity Center owner account.
+- Keep the integration's default Keyword and Flattened event-information setting; it is what stores the request and response payloads these queries read.
+- No custom pipeline, mappings, registry, enrich policy or lookup index is required. The standard Fleet final pipeline may remove `event.original`; these queries do not use it.
+- Verified on Elasticsearch 9.6.0 with AWS integration 8.1.3.
+- Token and tenant creation operations are Identity Store console APIs emitted under sso-directory.amazonaws.com."""
+severity = "medium"
+tags = [
+    "Domain: Cloud",
+    "Platform: AWS",
+    "Data Source: AWS",
+    "Data Source: Amazon Web Services",
+    "Data Source: AWS CloudTrail",
+    "Service: AWS IAM Identity Center",
+    "Tactic: Persistence",
+    "Tactic: Privilege Escalation",
+    "Rule Type: Custom Query (KQL)",
+    "Use Case: Identity and Access Audit",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Profile: Beta",
+]
+timestamp_override = "event.ingested"
+type = "query"
+
+query = '''
+data_stream.dataset: "aws.cloudtrail" and
+event.outcome: "success" and
+event.provider: "sso-directory.amazonaws.com" and
+event.action: ("CreateBearerToken" or "CreateProvisioningTenant")
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1098.001"
+name = "Additional Cloud Credentials"
+reference = "https://attack.mitre.org/techniques/T1098/001/"
+
+[[rule.threat.technique]]
+id = "T1136"
+name = "Create Account"
+reference = "https://attack.mitre.org/techniques/T1136/"
+[[rule.threat.technique.subtechnique]]
+id = "T1136.003"
+name = "Cloud Account"
+reference = "https://attack.mitre.org/techniques/T1136/003/"
+
+
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+[[rule.threat.technique.subtechnique]]
+id = "T1098.001"
+name = "Additional Cloud Credentials"
+reference = "https://attack.mitre.org/techniques/T1098/001/"
+
+
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+
+[rule.alert_suppression]
+group_by = ["aws.cloudtrail.request_id"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = [
+    "@timestamp",
+    "event.action",
+    "aws.cloudtrail.request_id",
+    "aws.cloudtrail.user_identity.arn",
+    "aws.cloudtrail.user_identity.session_context.session_issuer.arn",
+    "aws.cloudtrail.flattened.request_parameters.directoryId",
+    "aws.cloudtrail.flattened.request_parameters.identityStoreId",
+    "aws.cloudtrail.flattened.request_parameters.tenantId",
+    "aws.cloudtrail.flattened.request_parameters.provisioningTenantId",
+    "source.ip",
+]
+
+[rule.alert_suppression.duration]
+unit = "m"
+value = 20
+
