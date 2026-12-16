@@ -2,7 +2,7 @@
 creation_date = "2020/04/27"
 integration = ["auditd_manager", "crowdstrike", "endpoint", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/08"
 
 [rule]
 author = ["Elastic"]
@@ -108,7 +108,8 @@ process where host.os.type == "linux" and event.type == "start" and event.action
 process.name == "shred" and (
 // Any short-flag cluster containing at least one of u/z, and containing no extra "-" after the first one
 process.args regex~ "-[^-]*[uz][^-]*" or
-process.args in ("--remove", "--zero")
+// GNU long options accept unambiguous abbreviations. Only --remove takes a mode.
+process.args regex ("--re(m|mo|mov|move)?(=(unlink|wipe|wipesync))?", "--z(e|er|ero)?")
 ) and
 not process.parent.name == "logrotate"
 '''
