@@ -1,0 +1,62 @@
+[metadata]
+bypass_bbr_timing = true
+creation_date = "2026/12/02"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/02"
+
+[rule]
+author = ["Elastic"]
+building_block_type = "default"
+description = """
+Identifies an unsigned or untrusted binary in a temporary or shared directory started through sudo on macOS. Adversaries
+compile or drop tools into /tmp, /var/tmp or /Users/Shared and run them as root for packet capture, ownership changes,
+kernel extension loading or other privileged actions. Developers run freshly built binaries the same way, so each match
+produces a building block signal for correlation.
+"""
+from = "now-9m"
+index = ["logs-endpoint.events.process-*"]
+language = "eql"
+license = "Elastic License v2"
+name = "Untrusted Binary in Temporary Directory Executed via Sudo"
+risk_score = 21
+rule_id = "71036c18-1a55-4fa9-b1f9-0ebb6c2a16ba"
+severity = "low"
+tags = [
+    "Domain: Endpoint",
+    "OS: macOS",
+    "Use Case: Threat Detection",
+    "Tactic: Privilege Escalation",
+    "Data Source: Elastic Defend",
+    "Rule Type: BBR",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: macOS",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
+  process.parent.name == "sudo" and
+  process.executable like ("/tmp/*", "/private/tmp/*", "/var/tmp/*", "/private/var/tmp/*", "/Users/Shared/*") and
+  (process.code_signature.exists == false or process.code_signature.trusted == false)
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1548"
+name = "Abuse Elevation Control Mechanism"
+reference = "https://attack.mitre.org/techniques/T1548/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1548.003"
+name = "Sudo and Sudo Caching"
+reference = "https://attack.mitre.org/techniques/T1548/003/"
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
