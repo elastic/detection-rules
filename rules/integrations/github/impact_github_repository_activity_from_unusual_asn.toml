@@ -26,6 +26,30 @@ interval = "5m"
 language = "esql"
 license = "Elastic License v2"
 name = "GitHub Activity on a Private Repository from an Unusual ASN"
+note = """## Triage and analysis
+
+### Investigating GitHub Activity on a Private Repository from an Unusual ASN
+
+This rule alerts when a `user.name` pushes, clones, or downloads a ZIP of a private repository from an ASN not seen for that identity in the last 7 days. The source IP is resolved to its ASN at query time (`IP_LOCATION` / GeoLite2-ASN), so address churn inside one ISP or cloud provider does not re-alert. The identity can be a person, a bot, or a GitHub App, and GitHub App installation tokens are logged under the app's bot name.
+
+### Possible investigation steps
+
+- Identify `user.name`, the new ASN (`Esql.source_as_number` / `Esql.source_as_organization_name`), the IPs and countries observed (`Esql.ip_values`, `Esql.country_values`), and the repositories accessed (`Esql.repo_values`).
+- Check `github.programmatic_access_type` and `Esql.user_agent_values` in the source events to see whether a human session, a PAT, an OAuth token, or a GitHub App token was used. Scripted user agents such as `curl` or `git/` from a human account are more suspicious than a browser.
+- Compare the ASN with the identity's usual locations and networks. Residential or mobile ISPs for a bot or CI identity, or a hosting provider for a human, are unexpected.
+- Review the volume and breadth of repositories in the window. Many repositories cloned in quick succession suggests bulk collection.
+- Correlate with token creation or grant events (`personal_access_token.access_granted`, `oauth_authorization.create`), SSO or login events from the same IP, and other alerts for the same `user.name`.
+
+### False positive analysis
+
+- Developers travelling or switching between home, mobile, and corporate networks appear from a new ASN the first time each is used.
+- CI runners and cloud build services appear once per cloud provider ASN. Add exceptions for known automation identities if the volume is high.
+
+### Response and remediation
+
+- If the activity is not expected, revoke the token or app installation used, rotate any secrets stored in the affected repositories, and review the audit log for the same identity and ASN.
+- Review clones and downloads in the same window to scope exposure, and reset credentials for the user if a human account is involved.
+"""
 references = [
     "https://www.wiz.io/blog/shai-hulud-2-0-ongoing-supply-chain-attack",
     "https://trigger.dev/blog/shai-hulud-postmortem",
