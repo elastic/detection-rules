@@ -93,6 +93,8 @@ note = """## Triage and analysis
 
 RPC enables remote management and resource sharing, crucial for system administration. However, when exposed to the Internet, it becomes a target for attackers seeking initial access or backdoor entry. The detection rule identifies suspicious RPC traffic by monitoring TCP port 135 and filtering out internal IP addresses, flagging potential threats from external sources.
 
+Repeated observations of the same source IP, destination IP, and destination port are suppressed for one hour, including observations from different network data sources. A different source, destination, or destination port can generate a separate alert. Events missing a suppression field are not suppressed.
+
 ### Possible investigation steps
 
 - Review the source IP address of the alert to determine if it is from a known malicious actor or if it has been flagged in previous incidents.
@@ -137,3 +139,11 @@ reference = "https://attack.mitre.org/techniques/T1190/"
 id = "TA0001"
 name = "Initial Access"
 reference = "https://attack.mitre.org/tactics/TA0001/"
+
+[rule.alert_suppression]
+group_by = ["source.ip", "destination.ip", "destination.port"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1
