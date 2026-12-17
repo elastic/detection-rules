@@ -3,7 +3,7 @@ bypass_bbr_timing = true
 creation_date = "2026/04/22"
 integration = ["kubernetes"]
 maturity = "production"
-updated_date = "2026/12/14"
+updated_date = "2026/12/17"
 
 [rule]
 author = ["Elastic"]
@@ -61,9 +61,9 @@ from logs-kubernetes.audit_logs-* metadata _id, _index, _version
     Esql.enumerated_resources = values(kubernetes.audit.objectRef.resource),
     Esql.enumerated_namespaces = values(kubernetes.audit.objectRef.namespace),
     Esql.decisions = values(`kubernetes.audit.annotations.authorization_k8s_io/decision`)
-  by user.name, kubernetes.audit.user.username, source.ip, user_agent.original, Esql.time_interval
+  by user.name, kubernetes.audit.user.username, source.ip, user_agent.original, orchestrator.cluster.name, Esql.time_interval
 | where Esql.unique_resources >= 3
-| keep Esql.*, kubernetes.audit.user.username, user.name, source.ip, user_agent.original
+| keep Esql.*, kubernetes.audit.user.username, user.name, source.ip, user_agent.original, orchestrator.cluster.name
 '''
 
 [[rule.threat]]

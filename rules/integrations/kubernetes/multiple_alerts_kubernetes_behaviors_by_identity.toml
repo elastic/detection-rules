@@ -2,7 +2,7 @@
 creation_date = "2026/12/14"
 integration = ["kubernetes"]
 maturity = "production"
-updated_date = "2026/12/14"
+updated_date = "2026/12/17"
 
 [rule]
 author = ["Elastic"]
@@ -54,7 +54,7 @@ the cluster.
   (`kubernetes.audit.user.extra.authentication.kubernetes.io/pod-name`) and review how that pod was created.
 - If the identity is a node (`system:node:*`), review the node for compromise, since kubelet credentials can read
   secrets for scheduled pods and create mirror pods.
-- Use `Esql.agent_id_values` and `Esql.orchestrator_cluster_name_values` to confirm whether the activity comes from a
+- If `orchestrator.cluster.name` is empty, use `Esql.agent_id_values` to confirm whether the activity comes from a
   single cluster. Identities such as `kubernetes-admin` can share a name across clusters.
 
 ### False positive analysis
@@ -137,18 +137,19 @@ from .alerts-security.*
     Esql.source_ip_values = values(source.ip),
     Esql.user_agent_original_values = values(user_agent.original),
     Esql.agent_id_values = values(agent.id),
-    Esql.orchestrator_cluster_name_values = values(orchestrator.cluster.name),
     Esql.timestamp_min = min(@timestamp),
     Esql.timestamp_max = max(@timestamp)
-  by user.name
+  // Built-in identities such as kubernetes-admin share a name across clusters
+  by user.name, orchestrator.cluster.name
 
 | where Esql.behavior_count_distinct >= 3
-| keep user.name, Esql.*
+| keep user.name, orchestrator.cluster.name, Esql.*
 '''
 
 [rule.investigation_fields]
 field_names = [
     "user.name",
+    "orchestrator.cluster.name",
     "Esql.behavior_count_distinct",
     "Esql.alert_count",
     "Esql.building_block_alert_count",
@@ -160,7 +161,7 @@ field_names = [
 ]
 
 [rule.alert_suppression]
-group_by = ["user.name"]
+group_by = ["user.name", "orchestrator.cluster.name"]
 missing_fields_strategy = "suppress"
 
 [rule.alert_suppression.duration]
