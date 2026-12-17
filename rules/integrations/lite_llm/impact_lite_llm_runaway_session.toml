@@ -1,0 +1,167 @@
+[metadata]
+creation_date = "2026/12/17"
+integration = ["lite_llm"]
+maturity = "production"
+updated_date = "2026/12/17"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects one LiteLLM session making a very large number of LLM calls, or consuming a very large number of input tokens,
+within 15 minutes. Agent retry loops, recursive tool calls and context that grows on every step all produce this
+pattern, whether they come from a bug or from input crafted to trap an agent in a loop. Each call adds cost, so a
+runaway session is a denial-of-wallet risk even when the user's overall volume looks normal.
+"""
+false_positives = [
+    """
+    Long-running agent tasks that legitimately make many calls in one session, such as code-generation agents or
+    research agents with many tool steps. Raise the call or token thresholds above the longest legitimate sessions.
+    """,
+]
+from = "now-15m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Runaway Session or Agent Loop"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Runaway Session or Agent Loop
+
+One `gen_ai.conversation.id` (the LiteLLM session id) exceeded the call count or input token sum in the query during
+the last 15 minutes. `Esql.gen_ai_usage_input_tokens_max` close to the model's context limit, with a rising input token
+count per call, usually means the context grows on every step.
+
+#### Possible investigation steps
+
+- Retrieve the session's calls from `logs-lite_llm.spend_tracking-*` ordered by `@timestamp` and compare consecutive
+  prompts. Repeating tool calls or identical requests indicate a loop; steadily growing prompts indicate accumulated
+  context.
+- Check `gen_ai.tool.name` on the session's calls for a tool that is called repeatedly.
+- Look for instructions in the first prompts of the session that tell the agent to repeat, retry or continue
+  indefinitely, which suggests prompt injection.
+- Check `Esql.lite_llm_spend_tracking_spend_sum` for the cost of the session so far.
+
+### False positive analysis
+
+- Agents with legitimately long sessions. Raise the thresholds, or add an exception for the user or agent.
+
+### Response and remediation
+
+- Stop the session or the agent, and block the user's LiteLLM virtual key if the activity is not expected.
+- Add a maximum number of iterations and a per-session budget in the agent framework and in LiteLLM.
+- If prompt injection caused the loop, review the data source that supplied the injected content.
+"""
+references = [
+    "https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/",
+    "https://atlas.mitre.org/techniques/AML.T0034/",
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+]
+risk_score = 47
+rule_id = "6e75af32-08e9-40d2-843d-66763300f05d"
+setup = """## Setup
+
+This rule requires the LiteLLM integration collecting the `spend_tracking` data stream, from the LiteLLM
+`/spend/logs/v2` API or from an S3 bucket that LiteLLM exports to. The rule groups calls by `gen_ai.conversation.id`,
+which the integration sets from the LiteLLM session id. Clients and agent frameworks must send a session id with each
+request (for example `litellm_session_id`) for calls in one task to share a session; otherwise every call is its own
+session and the rule does not fire.
+
+The defaults alert at 60 calls or 2,000,000 input tokens in 15 minutes; adjust both in the final `where` clause to sit
+above the deployment's longest legitimate agent sessions.
+
+https://www.elastic.co/docs/reference/integrations/lite_llm
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Domain: Cloud",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Tactic: Impact",
+    "Mitre Atlas: AML.T0034",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+]
+type = "esql"
+
+query = '''
+from logs-lite_llm.spend_tracking-*
+| where
+    data_stream.dataset == "lite_llm.spend_tracking" and
+    gen_ai.conversation.id is not null and
+    gen_ai.usage.input_tokens is not null
+| stats
+    Esql.event_count = count(*),
+    Esql.gen_ai_usage_input_tokens_sum = sum(gen_ai.usage.input_tokens),
+    Esql.gen_ai_usage_output_tokens_sum = sum(gen_ai.usage.output_tokens),
+    Esql.gen_ai_usage_input_tokens_max = max(gen_ai.usage.input_tokens),
+    Esql.lite_llm_spend_tracking_spend_sum = sum(lite_llm.spend_tracking.spend),
+    Esql.gen_ai_request_model_values = values(gen_ai.request.model),
+    Esql.timestamp_first_seen = min(@timestamp),
+    Esql.timestamp_last_seen = max(@timestamp)
+  by gen_ai.conversation.id, user.id
+| where Esql.event_count >= 60 or Esql.gen_ai_usage_input_tokens_sum >= 2000000
+| keep
+    gen_ai.conversation.id,
+    user.id,
+    Esql.event_count,
+    Esql.gen_ai_usage_input_tokens_sum,
+    Esql.gen_ai_usage_output_tokens_sum,
+    Esql.gen_ai_usage_input_tokens_max,
+    Esql.lite_llm_spend_tracking_spend_sum,
+    Esql.gen_ai_request_model_values,
+    Esql.timestamp_first_seen,
+    Esql.timestamp_last_seen
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1496"
+name = "Resource Hijacking"
+reference = "https://attack.mitre.org/techniques/T1496/"
+
+
+[rule.threat.tactic]
+id = "TA0040"
+name = "Impact"
+reference = "https://attack.mitre.org/tactics/TA0040/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.08"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0034"
+name = "Cost Harvesting"
+reference = "https://atlas.mitre.org/techniques/AML.T0034/"
+
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0011"
+name = "Impact"
+reference = "https://atlas.mitre.org/tactics/AML.TA0011/"
+
+[rule.alert_suppression]
+group_by = ["gen_ai.conversation.id", "user.id"]
+missing_fields_strategy = "suppress"
+
+[rule.investigation_fields]
+field_names = [
+    "gen_ai.conversation.id",
+    "user.id",
+    "Esql.event_count",
+    "Esql.gen_ai_usage_input_tokens_sum",
+    "Esql.gen_ai_usage_output_tokens_sum",
+    "Esql.gen_ai_usage_input_tokens_max",
+    "Esql.lite_llm_spend_tracking_spend_sum",
+    "Esql.gen_ai_request_model_values",
+    "Esql.timestamp_first_seen",
+    "Esql.timestamp_last_seen",
+]
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1
+
