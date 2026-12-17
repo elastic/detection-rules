@@ -4,7 +4,7 @@ integration = ["kubernetes"]
 maturity = "production"
 min_stack_comments = "ES|QL INLINE STATS requires Elastic Stack 9.3.0 or later."
 min_stack_version = "9.4.0"
-updated_date = "2026/12/16"
+updated_date = "2026/12/17"
 
 [rule]
 author = ["Elastic"]
@@ -25,7 +25,7 @@ false_positives = [
     that has not led in the last 7 days can produce a new source IP.
     """,
 ]
-from = "now-10100m"
+from = "now-10115m"
 interval = "15m"
 language = "esql"
 license = "Elastic License v2"
@@ -138,25 +138,28 @@ FROM logs-kubernetes.audit_logs-*
       "system:serviceaccount:kube-system:ttl-controller",
       "system:serviceaccount:kube-system:validatingadmissionpolicy-status-controller"
     )
-| EVAL Esql.cluster_scope = CONCAT(data_stream.namespace, "/", CASE(
-    orchestrator.cluster.id IS NOT NULL, CONCAT("id:", orchestrator.cluster.id),
-    orchestrator.cluster.name IS NOT NULL, CONCAT("name:", orchestrator.cluster.name),
-    "namespace"
-  ))
+| EVAL
+    Esql.cluster_scope = CONCAT(data_stream.namespace, "/", CASE(
+      orchestrator.cluster.id IS NOT NULL, CONCAT("id:", orchestrator.cluster.id),
+      orchestrator.cluster.name IS NOT NULL, CONCAT("name:", orchestrator.cluster.name),
+      "namespace"
+    )),
+    Esql.timestamp_ingested = COALESCE(event.ingested, @timestamp),
+    Esql.is_candidate = Esql.timestamp_ingested >= NOW() - 35 minutes
 | STATS
-    Esql.event_count = COUNT(*),
+    Esql.distinct_audit_id_count = COUNT_DISTINCT(kubernetes.audit.auditID) WHERE Esql.is_candidate,
     Esql.timestamp_first_seen = MIN(@timestamp),
-    Esql.timestamp_first_ingested = MIN(COALESCE(event.ingested, @timestamp)),
+    Esql.timestamp_first_ingested = MIN(Esql.timestamp_ingested),
     Esql.timestamp_last_seen = MAX(@timestamp),
-    Esql.user_name_values = VALUES(user.name),
-    Esql.user_agent_original_values = VALUES(user_agent.original),
-    Esql.kubernetes_audit_verb_values = VALUES(kubernetes.audit.verb),
-    Esql.kubernetes_audit_objectref_resource_values = VALUES(kubernetes.audit.objectRef.resource),
-    Esql.kubernetes_audit_requesturi_values = VALUES(kubernetes.audit.requestURI)
+    Esql.user_name_values = VALUES(user.name) WHERE Esql.is_candidate,
+    Esql.user_agent_original_values = VALUES(user_agent.original) WHERE Esql.is_candidate,
+    Esql.kubernetes_audit_verb_values = VALUES(kubernetes.audit.verb) WHERE Esql.is_candidate,
+    Esql.kubernetes_audit_objectref_resource_values = VALUES(kubernetes.audit.objectRef.resource) WHERE Esql.is_candidate,
+    Esql.kubernetes_audit_requesturi_values = VALUES(kubernetes.audit.requestURI) WHERE Esql.is_candidate
   BY Esql.cluster_scope, source.ip
 | INLINE STATS Esql.cluster_first_seen = MIN(Esql.timestamp_first_seen) BY Esql.cluster_scope
 | WHERE Esql.cluster_first_seen <= NOW() - 6 days
-    AND Esql.timestamp_first_ingested >= NOW() - 20 minutes
+    AND Esql.timestamp_first_ingested >= NOW() - 35 minutes
 | KEEP Esql.cluster_scope, source.ip, Esql.*
 '''
 
@@ -197,7 +200,7 @@ field_names = [
     "source.ip",
     "Esql.user_name_values",
     "Esql.user_agent_original_values",
-    "Esql.event_count",
+    "Esql.distinct_audit_id_count",
     "Esql.kubernetes_audit_verb_values",
     "Esql.kubernetes_audit_objectref_resource_values",
     "Esql.kubernetes_audit_requesturi_values",

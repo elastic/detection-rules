@@ -94,14 +94,21 @@ FROM logs-kubernetes.audit_logs-* METADATA _id, _index, _version
     )
     AND kubernetes.audit.objectRef.resource IN ("pods", "services", "nodes")
     AND kubernetes.audit.objectRef.subresource == "proxy"
-| EVAL Esql.cluster_scope = CONCAT(data_stream.namespace, "/", CASE(
-    orchestrator.cluster.id IS NOT NULL, CONCAT("id:", orchestrator.cluster.id),
-    orchestrator.cluster.name IS NOT NULL, CONCAT("name:", orchestrator.cluster.name),
-    "namespace"
-  ))
+| EVAL
+    Esql.cluster_scope = CONCAT(data_stream.namespace, "/", CASE(
+      orchestrator.cluster.id IS NOT NULL, CONCAT("id:", orchestrator.cluster.id),
+      orchestrator.cluster.name IS NOT NULL, CONCAT("name:", orchestrator.cluster.name),
+      "namespace"
+    )),
+    Esql.proxy_target = CONCAT(
+      kubernetes.audit.objectRef.resource, "/",
+      COALESCE(kubernetes.audit.objectRef.namespace, "_cluster"), "/",
+      kubernetes.audit.objectRef.name
+    )
 | KEEP
     @timestamp,
     Esql.cluster_scope,
+    Esql.proxy_target,
     kubernetes.audit.auditID,
     user.name,
     kubernetes.audit.user.username,
@@ -150,6 +157,7 @@ reference = "https://attack.mitre.org/tactics/TA0006/"
 [rule.investigation_fields]
 field_names = [
     "Esql.cluster_scope",
+    "Esql.proxy_target",
     "kubernetes.audit.auditID",
     "kubernetes.audit.user.username",
     "source.ip",
@@ -163,6 +171,6 @@ field_names = [
 ]
 
 [rule.alert_suppression]
-group_by = ["Esql.cluster_scope", "kubernetes.audit.objectRef.namespace", "kubernetes.audit.objectRef.name"]
+group_by = ["Esql.cluster_scope", "Esql.proxy_target"]
 duration = { value = 1, unit = "h" }
 missing_fields_strategy = "doNotSuppress"

@@ -159,7 +159,7 @@ FROM logs-kubernetes.audit_logs-*
     "namespace"
   ))
 | STATS
-    Esql.event_count = COUNT(*),
+    Esql.distinct_audit_id_count = COUNT_DISTINCT(kubernetes.audit.auditID),
     Esql.timestamp_first_seen = MIN(@timestamp),
     Esql.timestamp_last_seen = MAX(@timestamp),
     Esql.kubernetes_audit_verb_values = VALUES(kubernetes.audit.verb),
@@ -168,6 +168,7 @@ FROM logs-kubernetes.audit_logs-*
     Esql.kubernetes_audit_requesturi_values = VALUES(kubernetes.audit.requestURI),
     Esql.kubernetes_audit_decision_values = VALUES(`kubernetes.audit.annotations.authorization_k8s_io/decision`)
   BY Esql.cluster_scope, user.name, source.ip, user_agent.original
+| EVAL Esql.identity_client = CONCAT(user.name, " via ", COALESCE(user_agent.original, "(no user agent)"))
 | KEEP Esql.cluster_scope, user.name, source.ip, user_agent.original, Esql.*
 '''
 
@@ -208,7 +209,7 @@ field_names = [
     "user.name",
     "source.ip",
     "user_agent.original",
-    "Esql.event_count",
+    "Esql.distinct_audit_id_count",
     "Esql.kubernetes_audit_verb_values",
     "Esql.kubernetes_audit_objectref_resource_values",
     "Esql.kubernetes_audit_objectref_namespace_values",
@@ -219,6 +220,6 @@ field_names = [
 ]
 
 [rule.alert_suppression]
-group_by = ["Esql.cluster_scope", "user.name", "source.ip"]
+group_by = ["Esql.cluster_scope", "source.ip", "Esql.identity_client"]
 duration = { value = 1, unit = "h" }
 missing_fields_strategy = "suppress"
