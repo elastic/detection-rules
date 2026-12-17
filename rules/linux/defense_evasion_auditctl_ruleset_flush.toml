@@ -1,0 +1,132 @@
+[metadata]
+creation_date = "2026/12/07"
+integration = ["endpoint", "crowdstrike", "sentinel_one_cloud_funnel"]
+maturity = "production"
+updated_date = "2026/12/07"
+
+[rule]
+author = ["Elastic", "Vahid Malekmohammadi"]
+description = """
+Adversaries may delete the loaded Linux audit rules or disable auditing at runtime to evade detection. Running auditctl
+with the -D flag deletes all loaded audit rules and watches, and running it with -e 0 disables auditing. In both cases
+the auditd daemon keeps running, so no service stop is recorded and detections based on the Auditd service being stopped
+or disabled stay silent, even though the host is no longer producing audit events. This rule detects execution of
+auditctl with either of these options.
+"""
+from = "now-9m"
+index = [
+    "logs-endpoint.events.process*",
+    "endgame-*",
+    "logs-crowdstrike.fdr*",
+    "logs-sentinel_one_cloud_funnel.*",
+]
+language = "eql"
+license = "Elastic License v2"
+name = "Audit Rules Deleted or Auditing Disabled via Auditctl"
+note = """## Triage and analysis
+
+> **Disclaimer**:
+> This investigation guide was created using generative AI technology and has been reviewed to improve its accuracy and relevance. While every effort has been made to ensure its quality, we recommend validating the content and adapting it to suit your specific environment and operational needs.
+
+### Investigating Audit Rules Deleted or Auditing Disabled via Auditctl
+
+The Linux audit system records security-relevant events according to rules loaded into the kernel. The `auditctl` utility manages those rules at runtime: `auditctl -D` deletes every loaded rule and watch, and `auditctl -e 0` disables auditing altogether. Neither action stops the auditd daemon, so the service keeps reporting as active while the host stops producing audit events. Adversaries use this to blind audit-based detections before carrying out further activity.
+
+### Possible investigation steps
+
+- Review process.command_line to determine which option was used: `-D` (all rules deleted) or `-e 0` (auditing disabled).
+- Identify the account that ran the command through user.name and user.id, and determine whether that account is expected to administer audit configuration on this host.
+- Examine process.parent.name, process.parent.command_line and the wider process tree to determine whether the command was started from an interactive shell, a script, a remote session or a management tool.
+- Verify the current audit state on the host with `auditctl -s` (the enabled field) and `auditctl -l` (the loaded rules).
+- Look for activity on the same host shortly after the alert, such as credential access, persistence, privilege escalation or log deletion, that the adversary may have wanted to hide from auditing.
+- Check whether the rules were reloaded afterwards, for example with `augenrules --load` or `auditctl -R`, and compare the reloaded rules with the approved baseline for the host. A reload on its own does not show the change was legitimate, because an adversary can load a weakened ruleset or restore the rules after the activity they wanted to hide. Confirm that the change was authorized.
+- Correlate with other alerts for the same host or user to identify a broader intrusion.
+
+### False positive analysis
+
+- The audit rules file commonly starts with a `-D` line, and rule-loading scripts or configuration management tools may call `auditctl -D` before loading a new ruleset. Identify these tools by their parent process and add exceptions for them.
+- Package installation or upgrade scripts for audit tooling and security agents may reset the audit rules. Review the parent process and exclude known installers.
+- System administrators may disable auditing or delete rules temporarily while troubleshooting or tuning performance. Confirm the activity with the administrator and consider exceptions for approved maintenance accounts.
+
+### Response and remediation
+
+- Restore auditing on the affected host: enable it with `auditctl -e 1` and reload the expected ruleset with `augenrules --load` or `auditctl -R` and the rules file.
+- If the activity is not authorized, isolate the host to prevent further adversary activity and lateral movement.
+- Treat the period between the alert and the restoration of auditing as a visibility gap, and review other telemetry for the host covering that period, such as process, file and network events.
+- Investigate how the account obtained the privileges needed to run auditctl, and reset credentials for accounts suspected to be compromised.
+- Consider making the audit configuration immutable with `auditctl -e 2` at the end of the rules file, so that rule changes require a reboot.
+- Escalate the incident to the security operations team to determine whether other systems are affected.
+"""
+risk_score = 47
+rule_id = "3797022e-fb1b-4c50-91c7-d18eca9a7248"
+setup = """## Setup
+
+This rule requires data coming in from Elastic Defend.
+
+### Elastic Defend Integration Setup
+Elastic Defend is integrated into the Elastic Agent using Fleet. Upon configuration, the integration allows the Elastic Agent to monitor events on your host and send data to the Elastic Security app.
+
+#### Prerequisite Requirements:
+- Fleet is required for Elastic Defend.
+- To configure Fleet Server refer to the [documentation](https://www.elastic.co/guide/en/fleet/current/fleet-server.html).
+
+#### The following steps should be executed in order to add the Elastic Defend integration on a Linux System:
+- Go to the Kibana home page and click "Add integrations".
+- In the query bar, search for "Elastic Defend" and select the integration to see more details about it.
+- Click "Add Elastic Defend".
+- Configure the integration name and optionally add a description.
+- Select the type of environment you want to protect, either "Traditional Endpoints" or "Cloud Workloads".
+- Select a configuration preset. Each preset comes with different default settings for Elastic Agent, you can further customize these later by configuring the Elastic Defend integration policy. [Helper guide](https://www.elastic.co/guide/en/security/current/configure-endpoint-integration-policy.html).
+- We suggest selecting "Complete EDR (Endpoint Detection and Response)" as a configuration setting, that provides "All events; all preventions"
+- Enter a name for the agent policy in "New agent policy name". If other agent policies already exist, you can click the "Existing hosts" tab and select an existing policy instead.
+For more details on Elastic Agent configuration settings, refer to the [helper guide](https://www.elastic.co/guide/en/fleet/8.10/agent-policy.html).
+- Click "Save and Continue".
+- To complete the integration, select "Add Elastic Agent to your hosts" and continue to the next section to install the Elastic Agent on your hosts.
+For more details on Elastic Defend refer to the [helper guide](https://www.elastic.co/guide/en/security/current/install-endpoint.html).
+"""
+severity = "medium"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Tactic: Defense Evasion",
+    "Data Source: Elastic Defend",
+    "Data Source: Elastic Endgame",
+    "Data Source: Crowdstrike",
+    "Data Source: SentinelOne",
+    "Resources: Investigation Guide",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "linux" and event.type == "start" and
+  event.action in ("exec", "exec_event", "start", "ProcessRollup2") and
+  process.name == "auditctl" and (
+    process.args == "-D" or
+    process.args == "-e0" or
+    process.command_line like ("* -e 0", "* -e 0 *")
+  )
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1562"
+name = "Impair Defenses"
+reference = "https://attack.mitre.org/techniques/T1562/"
+[[rule.threat.technique.subtechnique]]
+id = "T1562.012"
+name = "Disable or Modify Linux Audit System"
+reference = "https://attack.mitre.org/techniques/T1562/012/"
+
+
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
+
