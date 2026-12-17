@@ -873,6 +873,22 @@ class TestRuleMetadata(BaseRuleTest):
             err_msg = f"The following rules have an updated_date older than the creation_date\n {rules_str}"
             self.fail(err_msg)
 
+    def test_dates_not_in_future(self):
+        """Test that the creation_date, updated_date and deprecation_date are not in the future."""
+        invalid = []
+        today = datetime.now(UTC).strftime("%Y/%m/%d").split("/")
+
+        for rule in self.all_rules:
+            metadata = rule.contents.metadata
+            dates = [metadata.creation_date, metadata.updated_date, metadata.deprecation_date]
+            if any(d.split("/") > today for d in dates if d):
+                invalid.append(rule)
+
+        if invalid:
+            rules_str = "\n ".join(self.rule_str(r, trailer=None) for r in invalid)
+            err_msg = f"The following rules have a creation_date, updated_date or deprecation_date in the future\n {rules_str}"
+            self.fail(err_msg)
+
     @unittest.skipIf(RULES_CONFIG.bypass_version_lock, "Skipping deprecated version lock check")
     def test_deprecated_rules(self):
         """Test that deprecated rules are properly handled."""
