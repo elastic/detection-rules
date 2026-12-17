@@ -4,7 +4,7 @@ integration = ["cloud_defend"]
 maturity = "production"
 min_stack_comments = "Defend for Containers integration was re-introduced in 9.3.0"
 min_stack_version = "9.4.0"
-updated_date = "2026/11/03"
+updated_date = "2026/12/17"
 
 [rule]
 author = ["Elastic"]
@@ -27,6 +27,34 @@ interval = "5m"
 language = "eql"
 license = "Elastic License v2"
 name = "Potential Cluster Enumeration via jq Detected via Defend for Containers"
+note = """## Triage and analysis
+
+> **Disclaimer**:
+> This investigation guide was created using generative AI technology and has been reviewed to improve its accuracy and relevance. While every effort has been made to ensure its quality, we recommend validating the content and adapting it to suit your specific environment and operational needs.
+
+### Investigating Potential Cluster Enumeration via jq Detected via Defend for Containers
+
+This rule detects the `jq` JSON processor being executed inside a container. Attackers who reach a container often query the Kubernetes API or cloud metadata with `curl` and pipe the JSON through `jq` to list pods, secrets, nodes, and services, or to export values as environment variables. `jq` is rarely needed at runtime in most containers, which makes its use a useful discovery signal.
+
+### Possible investigation steps
+
+- Review `process.command_line`, `process.args`, and `process.parent.command_line` to see what data was parsed and which API or file was queried, such as `kubernetes.default.svc`, `/api/v1/secrets`, or a metadata endpoint.
+- Look at the parent chain and the source of the JSON input: `curl` or `wget` calls with a service account token from `/var/run/secrets/kubernetes.io/serviceaccount/`, or a piped shell session.
+- Attribute the activity using `container.id`, `container.image.name`, `orchestrator.namespace`, `orchestrator.resource.name`, and `user.name`, and determine whether the image legitimately ships `jq` and uses it in scripts.
+- Correlate with Kubernetes audit logs for the pod service account to find list, get, or watch calls on secrets, pods, nodes, or roles around the alert time, including denied requests.
+- Search the same container and namespace for other discovery or credential access commands, and for connections to unfamiliar external hosts.
+
+### False positive analysis
+
+- Entrypoint, health-check, and operational scripts commonly use `jq` to parse configuration or API responses; confirm the image and script are expected and exclude by image or script path.
+- Engineers debugging from an interactive shell may use `jq` to inspect JSON; verify the user and change context.
+
+### Response and remediation
+
+- Isolate the pod and preserve its logs and filesystem if the activity is not explained by a known script.
+- Review and reduce the pod service account permissions, disable token auto-mounting where it is not needed, and rotate tokens that may have been exposed.
+- Rebuild images without unneeded tooling such as `jq`, `curl`, and shells, and enforce least-privilege RBAC and network policies for the API server.
+"""
 risk_score = 21
 rule_id = "33ff31e9-3872-4944-8394-81dae76c12d9"
 severity = "low"

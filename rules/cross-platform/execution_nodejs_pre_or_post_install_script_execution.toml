@@ -2,7 +2,7 @@
 creation_date = "2025/09/18"
 integration = ["endpoint", "crowdstrike", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/09/25"
+updated_date = "2026/12/17"
 
 [rule]
 author = ["Elastic"]
@@ -17,6 +17,38 @@ index = ["logs-endpoint.events.process*", "logs-crowdstrike.fdr*", "logs-sentine
 language = "eql"
 license = "Elastic License v2"
 name = "Node.js Pre or Post-Install Script Execution"
+note = """## Triage and analysis
+
+> **Disclaimer**:
+> This investigation guide was created using generative AI technology and has been reviewed to improve its accuracy and relevance. While every effort has been made to ensure its quality, we recommend validating the content and adapting it to suit your specific environment and operational needs.
+
+### Investigating Node.js Pre or Post-Install Script Execution
+
+This rule detects a Node.js package install (`npm install`, `ci`, `i`, `install-ci-test`, `cit`) followed within 10 seconds by a child process of the same Node.js process on Linux and macOS. Package lifecycle scripts (`preinstall`, `install`, `postinstall`) run arbitrary commands automatically, and attackers abuse them in compromised or typosquatted packages to steal secrets, persist, and self-propagate, as seen in the Shai-Hulud worm. The second event matches any child of the install process, so confirm the child really is a lifecycle script before treating the alert as malicious.
+
+### Possible investigation steps
+
+- Review `process.command_line`, `process.args`, and `process.working_directory` of the install process to identify the project and the packages being installed.
+- Inspect the child process (`process.name`, `process.command_line`, `process.executable`) for network fetch-and-run patterns such as `curl` or `wget` piped to a shell, encoded payloads, or interpreters launched from `node_modules`.
+- Identify the package that owns the script by reading `process.working_directory` and the `scripts` section of its `package.json`, then compare the package name, version, publisher, and publish date with the registry for typosquatting or a recent unexpected release.
+- Look for credential and secret access by the child or its descendants, such as reads of `.npmrc`, `.git-credentials`, SSH keys, cloud credential files, environment dumps, or `gh auth token`, and for secret-scanning tools being downloaded and run.
+- Check outbound network connections and DNS from the host around the alert for unfamiliar domains, paste sites, webhook endpoints, or new GitHub repositories created by the same account.
+- Determine whether the host is a developer workstation or a CI runner and whether the user (`user.name`) and the repository are expected to install this dependency.
+- Search other hosts for the same package name, version, or child command line to scope the spread.
+
+### False positive analysis
+
+- Legitimate packages compile native add-ons or download binaries during install (for example `node-gyp` builds, `esbuild`, `sharp`, `puppeteer`, `husky` hooks, `node-sass`); verify the package and command line are expected and consider excluding the specific package or command.
+- CI/CD runners and build containers run `npm ci` frequently; confirm the runner and pipeline, then tune by `process.working_directory` or `process.command_line` for known internal packages.
+
+### Response and remediation
+
+- Isolate the host and stop the install process tree if the package or its script is unauthorized.
+- Remove the malicious package and version, delete `node_modules`, and reinstall from a known-good lockfile using `npm ci --ignore-scripts` until the dependency tree is reviewed.
+- Revoke and rotate every secret reachable from the host or runner, including npm publish tokens, GitHub tokens, SSH keys, cloud credentials, and CI secrets; review the npm and GitHub audit logs for unauthorized publishes, new repositories, or workflow changes.
+- Check packages maintained by the affected accounts for unauthorized new versions, as worm-style malware republishes itself using stolen tokens.
+- Enforce lockfiles, pin dependency versions, require provenance or a minimum package age, and disable lifecycle scripts by default in CI to reduce recurrence.
+"""
 references = [
     "https://www.elastic.co/blog/shai-hulud-worm-npm-supply-chain-compromise",
     "https://www.wiz.io/blog/shai-hulud-2-0-ongoing-supply-chain-attack",

@@ -2,7 +2,7 @@
 creation_date = "2025/03/12"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/17"
 
 [rule]
 author = ["Elastic"]
@@ -17,6 +17,35 @@ index = ["logs-endpoint.events.process*"]
 language = "kuery"
 license = "Elastic License v2"
 name = "Interactive Shell Launched via Unusual Parent Process in a Container"
+note = """## Triage and analysis
+
+> **Disclaimer**:
+> This investigation guide was created using generative AI technology and has been reviewed to improve its accuracy and relevance. While every effort has been made to ensure its quality, we recommend validating the content and adapting it to suit your specific environment and operational needs.
+
+### Investigating Interactive Shell Launched via Unusual Parent Process in a Container
+
+This rule uses new terms to detect an interactive shell inside a container whose parent process name has not been seen in the last five days, excluding common benign parents such as `runc`, `tini`, package managers, and agents. Interactive shells are uncommon in production containers, and a new parent process can indicate remote access through `kubectl exec`, a reverse shell from an exploited application, or an attacker spawning a TTY.
+
+### Possible investigation steps
+
+- Review `process.parent.name`, `process.parent.command_line`, and `process.command_line` to understand how the shell started, and review the process tree and entry leader for the session origin.
+- Attribute the activity using the container, image, and orchestrator metadata (`container.id`, `container.image.name`, `orchestrator.namespace`, `orchestrator.resource.name`), and determine whether the workload is expected to be accessed interactively.
+- Correlate with Kubernetes audit logs for `exec` or `attach` requests to the pod at the same time, and identify the user, service account, and source IP that opened the session.
+- If there is no matching exec request, treat the shell as possibly spawned by a compromised application: check the parent process, inbound network connections, and recently written files for web shells or reverse shell tooling.
+- Review commands run in the session for discovery, credential access, file downloads, or tunneling, and look for similar activity in other containers of the same image.
+
+### False positive analysis
+
+- A new debugging, deployment, or orchestration tool that opens shells in containers will be reported once per new parent name; verify the tool and user, and add the parent to the exclusion list if it is expected.
+- Operators using `kubectl exec` or `docker exec` for approved troubleshooting; confirm with the owner and change ticket.
+
+### Response and remediation
+
+- Isolate the pod if the session is unauthorized, preserving the container filesystem, logs, and runtime telemetry before deleting it.
+- Revoke access and rotate credentials of the identity that opened the session, and review RBAC permissions for `pods/exec`.
+- Rotate secrets and service-account tokens reachable from the container, and rebuild the workload from a trusted image after fixing the exploited weakness.
+- Restrict interactive access with admission policies and runtime controls, and alert on `exec` requests to production namespaces.
+"""
 risk_score = 47
 rule_id = "7020ff25-76d7-4a7d-b95b-266cf27d70e8"
 setup = """## Setup

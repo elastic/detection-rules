@@ -4,7 +4,7 @@ integration = ["gcp"]
 maturity = "production"
 min_stack_comments = "Use EA (Entity Analytics) fields"
 min_stack_version = "9.4.0"
-updated_date = "2026/09/18"
+updated_date = "2026/12/17"
 
 [rule]
 anomaly_threshold = 50
@@ -25,6 +25,62 @@ interval = "15m"
 license = "Elastic License v2"
 machine_learning_job_id = "gcp_audit_rare_error_code_ea"
 name = "Rare GCP Audit Failure Event Code"
+note = """## Triage and analysis
+
+> **Disclaimer**:
+> This investigation guide was created using generative AI technology and has been reviewed to improve its accuracy and relevance. While every effort has been made to ensure its quality, we recommend validating the content and adapting it to suit your specific environment and operational needs.
+
+### Investigating Rare GCP Audit Failure Event Code
+
+GCP Audit logs provide visibility into actions taken within a Google Cloud environment. By monitoring these events and understanding what is considered normal behavior within an organization, you can spot suspicious or malicious activity when deviations occur.
+
+This rule uses a machine learning job to detect an unusual failure event code in GCP Audit logs. Alerts indicate a GCP Audit failure with an event code that is rare for the environment. Rare failures can be a byproduct of attempted or successful persistence, privilege escalation, defense evasion, discovery, lateral movement, or collection.
+
+### Possible investigation steps
+
+- Identify the principal and the action involved. Verify whether the account should perform this kind of action.
+    - Examine the principal in the `user.email` field, which identifies the user or service account context.
+    - The `user_agent.original` field may indicate what kind of client made the request, such as the console, `gcloud`, or an SDK.
+    - Review the `event.action` and `gcp.audit.resource_name` fields to see the method and the resource targeted.
+- Investigate other alerts associated with the user account during the past 48 hours.
+- Validate the activity is not related to planned patches, updates, or administrator activity.
+- Consider the source IP address (`source.ip`) and its geolocation: do they look normal for the calling principal?
+- Review `event.outcome` and `gcp.audit.status.code` to understand why the calls failed; permission-denied errors across many resources can indicate probing or privilege escalation attempts.
+- Determine whether the failures come from one principal and source or many, and whether they were followed by successful related actions.
+- Consider the time of day. If the principal is a human (not a program or script), did the activity take place during a normal time of day?
+- Contact the account owner and confirm whether they are aware of this activity if suspicious.
+- If you suspect the account has been compromised, scope potentially compromised assets by tracking the services and data accessed by the account in the last 24 hours.
+
+### False positive analysis
+
+- False positives can occur if activity comes from new employees or locations with no previous history in GCP, or from changes in cloud automation, adoption of new services, or manual troubleshooting.
+- Examine the history of the action. If it only appeared recently, it might be part of new automation or a script. If it has a consistent cadence, for example weekly or monthly, it might be part of a housekeeping or maintenance process. You can find the action in the `event.action` field.
+
+### Related Rules
+
+- Spike in GCP Audit Failed Messages - a4b740e4-be17-4048-9aa4-1e6f42b455b1
+- Unusual City For a GCP Event - f20d1782-e783-4ed0-a0c4-946899a98a7c
+- Unusual Country For a GCP Event - dcbd07f8-bd6e-4bb4-ac5d-cec1927ea88f
+- Unusual GCP Event for a User - 2e08f34c-691c-497e-87de-5d794a1b2a53
+
+### Response and remediation
+
+- Initiate the incident response process based on the outcome of the triage.
+- Disable or limit the account during the investigation and response.
+- Identify the possible impact of the incident and prioritize accordingly; the following actions can help you gain context:
+    - Identify the account role in the cloud environment.
+    - Assess the criticality of affected services and servers.
+    - Work with your IT team to identify and minimize the impact on users.
+    - Identify if the attacker is moving laterally and compromising other accounts, servers, or services.
+    - Identify any regulatory or legal ramifications related to this activity.
+- Investigate credential exposure on systems compromised or used by the attacker to ensure all compromised accounts are identified. Delete or rotate service account keys and reset credentials as needed to revoke the attacker's access to the environment.
+- Check if unauthorized new principals or service account keys were created and remove them.
+- Consider enforcing multi-factor authentication for users and reviewing the roles assigned to the implicated principal to ensure the principle of least privilege is followed.
+- Implement Google Cloud security best practices for identity and access management.
+- Take the actions needed to return affected systems, data, or services to their normal operational levels.
+- Identify the initial vector abused by the attacker and take action to prevent reinfection via the same vector.
+- Using the incident response data, update logging and audit policies to improve the mean time to detect (MTTD) and the mean time to respond (MTTR).
+"""
 setup = """## Setup
 
 This rule requires the installation of associated Machine Learning jobs, as well as data coming in from GCP.

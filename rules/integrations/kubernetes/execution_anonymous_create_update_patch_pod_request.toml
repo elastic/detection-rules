@@ -2,7 +2,7 @@
 creation_date = "2026/02/02"
 integration = ["kubernetes"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/17"
 
 [rule]
 author = ["Elastic"]
@@ -15,6 +15,36 @@ index = ["logs-kubernetes.audit_logs-*"]
 language = "eql"
 license = "Elastic License v2"
 name = "Kubernetes Anonymous User Create/Update/Patch Pods Request"
+note = """## Triage and analysis
+
+> **Disclaimer**:
+> This investigation guide was created using generative AI technology and has been reviewed to improve its accuracy and relevance. While every effort has been made to ensure its quality, we recommend validating the content and adapting it to suit your specific environment and operational needs.
+
+### Investigating Kubernetes Anonymous User Create/Update/Patch Pods Request
+
+This rule detects create, update, or patch requests on pods in the Kubernetes audit log where the requester is `system:anonymous`, `system:unauthenticated`, or has no username. Anonymous access that can modify pods allows an attacker to run arbitrary workloads in the cluster, and usually points to a misconfigured API server (anonymous auth enabled with permissive RBAC) or an exposed endpoint.
+
+### Possible investigation steps
+
+- Check `kubernetes.audit.annotations.authorization_k8s_io/decision` and `kubernetes.audit.responseStatus.code` to determine whether the request was allowed or denied; allowed requests are the highest priority.
+- Review `kubernetes.audit.sourceIPs` and `kubernetes.audit.userAgent` to identify the origin of the request and whether it comes from an internal network, a load balancer, or the internet.
+- Inspect `kubernetes.audit.objectRef.name`, `kubernetes.audit.objectRef.namespace`, and the request object for the pod image, command, privileged settings, host mounts, and service account to understand what was run.
+- Search the audit log for other requests from the same source IP or user agent, including secrets reads, exec, role binding changes, and other pod creations, to scope the activity.
+- Review the API server configuration and RBAC bindings granting rights to `system:anonymous` or `system:unauthenticated` to find out why the request was permitted.
+- If a pod was created, inspect its logs, network connections, and runtime telemetry, and look for crypto-mining, reverse shells, or access to cloud metadata.
+
+### False positive analysis
+
+- Health checks or load balancers hitting the API server rarely create pods, so legitimate matches are uncommon; a denied request from a scanner may still appear and should be reviewed for source reputation.
+- Misconfigured custom controllers or webhooks that lose their credentials can produce empty usernames; verify the user agent and source address belong to known components.
+
+### Response and remediation
+
+- Delete unauthorized pods and any related workloads, role bindings, or service accounts, preserving logs and specifications first.
+- Disable anonymous authentication on the API server where it is not required and remove RBAC bindings to `system:anonymous` and `system:unauthenticated`.
+- Restrict network access to the API server, rotate credentials and secrets that the new pod could reach, and review cloud credentials accessible from the nodes.
+- Enable admission controls that block privileged pods and untrusted registries, and keep audit logging at a level that records request bodies for pod changes.
+"""
 risk_score = 47
 rule_id = "3a01e5c6-ce01-46d7-ac9f-52dc349695fb"
 severity = "medium"
