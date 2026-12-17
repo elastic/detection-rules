@@ -1,8 +1,8 @@
 [metadata]
 creation_date = "2020/02/18"
-integration = ["network_traffic", "panw", "pfsense", "zeek", "corelight"]
+integration = ["network_traffic", "panw", "fortinet_fortigate", "pfsense", "zeek", "corelight"]
 maturity = "production"
-updated_date = "2026/11/24"
+updated_date = "2026/12/16"
 
 [rule]
 author = ["Elastic"]
@@ -23,7 +23,7 @@ false_positives = [
     """,
 ]
 from = "now-9m"
-index = ["logs-network_traffic.*", "logs-panw.panos*", "logs-pfsense.log-*", "logs-zeek.*", "logs-corelight.*"]
+index = ["logs-network_traffic.*", "logs-panw.panos*", "logs-fortinet_fortigate.log-*", "logs-pfsense.log-*", "logs-zeek.*", "logs-corelight.*"]
 language = "kuery"
 license = "Elastic License v2"
 name = "RDP (Remote Desktop Protocol) from the Internet"
@@ -38,6 +38,7 @@ tags = [
     "Domain: Endpoint",
     "Use Case: Threat Detection",
     "Data Source: Corelight",
+    "Data Source: Fortinet",
     "Data Source: PAN-OS",
     "Data Source: Network Traffic",
     "Data Source: pfSense",
@@ -56,7 +57,7 @@ timestamp_override = "event.ingested"
 type = "query"
 
 query = '''
-(data_stream.dataset: network_traffic.flow or (event.category: (network or network_traffic))) and
+(data_stream.dataset:(fortinet_fortigate.log or network_traffic.flow) or (event.category: (network or network_traffic))) and
   network.transport:tcp and (destination.port:3389 or data_stream.dataset:zeek.rdp) and
   not source.ip:(
     10.0.0.0/8 or
@@ -99,6 +100,9 @@ query = '''
   ) and
   not (
     (data_stream.dataset:pfsense.log) and event.action:block
+  ) and
+  not (
+    (data_stream.dataset:fortinet_fortigate.log) and (event.type:denied or event.action:deny)
   )
 '''
 note = """## Triage and analysis
