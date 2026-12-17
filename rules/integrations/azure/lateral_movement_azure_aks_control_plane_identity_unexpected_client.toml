@@ -91,7 +91,7 @@ FROM logs-azure.platformlogs-*
 | WHERE data_stream.dataset == "azure.platformlogs"
     AND event.action == "Microsoft.ContainerService/managedClusters/diagnosticLogs/Read"
     AND azure.platformlogs.category IN ("kube-audit", "kube-audit-admin")
-    AND KQL("""azure.platformlogs.properties.log.stage:ResponseComplete""")
+    AND KQL("""azure.platformlogs.properties.log.stage:(ResponseStarted or ResponseComplete)""")
     AND KQL("""azure.platformlogs.properties.log.user.username:(system\:kube-controller-manager or system\:kube-scheduler or system\:serviceaccount\:kube-system\:*)""")
 | EVAL
     Esql.username = FIELD_EXTRACT(azure.platformlogs.properties, "log.user.username"),
