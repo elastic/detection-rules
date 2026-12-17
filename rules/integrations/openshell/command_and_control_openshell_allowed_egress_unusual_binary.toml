@@ -4,7 +4,7 @@ integration = ["openshell"]
 maturity = "production"
 min_stack_comments = "The NVIDIA OpenShell integration requires Elastic Stack 9.4.0 or later."
 min_stack_version = "9.4.0"
-updated_date = "2026/12/04"
+updated_date = "2026/12/16"
 
 [rule]
 author = ["Elastic"]
@@ -35,10 +35,16 @@ The OpenShell Sandbox Supervisor records the executable responsible for each out
 allowed it. This new terms rule baselines `process.executable` over 14 days and alerts when an executable not previously
 observed making an allowed outbound connection across monitored OpenShell sandboxes successfully reaches the network.
 Because the connection was allowed, review whether the process and destination were intentionally covered by policy.
+An OpenShell network rule also applies to processes that a listed binary starts, so the alerting executable does not
+need to appear in the rule's binaries list: a tool launched by an allowed agent or shell can use that rule.
 
 ### Possible investigation steps
 
 - Review `process.executable`, `process.command_line`, and `process.parent.*` to identify the binary and how it started.
+- If `process.executable` is not in the matched rule's binaries list, the connection was likely allowed through an
+  ancestor. The event records only the immediate parent (`process.parent.*`), so walk the process ancestry in the same
+  `container.id` back to the listed binary, and decide whether that binary should be able to delegate network access
+  to this tool. Compare real executable paths, not symlinks.
 - Examine `destination.domain`, `destination.ip`, `destination.port`, and `rule.name` to determine which policy rule
   authorized the connection.
 - Confirm whether the binary is part of the approved sandbox image or was downloaded, compiled, uploaded, or invoked
@@ -51,12 +57,15 @@ Because the connection was allowed, review whether the process and destination w
 
 - New images and approved tooling will alert on first use. Prefer exceptions scoped to the sandbox and full executable
   path after confirming the destination and policy are expected.
+- Tools launched by an allowed agent or shell inherit its network rule and alert the first time they connect. This is
+  expected policy behavior, not a bypass; confirm the ancestor and destination are intended before adding an exception.
 
 ### Response and remediation
 
 - If the executable is unexpected, stop or isolate the sandbox and preserve the binary, supervisor logs, and agent
   transcript.
-- Remove overly broad binary or destination authorization from the OpenShell policy.
+- Remove overly broad binary or destination authorization from the OpenShell policy. If the listed binary is an agent,
+  shell, or interpreter, list the specific client executables instead so that launched tools do not inherit its egress.
 - Block suspicious destinations and rotate attached credentials if the connection may have exposed data or authority.
 
 ## Setup
@@ -68,6 +77,7 @@ configure the integration to collect that path into the `logs-openshell.ocsf-*` 
 references = [
     "https://docs.nvidia.com/openshell/observability/logging",
     "https://docs.nvidia.com/openshell/observability/ocsf-json-export",
+    "https://docs.nvidia.com/openshell/how-it-works/policies/network-rules",
     "https://www.elastic.co/docs/reference/integrations/openshell",
 ]
 risk_score = 47
