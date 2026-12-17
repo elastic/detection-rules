@@ -112,7 +112,8 @@ FROM logs-kubernetes.audit_logs-* metadata _id, _index, _version
       kubernetes.audit.requestURI like "/api/v1/namespaces/kube-system/pods/*/exec?command=sh&command=-c&command=clear%3B+%28bash+%7C%7C+ash+%7C%7C+sh%29&container=*&stdin=true&stdout=true&tty=true"
     ))
   )
-| KEEP orchestrator.cluster.name, user.name, user_agent.original, event.*, source.ip, kubernetes.audit.*, _id, _version, _index, data_stream.namespace
+| EVAL Esql.kubernetes.audit.requestURI.decoded = URL_DECODE(kubernetes.audit.requestURI)
+| KEEP orchestrator.cluster.name, user.name, user_agent.original, event.*, source.ip, kubernetes.audit.*, Esql.*, _id, _version, _index, data_stream.namespace
 '''
 
 [[rule.threat]]
