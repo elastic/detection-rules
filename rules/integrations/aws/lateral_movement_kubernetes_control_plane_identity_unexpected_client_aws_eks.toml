@@ -127,7 +127,8 @@ FROM logs-aws.eks_audit-*
     )
     AND (
       user_agent.original IS NULL OR
-      NOT (user_agent.original LIKE "kube-controller-manager/*" OR user_agent.original LIKE "kube-scheduler/*")
+      (aws.eks.audit.user.username == "system:kube-scheduler" AND NOT (user_agent.original LIKE "kube-scheduler/*")) OR
+      (aws.eks.audit.user.username != "system:kube-scheduler" AND NOT (user_agent.original LIKE "kube-controller-manager/*"))
     )
 | STATS
     Esql.event_count = COUNT(*),
