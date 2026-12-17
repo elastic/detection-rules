@@ -4,7 +4,7 @@ integration = ["azure"]
 maturity = "production"
 min_stack_comments = "field_extract (flattened field support) is available starting in 9.5.0, as a Technical Preview function; GA in 9.6.0."
 min_stack_version = "9.5.0"
-updated_date = "2026/12/16"
+updated_date = "2026/12/17"
 
 [rule]
 author = ["Elastic"]
@@ -14,6 +14,7 @@ service account or the kube-controller-manager identity in Azure AKS audit logs.
 requests through the API server to workloads or kubelets. Unexpected proxy use may indicate credential misuse or an
 attempt to exploit CVE-2026-126533.
 """
+from = "now-9m"
 language = "esql"
 license = "Elastic License v2"
 name = "Azure AKS Controller Identity Requested Proxy Subresource"
@@ -101,6 +102,7 @@ FROM logs-azure.platformlogs-* METADATA _id, _index, _version
     Esql.user_agent = FIELD_EXTRACT(azure.platformlogs.properties, "log.userAgent"),
     Esql.source_ips = FIELD_EXTRACT(azure.platformlogs.properties, "log.sourceIPs"),
     Esql.response_code = FIELD_EXTRACT(azure.platformlogs.properties, "log.responseStatus.code")
+| EVAL Esql.target = CONCAT(Esql.resource, "/", COALESCE(Esql.namespace, "_cluster"), "/", Esql.name)
 | KEEP @timestamp, azure.resource.id, Esql.*, event.action, data_stream.namespace, _id, _version, _index
 '''
 
@@ -134,6 +136,7 @@ reference = "https://attack.mitre.org/tactics/TA0006/"
 field_names = [
     "azure.resource.id",
     "Esql.audit_id",
+    "Esql.target",
     "Esql.username",
     "Esql.source_ips",
     "Esql.user_agent",
@@ -145,6 +148,6 @@ field_names = [
 ]
 
 [rule.alert_suppression]
-group_by = ["azure.resource.id", "Esql.namespace", "Esql.name", "Esql.resource"]
+group_by = ["azure.resource.id", "Esql.target"]
 duration = { value = 1, unit = "h" }
 missing_fields_strategy = "doNotSuppress"
