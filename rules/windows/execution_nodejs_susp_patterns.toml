@@ -2,7 +2,7 @@
 creation_date = "2025/08/21"
 integration = ["endpoint", "windows", "system", "m365_defender", "sentinel_one_cloud_funnel", "crowdstrike"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/08"
 
 [rule]
 author = ["Elastic"]
@@ -29,6 +29,7 @@ name = "Suspicious Execution with NodeJS"
 references = [
     "https://nodejs.org/api/child_process.html",
     "https://nodejs.org/api/cli.html#-r---require-module",
+    "https://nodejs.org/api/cli.html#--importmodule",
     "https://nodejs.org/api/globals.html#atobdata",
 ]
 risk_score = 73
@@ -64,7 +65,7 @@ process where host.os.type == "windows" and event.type == "start" and
  ?process.code_signature.subject_name : ("OpenJS Foundation", "Node.js Foundation")) and
 
 (
-  (process.args : ("-r", "--require", "--require=*") and
+  (process.args : ("-r", "--require", "--require=*", "--import", "--import=*") and
    process.parent.name : ("powershell.exe", "pwsh.exe")) or
 
   process.command_line : ("*eval(*", "*atob(*", "*require*child_process*")
@@ -86,7 +87,7 @@ note = """## Triage and analysis
   - Implication: escalate when the runtime is unsigned, renamed, mismatched to "node.exe", staged from Temp/AppData outside a recognized toolchain, or launched by PowerShell, Office, a browser, an archive utility, or a download path without matching IDE/package/build context; lower suspicion only when runtime identity and parent chain fit the same recurring Node workflow for that user or host. Identity alone does not clear suspicious arguments.
 
 - What do the arguments show about preload, script, or inline execution intent?
-  - Why: "-r" / "--require" preloads a module at startup; "child_process" enables OS subprocess creation.
+  - Why: "-r" / "--require" preloads a module via require(), and "--import" uses ECMAScript module resolution. "child_process" enables OS subprocess creation.
   - Focus: `process.command_line` and the script or preload path parsed from it.
   - Implication: escalate when Node preloads an unexpected module, decodes inline content with 'atob(' or 'eval(', or references "child_process"; lower suspicion when the target is a recognized preload such as a test harness, transpiler, or source-map helper inside the same project tree.
 
@@ -113,7 +114,7 @@ note = """## Triage and analysis
 
 ### False positive analysis
 
-- Developer tooling, version managers, IDEs, package managers, and build/test runners can legitimately run "node.exe" from user-space paths or use "-r" preloads. Confirm one workflow: runtime path/hash/signer, parent, command line, and referenced script or preload path all align with the same toolchain. Without inventory or build records, telemetry-only closure requires exact workflow recurrence for the same `user.id` or `host.id` cohort plus no contradictory file, child-process, or network evidence; do not close on recurrence alone.
+- Developer tooling, version managers, IDEs, package managers, and build/test runners can legitimately run "node.exe" from user-space paths or preload modules at startup. Confirm one workflow: runtime path/hash/signer, parent, command line, and referenced script or preload path all align with the same toolchain. Without inventory or build records, telemetry-only closure requires exact workflow recurrence for the same `user.id` or `host.id` cohort plus no contradictory file, child-process, or network evidence; do not close on recurrence alone.
 - Treat partial matches as unresolved. An OpenJS signer, "node.exe" name, or familiar parent does not explain AppData execution, inline decode/eval, or child-process behavior by itself. Before creating an exception, validate recurrence of the same Node binary, argument pattern, parent context, and script or preload path; avoid exceptions on `process.name` or `process.code_signature.subject_name` alone.
 
 ### Response and remediation
