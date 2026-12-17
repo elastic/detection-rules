@@ -2,7 +2,7 @@
 creation_date = "2026/06/10"
 integration = ["corelight", "network_traffic", "panw", "fortinet_fortigate", "pfsense", "zeek"]
 maturity = "production"
-updated_date = "2026/09/21"
+updated_date = "2026/12/17"
 
 [rule]
 author = ["Elastic"]
@@ -121,8 +121,16 @@ query = '''
     or "FF00::/8"
   ) and
   not (
-    data_stream.dataset:panw.panos and
-    network.application:("incomplete" or "insufficient-data" or "not-applicable")
+    data_stream.dataset:panw.panos and (
+      event.action:("flow_dropped" or "flow_denied") or
+      network.application:("incomplete" or "insufficient-data" or "not-applicable")
+    )
+  ) and
+  not (
+    data_stream.dataset:pfsense.log and event.action:block
+  ) and
+  not (
+    data_stream.dataset:fortinet_fortigate.log and (event.type:denied or event.action:deny)
   )
 '''
 
