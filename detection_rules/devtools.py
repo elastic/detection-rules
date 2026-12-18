@@ -226,9 +226,12 @@ def get_release_diff(
         f"integration-v{pre}", remote, skip_query_validation=True, ignore_parse_errors=ignore_parse_errors
     )
 
-    if pre_rules.errors:
-        click.echo(f"error loading {len(pre_rules.errors)} rule(s) from: {pre}, skipping:")
-        click.echo(" - " + "\n - ".join([str(p) for p in pre_rules.errors]))
+    # rules skipped for query parse errors are reported below, once their outcome in the diff is known
+    unparsed_paths = set(pre_rules.unparsed_rule_ids.values())
+    pre_errors = [p for p in pre_rules.errors if p not in unparsed_paths]
+    if pre_errors:
+        click.echo(f"error loading {len(pre_errors)} rule(s) from: {pre}, skipping:")
+        click.echo(" - " + "\n - ".join([str(p) for p in pre_errors]))
 
     post_rules = RuleCollection()
     post_rules.load_git_tag(f"integration-v{post}", remote, skip_query_validation=True)
@@ -237,16 +240,20 @@ def get_release_diff(
         click.echo(f"error loading {len(post_rules.errors)} rule(s) from: {post}, skipping:")
         click.echo(" - " + "\n - ".join([str(p) for p in post_rules.errors]))
 
+    updated, new, deprecated = pre_rules.compare_collections(post_rules)
+
     if pre_rules.unparsed_rule_ids:
         click.echo(f"{len(pre_rules.unparsed_rule_ids)} production rule(s) in {pre} skipped for query parse errors:")
         for rule_id, path in pre_rules.unparsed_rule_ids.items():
-            if rule_id in post_rules.id_map:
+            if rule_id in updated:
                 outcome = f"present in {post}, treated as updated"
+            elif rule_id in deprecated:
+                outcome = f"deprecated in {post}, treated as deprecated"
             else:
-                outcome = f"not in {post}, omitted from the diff"
+                outcome = f"not in the {post} diff, omitted"
             click.echo(f" - {path} ({rule_id}): {outcome}")
 
-    return pre_rules.compare_collections(post_rules)
+    return updated, new, deprecated
 
 
 @dev_group.command("build-integration-docs")
