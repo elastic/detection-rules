@@ -1,0 +1,117 @@
+[metadata]
+creation_date = "2026/12/14"
+integration = ["azure"]
+maturity = "production"
+updated_date = "2026/12/14"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies successful Microsoft Graph requests to create or update permission inheritance settings on a Microsoft
+Entra agent identity blueprint. An unexpected change could extend access to dependent agents. The request alone
+does not establish whether the change expanded access or whether any agent used an inherited permission.
+"""
+false_positives = [
+    "Initial deployment, approved integrations and changes that restrict inheritance can trigger this rule.",
+]
+from = "now-9m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "Entra Agent ID Blueprint Permission Inheritance Modified"
+note = """## Triage and analysis
+
+### Investigating Entra Agent ID Blueprint Permission Inheritance Modified
+
+The request path identifies the blueprint. A collection POST does not identify the resource in the path.
+A resource-specific PATCH supplies `Esql.resource_id`. The calling application ID is not the target blueprint.
+Graph activity records do not show which permissions became inheritable or the previous configuration.
+
+#### Possible investigation steps
+
+- Resolve `Esql.blueprint_id` in the alerted tenant. Confirm the calling application, change owner and deployment
+  window. Determine whether the request created a new configuration or updated an existing resource.
+- Substitute the alert values to review adjacent configuration requests. Sort by event time because writes can
+  be ingested out of order. Several resources can be configured during the same rollout.
+
+```esql
+FROM logs-azure.graphactivitylogs-*
+| WHERE azure.tenant_id == "<tenant>" AND to_lower(url.path) LIKE "*/<blueprint-id>/*"
+| KEEP @timestamp, event.ingested, http.request.method, http.response.status_code, url.path, azure.graphactivitylogs.properties.app_id
+| SORT @timestamp
+```
+
+- Obtain before and after configuration snapshots. Compare inheritable delegated scopes and application roles
+  separately. Check for an effective grant to the blueprint principal on the same resource, in either change order.
+  A permission requested in an application manifest is not a grant.
+- Identify affected children and review their direct grants and subsequent resource activity. A sign-in does
+  not establish that a permission was inherited. Record the exposure as unknown if historical state is unavailable.
+
+### False positive analysis
+
+- Confirm planned onboarding, changes to resource policy and permission reductions. If exceptions are needed,
+  scope them to a verified tenant, blueprint and management client. A client may administer several blueprints.
+
+### Response and remediation
+
+- Preserve the configuration history and grant records. Coordinate restoration of the approved settings with
+  the workload owner and review dependent agents for unexpected access during the affected period.
+"""
+references = [
+    "https://learn.microsoft.com/en-us/entra/agent-id/concept-inheritable-permissions",
+    "https://learn.microsoft.com/en-us/graph/microsoft-graph-activity-logs-overview",
+]
+risk_score = 47
+rule_id = "10a48606-9aa7-4000-adc3-3514c84fed92"
+setup = """## Setup
+
+Collect Microsoft Graph activity logs through the Azure integration. The rule uses event ingestion time and
+requires the method, successful response code and a typed blueprint path with a GUID. Generic application
+updates, batch requests without individual activity records and inheritance deletions are not covered.
+"""
+severity = "medium"
+tags = [
+    "Domain: Cloud",
+    "Domain: Identity",
+    "Data Source: Azure",
+    "Data Source: Microsoft Graph Activity Logs",
+    "Use Case: Configuration Audit",
+    "Tactic: Privilege Escalation",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Platform: Entra ID",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+from logs-azure.graphactivitylogs-* metadata _id, _index, _version
+| where data_stream.dataset == "azure.graphactivitylogs" and azure.tenant_id is not null
+  and ((http.request.method == "POST" and http.response.status_code == 201)
+    or (http.request.method == "PATCH" and http.response.status_code == 204))
+| eval route = to_lower(url.path)
+| where route like "*/inheritablepermissions*"
+| grok route """^/+(?:beta|v1\.0)/applications/(?:%{UUID:before_cast}/microsoft\.graph\.agentidentityblueprint|microsoft\.graph\.agentidentityblueprint/%{UUID:after_cast})/inheritablepermissions(?:/%{UUID:resource_id})?/?$"""
+| eval Esql.blueprint_id = coalesce(before_cast, after_cast), Esql.resource_id = resource_id
+| where Esql.blueprint_id is not null and (
+    (http.request.method == "POST" and Esql.resource_id is null)
+    or (http.request.method == "PATCH" and Esql.resource_id is not null))
+| keep @timestamp, event.ingested, _id, _index, _version, azure.tenant_id, azure.correlation_id,
+       azure.graphactivitylogs.properties.app_id, azure.graphactivitylogs.properties.user_principal_object_id,
+       http.request.method, http.response.status_code, url.path, source.ip, Esql.*
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+[[rule.threat.technique.subtechnique]]
+id = "T1098.003"
+name = "Additional Cloud Roles"
+reference = "https://attack.mitre.org/techniques/T1098/003/"
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
