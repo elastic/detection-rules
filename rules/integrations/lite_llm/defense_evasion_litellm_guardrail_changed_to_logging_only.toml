@@ -1,0 +1,119 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["lite_llm"]
+maturity = "production"
+updated_date = "2026/12/18"
+
+[rule]
+author = ["Elastic"]
+description = """
+Changing a LiteLLM guardrail from enforcement to logging-only mode can let content or tool activity pass while
+downstream logs still show a guardrail evaluation. This rule detects an audit update that replaces the guardrail's
+recorded enforcement modes with logging-only mode.
+"""
+false_positives = ["Approved monitoring-only rollouts or temporary mode changes during guardrail validation."]
+from = "now-9m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Guardrail Changed to Logging Only"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Guardrail Changed to Logging Only
+
+An audit record shows that an enforcing guardrail was changed to logging-only mode. Check which teams, keys, or
+requests used that guardrail and whether other controls continued enforcing the same policy.
+
+### Possible investigation steps
+
+- Retrieve the audit event by `event.id` and identify the actor in `user.email`. Compare the modes in
+  `lite_llm.audit.before_value.litellm_params` and `lite_llm.audit.updated_values.litellm_params`.
+- Resolve the guardrail ID in the gateway and review policy attachments and default settings. Check whether the
+  changed guardrail was active on requests that require enforcement.
+- Compare traffic and guardrail verdicts before and after the edit. Identify successful requests during the gap and
+  determine whether the change was approved.
+
+### False positive analysis
+
+- A staged rollout or planned outage can move a guardrail to monitoring. Verify the change approval, affected
+  workloads, expected duration, and any replacement control.
+
+### Response and remediation
+
+- Restore the approved mode or attach an equivalent enforcing control on affected routes.
+- Review traffic during the reduced-enforcement period and contain the administrative account if the change was
+  unauthorized.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/audit_logs",
+    "https://docs.litellm.ai/docs/proxy/guardrails/quick_start",
+]
+risk_score = 47
+rule_id = "6088bed3-4cc7-4f56-8508-918c3dda8b72"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
+gateway with audit logging enabled. Verify that guardrail updates record the old and new mode in
+`lite_llm.audit.before_value.litellm_params.mode` and `lite_llm.audit.updated_values.litellm_params.mode`.
+
+For timely alerts, reduce the API polling interval from the default of 24 hours. The rule looks back from ingestion
+time.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Tactic: Defense Evasion",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.audit-* METADATA _id, _version, _index
+| WHERE event.action == "updated" AND lite_llm.audit.table_name == "LiteLLM_GuardrailsTable"
+    AND (KQL("lite_llm.audit.before_value.litellm_params.mode: pre_call OR lite_llm.audit.before_value.litellm_params.mode: during_call")
+      OR KQL("lite_llm.audit.before_value.litellm_params.mode: post_call OR lite_llm.audit.before_value.litellm_params.mode: pre_mcp_call")
+      OR KQL("lite_llm.audit.before_value.litellm_params.mode: post_mcp_call"))
+    AND KQL("lite_llm.audit.updated_values.litellm_params.mode: logging_only")
+    AND NOT (KQL("lite_llm.audit.updated_values.litellm_params.mode: pre_call OR lite_llm.audit.updated_values.litellm_params.mode: during_call")
+      OR KQL("lite_llm.audit.updated_values.litellm_params.mode: post_call OR lite_llm.audit.updated_values.litellm_params.mode: pre_mcp_call")
+      OR KQL("lite_llm.audit.updated_values.litellm_params.mode: post_mcp_call"))
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email, lite_llm.audit.object_id
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1562"
+name = "Impair Defenses"
+reference = "https://attack.mitre.org/techniques/T1562/"
+[[rule.threat.technique.subtechnique]]
+id = "T1562.001"
+name = "Disable or Modify Tools"
+reference = "https://attack.mitre.org/techniques/T1562/001/"
+
+
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0007"
+name = "Defense Evasion"
+reference = "https://atlas.mitre.org/tactics/AML.TA0007/"
+
+[rule.investigation_fields]
+field_names = ["event.id", "user.email", "lite_llm.audit.object_id"]

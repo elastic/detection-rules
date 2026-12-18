@@ -1,0 +1,123 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["lite_llm"]
+maturity = "production"
+updated_date = "2026/12/18"
+
+[rule]
+author = ["Elastic"]
+description = """
+A caller using a virtual key can probe which models are reachable, including aliases reserved for sensitive or high-cost
+workloads. This rule flags at least five model authorization failures against at least two aliases on one key in 20
+minutes.
+"""
+false_positives = ["Misconfigured model aliases or clients retrying after a planned change to model entitlements."]
+from = "now-25m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Virtual Key Repeatedly Denied Access to Multiple Models"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Virtual Key Repeatedly Denied Access to Multiple Models
+
+The rule groups explicit LiteLLM model authorization denials by gateway and key fingerprint. The alert lists the
+denied proxy aliases to help distinguish broad probing from a single configuration mistake.
+
+### Possible investigation steps
+
+- Record `Esql.key_alias`, `Esql.denied_models`, and the first and last denials. Use `Esql.key_id` to find the
+  affected key when the alias is missing or shared.
+- Compare the denied aliases with effective key and team entitlements and recent app configuration. Check who used the
+  key and whether multiple clients were involved.
+- Pivot to successful calls and entitlement updates for the same key within the alert namespace. Escalate if the
+  denied aliases were later granted unexpectedly or accessed from an unfamiliar workload.
+
+### False positive analysis
+
+- Alias migrations, stale SDK configuration, and approved model-entitlement tests can cause repeated denials. Verify
+  the expected application version and allowed model list.
+
+### Response and remediation
+
+- Correct the client configuration if the calls were expected. For unauthorized activity, restrict or rotate the key
+  and review recent successful requests and permission changes.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/access_management/llm",
+]
+risk_score = 47
+rule_id = "da82f197-1026-49c5-b933-0a6a4a0d2258"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.spend_tracking`.
+
+For API inputs, set the polling interval to one minute as a starting point and verify collection lag during peak
+traffic. The default is 24 hours. For exported logs, confirm that delivery and ingestion fit the 20-minute event
+window.
+
+Use a separate Elastic namespace per gateway to keep identities and activity from different gateways separate.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Tactic: Discovery",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.spend_tracking-*
+| WHERE @timestamp >= NOW() - 20 minutes
+    AND event.outcome == "failure"
+    AND error.type == "ModelAccessDeniedProxyException"
+    AND event.id IS NOT NULL
+    AND lite_llm.spend_tracking.model_group IS NOT NULL
+    AND lite_llm.spend_tracking.api_key RLIKE "[0-9a-f]{64}"
+| STATS Esql.denied_requests = COUNT_DISTINCT(event.id),
+        Esql.denied_model_count = COUNT_DISTINCT(lite_llm.spend_tracking.model_group),
+        Esql.denied_models = VALUES(lite_llm.spend_tracking.model_group),
+        Esql.key_alias = VALUES(lite_llm.spend_tracking.metadata.user_api_key_alias),
+        Esql.first_denial = MIN(@timestamp),
+        Esql.last_denial = MAX(@timestamp)
+  BY data_stream.namespace, Esql.key_id = lite_llm.spend_tracking.api_key
+| WHERE Esql.denied_requests >= 5 AND Esql.denied_model_count >= 2
+| KEEP data_stream.namespace, Esql.key_id, Esql.key_alias, Esql.denied_requests, Esql.denied_model_count,
+       Esql.denied_models, Esql.first_denial, Esql.last_denial
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[rule.threat.tactic]
+id = "TA0007"
+name = "Discovery"
+reference = "https://attack.mitre.org/tactics/TA0007/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0008"
+name = "Discovery"
+reference = "https://atlas.mitre.org/tactics/AML.TA0008/"
+
+[rule.alert_suppression]
+group_by = ["data_stream.namespace", "Esql.key_id"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = ["Esql.key_alias", "Esql.denied_requests", "Esql.denied_models", "Esql.first_denial"]
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1

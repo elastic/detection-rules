@@ -1,0 +1,150 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["lite_llm"]
+maturity = "production"
+min_stack_comments = "ES|QL INLINE STATS requires Elastic Stack 9.3.0 or later."
+min_stack_version = "9.4.0"
+updated_date = "2026/12/18"
+
+[rule]
+author = ["Elastic"]
+description = """
+An actor can increase a LiteLLM key’s budget to resume inference after the gateway has enforced a spending limit. This
+rule flags a budget denial followed by an increase of at least 100 USD to at least five times the previous key budget,
+then a successful request within the same 20-minute window.
+"""
+false_positives = ["A planned capacity increase after a gateway client reaches a known budget limit."]
+from = "now-25m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Virtual Key Resumes After a Material Budget Increase"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Virtual Key Resumes After a Material Budget Increase
+
+The alert correlates a budget denial, the latest qualifying increase, and resumed use before any subsequent budget
+reduction. The denial can originate from a team or model budget, so verify the limit that blocked the request before
+attributing the recovery to the key change.
+
+### Possible investigation steps
+
+- Use `Esql.budget_event_id` to retrieve the audit change. Compare the prior and new limits, identify the actor, and
+  check the approved budget request.
+- Use `Esql.key_id` and the alert timestamps to locate the denied and resumed requests. Identify which budget rejected
+  the earlier call and whether another limit or policy changed.
+- Review spend and request volume after the increase. Compare the models and calling applications with the key owner’s
+  expected usage and check for similar changes by the actor.
+
+### False positive analysis
+
+- A planned capacity increase after an application hits its budget can match. Verify the ticket and confirm that the
+  new limit, workload, and resulting usage align with that change.
+
+### Response and remediation
+
+- Restore the approved budget or temporarily restrict the affected key if the increase was unauthorized. Review usage
+  charges and contain compromised credentials.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/audit_logs",
+    "https://docs.litellm.ai/docs/proxy/budgets",
+]
+risk_score = 47
+rule_id = "09914f7b-f056-484c-b612-e10424e85878"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` and `lite_llm.spend_tracking`
+in the same namespace for each gateway. Audit collection requires LiteLLM Enterprise with audit logging enabled.
+
+For API inputs, set the polling interval to one minute as a starting point and verify collection lag during peak
+traffic. The default is 24 hours. For exported logs, confirm that delivery and ingestion fit the 20-minute event
+window.
+
+Verify that both the prior and updated budget values are indexed. Integration version 0.3.0 can omit fractional
+budgets.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Tactic: Privilege Escalation",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.audit-*, logs-lite_llm.spend_tracking-*
+| WHERE @timestamp >= NOW() - 20 minutes
+    AND event.dataset IN ("lite_llm.audit", "lite_llm.spend_tracking")
+| EVAL Esql.key_id = COALESCE(lite_llm.audit.object_id, lite_llm.spend_tracking.api_key),
+       previous_budget = lite_llm.audit.before_value.max_budget,
+       new_budget = lite_llm.audit.updated_values.max_budget,
+       budget_update = event.dataset == "lite_llm.audit" AND lite_llm.audit.table_name == "LiteLLM_VerificationToken"
+         AND event.action == "updated",
+       denied = event.dataset == "lite_llm.spend_tracking" AND event.outcome == "failure" AND error.type == "BudgetExceededError",
+       success = event.dataset == "lite_llm.spend_tracking" AND event.outcome == "success"
+| EVAL qualifying_increase = budget_update AND event.id IS NOT NULL AND previous_budget > 0
+         AND new_budget - previous_budget >= 100 AND TO_DOUBLE(new_budget) >= 5.0 * TO_DOUBLE(previous_budget),
+       reduced_budget = budget_update AND new_budget < previous_budget
+| WHERE Esql.key_id RLIKE "[0-9a-f]{64}" AND (qualifying_increase OR reduced_budget OR denied OR success)
+// Keep amount, actor and event ID from one update when audit timestamps tie.
+| EVAL change_order = CASE(qualifying_increase, CONCAT(TO_STRING(TO_LONG(@timestamp)), "|", event.id))
+| INLINE STATS selected_change = MAX(change_order) BY data_stream.namespace, Esql.key_id
+| WHERE selected_change IS NOT NULL
+| DISSECT selected_change "%{change_time}|%{}"
+| EVAL Esql.budget_change_time = TO_DATETIME(TO_LONG(change_time))
+| STATS Esql.previous_budget = MAX(previous_budget) WHERE change_order == selected_change,
+        Esql.new_budget = MAX(new_budget) WHERE change_order == selected_change,
+        Esql.actor = VALUES(user.email) WHERE change_order == selected_change,
+        Esql.budget_event_id = VALUES(event.id) WHERE change_order == selected_change,
+        Esql.last_budget_denial = MAX(@timestamp) WHERE denied AND @timestamp < Esql.budget_change_time,
+        Esql.first_success = MIN(@timestamp) WHERE success AND @timestamp > Esql.budget_change_time,
+        next_reduction = MIN(@timestamp) WHERE reduced_budget AND @timestamp >= Esql.budget_change_time,
+        Esql.key_alias = VALUES(lite_llm.spend_tracking.metadata.user_api_key_alias)
+  BY data_stream.namespace, Esql.key_id, Esql.budget_change_time
+| WHERE Esql.last_budget_denial IS NOT NULL AND Esql.first_success IS NOT NULL
+    AND (next_reduction IS NULL OR Esql.first_success < next_reduction)
+| KEEP data_stream.namespace, Esql.key_id, Esql.key_alias, Esql.previous_budget, Esql.new_budget,
+       Esql.actor, Esql.budget_event_id, Esql.last_budget_denial, Esql.budget_change_time, Esql.first_success
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0012"
+name = "Privilege Escalation"
+reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
+
+[rule.alert_suppression]
+group_by = ["data_stream.namespace", "Esql.key_id"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = ["Esql.key_alias", "Esql.previous_budget", "Esql.new_budget", "Esql.actor", "Esql.budget_event_id"]
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1

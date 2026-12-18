@@ -1,0 +1,143 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["lite_llm"]
+maturity = "production"
+min_stack_comments = "ES|QL INLINE STATS requires Elastic Stack 9.3.0 or later."
+min_stack_version = "9.4.0"
+updated_date = "2026/12/18"
+
+[rule]
+author = ["Elastic"]
+description = """
+An actor with administrative access can unblock disabled LiteLLM keys to restore access for unauthorized workloads or
+previously contained credentials. This rule flags five or more previously blocked keys unblocked by one actor in 20
+minutes when at least three subsequently make successful requests and remain unblocked.
+"""
+false_positives = ["Approved incident recovery or phased restoration after preventive key blocking."]
+from = "now-25m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Bulk Virtual Key Reactivation Followed by Use"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Bulk Virtual Key Reactivation Followed by Use
+
+This rule correlates a bulk reversal of key blocks with successful reuse of at least three keys. The audit record must
+show that each key was blocked before the action. For each resumed key, the latest recorded lifecycle change must be
+an unblock. The starting thresholds of five unblocks and three resumed keys distinguish broad restoration from an
+isolated recovery.
+
+### Possible investigation steps
+
+- Retrieve the unblock events using `Esql.audit_event_ids` and identify the keys, the actor in `user.email`, and the
+  time of each change.
+- Review the prior block reasons in audit and incident records. Verify who approved the recoveries and whether the
+  previously blocked credentials should have been replaced.
+- Use the key fingerprints from the audit events to find later successful spend records. Identify the calling
+  applications, models or tools, and the first successful request per resumed key.
+
+### False positive analysis
+
+- Bulk restoration after a gateway incident or mistaken enforcement can produce this sequence. Verify the incident
+  timeline, approved key list, and expected traffic.
+
+### Response and remediation
+
+- Re-block or rotate keys restored without authorization and contain the administrative actor if compromised.
+  Coordinate with workload owners to prevent avoidable outages.
+- Review the interval between each unblock and containment for unauthorized requests, usage charges, and other control
+  changes.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/audit_logs",
+    "https://docs.litellm.ai/docs/proxy/virtual_keys",
+]
+risk_score = 73
+rule_id = "7c8b8064-8271-4cc1-8ce3-1924763a72a7"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` and `lite_llm.spend_tracking`
+in the same namespace for each gateway. Audit collection requires LiteLLM Enterprise with audit logging enabled.
+Verify that audits of real unblocks include `lite_llm.audit.before_value.blocked`.
+
+For API inputs, set the polling interval to one minute as a starting point and verify collection lag during peak
+traffic. The default is 24 hours. For exported logs, confirm that delivery and ingestion fit the 20-minute event
+window.
+"""
+severity = "high"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Tactic: Privilege Escalation",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.audit-*, logs-lite_llm.spend_tracking-*
+| WHERE @timestamp >= NOW() - 20 minutes
+    AND (event.dataset == "lite_llm.spend_tracking"
+      OR (event.dataset == "lite_llm.audit" AND lite_llm.audit.table_name == "LiteLLM_VerificationToken"
+        AND (event.action IN ("blocked", "deleted")
+          OR (event.action == "unblocked" AND KQL("lite_llm.audit.before_value.blocked: true")))))
+| EVAL Esql.key_id = COALESCE(lite_llm.audit.object_id, lite_llm.spend_tracking.api_key),
+       unblocked = event.dataset == "lite_llm.audit" AND event.action == "unblocked" AND user.email IS NOT NULL AND user.email != "",
+       success = event.dataset == "lite_llm.spend_tracking" AND event.outcome == "success",
+       lifecycle_change = event.dataset == "lite_llm.audit"
+| WHERE Esql.key_id RLIKE "[0-9a-f]{64}" AND (lifecycle_change OR success)
+| INLINE STATS last_unblock = MAX(@timestamp) WHERE unblocked,
+               last_state_change = MAX(@timestamp) WHERE lifecycle_change,
+               last_success = MAX(@timestamp) WHERE success
+  BY data_stream.namespace, Esql.key_id
+| WHERE unblocked AND @timestamp == last_unblock
+| STATS Esql.unblocked_keys = COUNT_DISTINCT(Esql.key_id),
+        Esql.resumed_keys = COUNT_DISTINCT(Esql.key_id) WHERE last_state_change == last_unblock AND last_success > last_unblock,
+        Esql.first_unblock = MIN(@timestamp),
+        Esql.last_unblock = MAX(@timestamp),
+        Esql.audit_event_ids = VALUES(event.id)
+  BY data_stream.namespace, user.email
+| WHERE Esql.unblocked_keys >= 5 AND Esql.resumed_keys >= 3
+| KEEP data_stream.namespace, user.email, Esql.unblocked_keys, Esql.resumed_keys,
+       Esql.first_unblock, Esql.last_unblock, Esql.audit_event_ids
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0012"
+name = "Privilege Escalation"
+reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
+
+[rule.alert_suppression]
+group_by = ["data_stream.namespace", "user.email"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = ["user.email", "Esql.unblocked_keys", "Esql.resumed_keys", "Esql.audit_event_ids"]
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1

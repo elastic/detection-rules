@@ -1,0 +1,109 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["lite_llm"]
+maturity = "production"
+updated_date = "2026/12/18"
+
+[rule]
+author = ["Elastic"]
+description = """
+Deleting a LiteLLM guardrail can remove content, data loss, or tool-use enforcement from gateway traffic. This rule
+flags guardrail deletion events that may indicate an administrator or compromised account weakened a control.
+"""
+false_positives = ["Approved guardrail replacement or cleanup of an unused test guardrail."]
+from = "now-9m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Guardrail Deleted"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Guardrail Deleted
+
+The alert records deletion of a guardrail definition. Determine whether it was active on a model, key, or policy at
+the time of removal and whether another guardrail provided equivalent coverage.
+
+### Possible investigation steps
+
+- Find the original audit record using `event.id`. Resolve `lite_llm.audit.object_id` in the previous guardrail
+  inventory and confirm the actor in `user.email`.
+- Compare the guardrail attachments and policy revisions before and after the deletion. Identify the gateway, models,
+  and workloads that lost enforcement and when a replacement became active.
+- Review spend tracking and provider events from the affected workloads after the deletion. Look for successful
+  requests during the enforcement gap and correlate with other configuration changes by the actor.
+
+### False positive analysis
+
+- Guardrail migrations and removal of unused definitions can generate this alert. Check the change ticket and verify
+  when the replacement took effect for each protected workload.
+
+### Response and remediation
+
+- Restore equivalent enforcement on affected workloads and verify it against a benign policy test. Preserve the
+  deletion event and configuration snapshots.
+- If the removal was unauthorized, contain the administrative identity and assess activity during the enforcement gap.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/audit_logs",
+]
+risk_score = 47
+rule_id = "fa075559-cc6b-4b5d-8fa9-84902599fe2a"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
+gateway with audit logging enabled.
+
+For timely alerts, reduce the API polling interval from the default of 24 hours. The rule looks back from ingestion
+time.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Tactic: Defense Evasion",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.audit-* METADATA _id, _version, _index
+| WHERE event.action == "deleted" AND lite_llm.audit.table_name == "LiteLLM_GuardrailsTable"
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email, lite_llm.audit.object_id
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1562"
+name = "Impair Defenses"
+reference = "https://attack.mitre.org/techniques/T1562/"
+[[rule.threat.technique.subtechnique]]
+id = "T1562.001"
+name = "Disable or Modify Tools"
+reference = "https://attack.mitre.org/techniques/T1562/001/"
+
+
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0007"
+name = "Defense Evasion"
+reference = "https://atlas.mitre.org/tactics/AML.TA0007/"
+
+[rule.investigation_fields]
+field_names = ["user.email", "lite_llm.audit.object_id", "event.id"]
