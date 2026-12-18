@@ -1,0 +1,76 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["redis"]
+maturity = "production"
+updated_date = "2026/12/18"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects Redis reporting a module load from an absolute path under a common Linux temporary directory. Attackers can
+stage native modules in writable directories and load them into the Redis process. The Redis server log provides this
+signal even when client traffic is encrypted.
+"""
+false_positives = ["Development, testing, or deployment automation may load Redis modules from temporary directories."]
+from = "now-9m"
+language = "esql"
+license = "Elastic License v2"
+name = "Redis Module Loaded from a Temporary Directory"
+note = """## Triage and analysis
+
+Redis reports the module name and the path it loaded. The message can come from startup configuration or a runtime
+request, and it does not identify a remote client. Redis can emit this message before later configuration checks
+unload the module, so verify whether it remained loaded.
+
+### Possible investigation steps
+
+- Check nearby Redis logs for startup activity, load errors, or a subsequent module unload. Compare the module path
+  and hash against deployment records.
+- Correlate with file creation, Redis process activity, and new network connections on the same host or container.
+- If the module is unexpected, preserve its file and related logs and investigate the Redis instance for compromise.
+"""
+references = [
+    "https://redis.io/docs/latest/commands/module-load/",
+    "https://redis.io/docs/latest/commands/module-loadex/",
+    "https://muster.unveiltech.com/blog/open-redis-what-attackers-want.html",
+]
+risk_score = 73
+rule_id = "1ccf60cd-517c-4654-afcb-ead424dac635"
+setup = """Collect Redis server application logs with the Redis integration (`redis.log`) at the `notice` level or more
+verbose. The rule does not require Redis packet capture, TLS decryption, or an inventory of Redis instances."""
+severity = "high"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Tactic: Persistence",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-redis.log-* METADATA _id, _index, _version
+| WHERE data_stream.dataset == "redis.log"
+    AND (
+        message LIKE "Module '*' loaded from /tmp/?*"
+        OR message LIKE "Module '*' loaded from /var/tmp/?*"
+        OR message LIKE "Module '*' loaded from /dev/shm/?*"
+    )
+| KEEP *
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1505"
+name = "Server Software Component"
+reference = "https://attack.mitre.org/techniques/T1505/"
+
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"

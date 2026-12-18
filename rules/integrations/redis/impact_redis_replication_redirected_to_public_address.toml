@@ -1,0 +1,96 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["redis"]
+maturity = "production"
+updated_date = "2026/12/18"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects an accepted Redis replication change to a public IP address. Replication normally connects a Redis replica to
+another server in the same deployment. An unexpected upstream can replace the replica's dataset. The alert indicates
+that Redis accepted the change, not that it connected to the upstream or completed synchronization.
+"""
+false_positives = [
+    """
+    Planned migrations, disaster recovery, or cross-network replication using public IP addresses can trigger this rule.
+    """,
+]
+from = "now-9m"
+language = "esql"
+license = "Elastic License v2"
+name = "Redis Replication Redirected to a Public Address"
+note = """## Triage and analysis
+
+The Redis server logs the upstream address, port, and requesting client after applying a user-requested replication
+change. Reconnects to the existing upstream are not replication changes. This rule only evaluates numeric IP
+addresses; hostname-based changes need separate visibility into DNS resolution or outbound connections.
+
+### Possible investigation steps
+
+- Review the upstream address, port, and requesting client in the log. Verify whether an authorized migration or
+  failover explains the change.
+- Look for an outbound connection from the Redis instance to the logged upstream and for synchronization messages
+  to determine whether the change affected the dataset.
+- If unauthorized, preserve the Redis logs and review concurrent module loads, configuration changes, and host activity.
+"""
+references = [
+    "https://redis.io/docs/latest/commands/replicaof/",
+    "https://redis.io/docs/latest/operate/oss_and_stack/management/replication/",
+    "https://www.fortinet.com/blog/threat-research/misconfigured-enrolled-and-dormant-anatomy-of-a-p2pinfect-kubernetes-compromise",
+]
+risk_score = 47
+rule_id = "6a1a2e8a-e3d9-4cd7-8b78-39a4e7e112e4"
+setup = """Collect Redis server application logs with the Redis integration (`redis.log`) at the `notice` level or more
+verbose. No allowlist or traffic decryption is required."""
+severity = "medium"
+tags = [
+    "Domain: Endpoint",
+    "Use Case: Threat Detection",
+    "Tactic: Impact",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-redis.log-* METADATA _id, _index, _version
+| WHERE data_stream.dataset == "redis.log"
+    AND message LIKE "REPLICAOF * enabled (user request from '*"
+| GROK message "^REPLICAOF %{IP:Esql.upstream_address}:%{POSINT:Esql.upstream_port} enabled [(]user request from "
+| EVAL Esql.upstream_ip = TO_IP(Esql.upstream_address)
+| WHERE (
+        CIDR_MATCH(Esql.upstream_ip, "0.0.0.0/0")
+        AND NOT CIDR_MATCH(
+            Esql.upstream_ip,
+            "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16",
+            "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16",
+            "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4"
+        )
+    ) OR (
+        CIDR_MATCH(Esql.upstream_ip, "2000::/3")
+        AND NOT CIDR_MATCH(Esql.upstream_ip, "2001:db8::/32", "3fff::/20")
+    )
+| DROP Esql.upstream_address
+| KEEP *
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1565"
+name = "Data Manipulation"
+reference = "https://attack.mitre.org/techniques/T1565/"
+[[rule.threat.technique.subtechnique]]
+id = "T1565.001"
+name = "Stored Data Manipulation"
+reference = "https://attack.mitre.org/techniques/T1565/001/"
+
+
+
+[rule.threat.tactic]
+id = "TA0040"
+name = "Impact"
+reference = "https://attack.mitre.org/tactics/TA0040/"
