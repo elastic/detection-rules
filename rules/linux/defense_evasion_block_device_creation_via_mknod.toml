@@ -93,8 +93,8 @@ Auditd Manager provides a user-friendly interface and automation capabilities fo
 #### Rule Specific Setup Note
 Auditd Manager subscribes to the kernel and receives events as they occur without any additional configuration.
 However, if more advanced configuration is required to detect specific behavior, audit rules can be added to the integration in either the "audit rules" configuration box or the "auditd rule files" box by specifying a file to read the audit rules from.
-- For this detection rule the following additional audit rule is required to be added to the integration:
-  -- "-a always,exit -F arch=b64 -S mknod,mknodat -k specialfiles"
+- This rule matches process start (execution) events, so execve/execveat auditing is required. The following additional audit rule should be added to the integration:
+  -- "-a always,exit -F arch=b64 -S execve,execveat -k exec"
 """
 severity = "medium"
 tags = [
@@ -113,7 +113,7 @@ type = "eql"
 query = '''
 process where host.os.type == "linux" and event.type == "start" and
 event.action in ("exec", "exec_event", "start", "executed", "process_started") and
-process.name == "mknod" and process.command_line regex~ """.* b [0-9]+ [0-9]+.*"""
+process.name == "mknod" and process.command_line regex~ """.* b (0x[0-9a-fA-F]+|[0-9]+) (0x[0-9a-fA-F]+|[0-9]+).*"""
 '''
 
 [[rule.threat]]
