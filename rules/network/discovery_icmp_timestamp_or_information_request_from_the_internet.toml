@@ -1,8 +1,8 @@
 [metadata]
 creation_date = "2026/06/25"
-integration = ["network_traffic"]
+integration = ["network_traffic", "fortinet_fortigate"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/16"
 
 [rule]
 author = ["Elastic"]
@@ -12,7 +12,7 @@ RFC1918 destinations. These message types are rarely used in modern networks and
 path fingerprinting during reconnaissance.
 """
 from = "now-9m"
-index = ["logs-network_traffic.icmp-*"]
+index = ["logs-network_traffic.icmp-*", "logs-fortinet_fortigate.log-*"]
 language = "kuery"
 license = "Elastic License v2"
 name = "ICMP Timestamp or Information Request from the Internet"
@@ -54,7 +54,11 @@ rule_id = "81139742-4d3a-49f3-a6dd-e0fb9834f959"
 setup = """## Setup
 
 This rule requires ICMP transaction telemetry from the Elastic network_traffic integration (`network_traffic.icmp`
-data stream).
+data stream) or FortiGate traffic logs from the Fortinet FortiGate integration.
+
+FortiGate traffic logs do not carry the ICMP type. For FortiGate, the rule relies on the predefined `TIMESTAMP` (ICMP
+type 13) and `INFO_REQUEST` (ICMP type 15) service objects, which the integration maps to `network.protocol`. If these
+predefined services are renamed or removed, FortiGate events will not match. Denied FortiGate sessions are excluded.
 """
 severity = "low"
 tags = [
@@ -63,6 +67,7 @@ tags = [
     "Tactic: Reconnaissance",
     "Use Case: Network Security Monitoring",
     "Use Case: Threat Detection",
+    "Data Source: Fortinet",
     "Data Source: Network Traffic",
     "Resources: Investigation Guide",
     "Noise: Unknown",
@@ -74,8 +79,18 @@ timestamp_override = "event.ingested"
 type = "query"
 
 query = '''
-data_stream.dataset:network_traffic.icmp
-  and (network_traffic.icmp.request.type:(13 or 15) or icmp.request.type:(13 or 15))
+(
+  (
+    data_stream.dataset:network_traffic.icmp and
+    (network_traffic.icmp.request.type:(13 or 15) or icmp.request.type:(13 or 15))
+  ) or
+  (
+    data_stream.dataset:fortinet_fortigate.log and
+    network.transport:icmp and
+    network.protocol:(timestamp or info_request) and
+    not (event.type:denied or event.action:deny)
+  )
+)
   and destination.ip:(
     10.0.0.0/8 or
     172.16.0.0/12 or
