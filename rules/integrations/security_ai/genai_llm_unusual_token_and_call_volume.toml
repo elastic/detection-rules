@@ -1,0 +1,157 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["security_ai", "lite_llm", "aws_bedrock"]
+maturity = "production"
+min_stack_comments = "Detection rules for the security_ai integration package are supported in v9.6.0 and above"
+min_stack_version = "9.6.0"
+updated_date = "2026/12/18"
+
+[rule]
+anomaly_threshold = 75
+author = ["Elastic"]
+description = """
+A machine learning job has detected unusually high LLM token or call volume for a caller within 15 minutes, compared with
+that caller's own history: input tokens, output tokens, number of calls, or mean input tokens per call. High volume can
+indicate unbounded consumption (OWASP LLM10), also called denial of wallet or cost harvesting: a stolen or shared API
+key, an AI agent stuck in a loop, or prompts stuffed with large documents.
+"""
+false_positives = [
+    """
+    A legitimate spike in usage, such as a batch job, an evaluation run, a load test, or a launch, can produce high token
+    or call volume. Confirm with the owner of the caller.
+    """,
+    """
+    A newly onboarded caller has little history, so its first hours can score high until the model has learned its
+    normal range.
+    """,
+]
+from = "now-60m"
+interval = "15m"
+license = "Elastic License v2"
+machine_learning_job_id = "security_ai_genai_llm10_token_volume"
+name = "Unusual LLM Token or Call Volume by Caller"
+note = """
+## Triage and Analysis
+
+### Investigating Unusual LLM Token or Call Volume by Caller
+
+This alert means that one of four detectors in the `security_ai_genai_llm10_token_volume` job scored a 15-minute bucket
+as unusual for the caller in `user.id`: the sum of `gen_ai.usage.input_tokens` (`high_sum`), the sum of
+`gen_ai.usage.output_tokens` (`high_sum`), the number of calls (`high_count`), or the mean input tokens per call
+(`high_mean`). The job analyzes only calls with more than zero input tokens, so requests that a gateway rejected before
+calling a model are not counted.
+
+The record names the detector, the actual and typical values, and two influencers: `security_ai.llm10.request_model`
+(the requested model) and `security_ai.llm10.conversation_id` (the conversation, where the data stream records one).
+
+### Limitations
+
+- The anomaly threshold is an ML record score from 0 to 100, not a token count or a cost.
+- Baselines are per exact `user.id`. The AWS Bedrock integration keeps the full caller ARN in `user.id`, including the
+  session name of an assumed role, so a role that uses a new session name per run starts with no history each time.
+  Callers that share one identity, such as several applications on one API key, share one baseline.
+- The job reads token counts, not cost. A switch to a more expensive model at the same token volume does not change the
+  token detectors, although the model influencer shows the switch when another detector fires.
+- The datafeed searches each time range once, at least 5 minutes after it ends (`query_delay`). Events indexed later
+  are not analyzed, so the data stream must be collected in near real time. LiteLLM sets `@timestamp` to the start of
+  each call, so call duration also counts against that delay. The LiteLLM spend tracking API input polls every 24 hours
+  by default; set a polling interval of a few minutes and raise the datafeed's `query_delay` to cover it.
+- Machine learning learns repeated anomalies, so scores fade when the same behavior recurs. Fixed spend limits need a
+  deterministic rule or the gateway's own budgets.
+
+### Possible investigation steps
+
+- Open the anomaly in Anomaly Explorer for job `security_ai_genai_llm10_token_volume` and note the detector, the actual
+  versus typical value, and the influencers.
+- Find the caller's calls for the bucket in the source data stream (`logs-lite_llm.spend_tracking-*` or
+  `logs-aws_bedrock.invocation-*`) by `user.id`. Group them by model and conversation.
+- A single conversation whose input tokens grow on every call suggests an agent loop that resends its context. Many
+  short conversations at high rate suggest scripted use of a key. A jump in mean input tokens per call suggests large
+  documents in the prompts.
+- Check the source addresses and user agents of the calls against the caller's history. New ones suggest a leaked key.
+- For LiteLLM, review `lite_llm.spend_tracking.spend` for the same calls to estimate the cost.
+
+### False positive analysis
+
+- Scheduled batch jobs, evaluations, and load tests produce legitimate bursts. Document them and, if routine, add a
+  scoped exception for the caller.
+- Client retries after errors can multiply calls. Fix the retry policy if this is the cause.
+
+### Response and remediation
+
+- If the volume is unexpected, revoke or rotate the caller's API key, or disable the agent or its execution role, and
+  stop any runaway loop.
+- Set budgets, rate limits, and maximum token limits in the gateway or the model provider, and maximum-iteration limits
+  in the agent framework.
+- Review the cost of the affected period with the model provider.
+"""
+references = [
+    "https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/",
+    "https://atlas.mitre.org/techniques/AML.T0034/",
+    "https://www.elastic.co/docs/reference/integrations/security_ai",
+]
+risk_score = 47
+rule_id = "9f33a4ae-db08-4f05-8b6d-95c501e37fa2"
+setup = """
+## Setup
+
+This rule requires the Security for AI integration assets and a data stream that records LLM token usage per call,
+such as the LiteLLM integration's spend tracking data stream or the Amazon Bedrock integration's invocation data stream.
+
+### Prerequisite Requirements
+- Collect a data stream with `user.id` and numeric mappings for `gen_ai.usage.input_tokens` and
+  `gen_ai.usage.output_tokens`, for example `logs-lite_llm.spend_tracking-*` or `logs-aws_bedrock.invocation-*`.
+- Collect it in near real time. With the LiteLLM spend tracking API input, set the polling interval to a few minutes.
+
+### Anomaly Detection Setup
+- Install the [Security for AI integration](https://www.elastic.co/docs/reference/integrations/security_ai), then install
+  its Kibana assets. This loads the `security_ai-llm10` machine learning module.
+- Create a data view for the data stream, select it under **Machine Learning > Anomaly Detection Jobs > Create job**, and
+  choose the `Security for AI: LLM token volume` card to create the `security_ai_genai_llm10_token_volume` job.
+- Anomaly detection learns each caller's normal behavior from its own history, so allow a day of data before relying
+  on the results.
+- For more details, refer to the [anomaly detection documentation](https://www.elastic.co/guide/en/kibana/current/xpack-ml-anomalies.html).
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Data Source: LiteLLM",
+    "Data Source: AWS Bedrock",
+    "Use Case: Security for AI",
+    "Rule Type: Machine Learning",
+    "Rule Type: ML",
+    "Resources: Investigation Guide",
+    "Tactic: Impact",
+    "Mitre Atlas: AML.T0034",
+]
+type = "machine_learning"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1496"
+name = "Resource Hijacking"
+reference = "https://attack.mitre.org/techniques/T1496/"
+
+
+[rule.threat.tactic]
+id = "TA0040"
+name = "Impact"
+reference = "https://attack.mitre.org/tactics/TA0040/"
+
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.08"
+
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0034"
+name = "Cost Harvesting"
+reference = "https://atlas.mitre.org/techniques/AML.T0034/"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0011"
+name = "Impact"
+reference = "https://atlas.mitre.org/tactics/AML.TA0011/"

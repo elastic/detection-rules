@@ -1,0 +1,171 @@
+[metadata]
+creation_date = "2026/12/17"
+integration = ["lite_llm"]
+maturity = "production"
+updated_date = "2026/12/17"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects a LiteLLM user whose LLM spend in the last hour is a large multiple of that user's average hourly spend over the
+previous 24 hours. A sudden rise in spend is the signature of denial of wallet: a stolen or leaked gateway key used for
+someone else's workload, prompts stuffed with large documents, an agent stuck in a loop, or a switch to a more expensive
+model at the same volume. The rule uses the spend that LiteLLM computes for each call, so it catches cost increases that
+token-count thresholds miss.
+"""
+false_positives = [
+    """
+    Planned work that legitimately raises spend for one user, such as a batch evaluation, a backfill, a load test, or a
+    product launch. Raise the spend multiplier or minimum for that user, or add an exception for the API key's user.
+    """,
+    """
+    A user who starts using the gateway with an expensive workload has no baseline, so any spend above the minimum
+    alerts once. Confirm the new workload with its owner.
+    """,
+]
+from = "now-25h"
+interval = "15m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Spend Spike by User"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Spend Spike by User
+
+`Esql.recent_spend_usd` is the user's LiteLLM spend in the last hour. `Esql.baseline_hourly_spend_usd` is the user's
+average hourly spend over the 24 hours before that, and `Esql.spend_ratio` is the multiple between them. A baseline of
+zero means the user had no spend in the previous 24 hours.
+
+#### Possible investigation steps
+
+- Compare `Esql.recent_event_count` and the token sums with the spend. Normal call and token counts with high spend
+  usually mean a switch to a more expensive model; check `Esql.gen_ai_request_model_values`.
+- Many calls with large `gen_ai.usage.input_tokens` suggest prompt stuffing or oversized retrieval context. Many calls
+  in one `gen_ai.conversation.id` suggest an agent loop; the "LiteLLM Runaway Session or Agent Loop" rule may also
+  have fired.
+- Review `client.ip` and `group.name` for the user's recent calls in `logs-lite_llm.spend_tracking-*`. A new source
+  address or team for an existing key suggests the key was stolen or shared.
+- Check the LiteLLM `audit` data stream for recent key creation, regeneration or budget changes for this user.
+
+### False positive analysis
+
+- Scheduled batch jobs, evaluations and load tests. Document them and add an exception for the user, or raise the
+  thresholds in the query.
+
+### Response and remediation
+
+- If the spend is not expected, block or regenerate the user's LiteLLM virtual key and lower its budget or rate limit.
+- Review the prompts and sessions behind the spike for prompt injection that could have driven an agent to loop.
+- Report the estimated cost to the owner of the key and the team that pays for the model provider account.
+"""
+references = [
+    "https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/",
+    "https://atlas.mitre.org/techniques/AML.T0034/",
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+]
+risk_score = 47
+rule_id = "6b972da2-c211-4dd2-8442-1995663f1155"
+setup = """## Setup
+
+This rule requires the LiteLLM integration collecting the `spend_tracking` data stream, from the LiteLLM
+`/spend/logs/v2` API or from an S3 bucket that LiteLLM exports to. The rule reads `lite_llm.spend_tracking.spend`,
+`user.id`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens` and `gen_ai.request.model`.
+
+The rule compares the last hour with the previous 24 hours, so it needs at least a day of spend data before its
+baselines mean anything. The defaults alert at 10 times the hourly baseline and at least 5 USD in the last hour; adjust
+both in the final `where` clause to match the deployment's normal spend.
+
+https://www.elastic.co/docs/reference/integrations/lite_llm
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Domain: Cloud",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Tactic: Impact",
+    "Mitre Atlas: AML.T0034",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+]
+type = "esql"
+
+query = '''
+from logs-lite_llm.spend_tracking-*
+| where
+    data_stream.dataset == "lite_llm.spend_tracking" and
+    user.id is not null and
+    lite_llm.spend_tracking.spend is not null
+| eval Esql.is_recent = @timestamp >= now() - 1 hour
+| stats
+    Esql.recent_spend_usd = sum(lite_llm.spend_tracking.spend) where Esql.is_recent,
+    Esql.baseline_spend_usd = sum(lite_llm.spend_tracking.spend) where not Esql.is_recent,
+    Esql.recent_event_count = count(*) where Esql.is_recent,
+    Esql.recent_gen_ai_usage_input_tokens_sum = sum(gen_ai.usage.input_tokens) where Esql.is_recent,
+    Esql.recent_gen_ai_usage_output_tokens_sum = sum(gen_ai.usage.output_tokens) where Esql.is_recent,
+    Esql.gen_ai_request_model_values = values(gen_ai.request.model) where Esql.is_recent
+  by user.id
+| eval
+    Esql.baseline_hourly_spend_usd = coalesce(Esql.baseline_spend_usd, 0.0) / 24.0,
+    Esql.spend_ratio = round(Esql.recent_spend_usd / greatest(coalesce(Esql.baseline_spend_usd, 0.0) / 24.0, 0.01), 1)
+| where Esql.recent_spend_usd >= 5 and Esql.spend_ratio >= 10
+| keep
+    user.id,
+    Esql.recent_spend_usd,
+    Esql.baseline_hourly_spend_usd,
+    Esql.spend_ratio,
+    Esql.recent_event_count,
+    Esql.recent_gen_ai_usage_input_tokens_sum,
+    Esql.recent_gen_ai_usage_output_tokens_sum,
+    Esql.gen_ai_request_model_values
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1496"
+name = "Resource Hijacking"
+reference = "https://attack.mitre.org/techniques/T1496/"
+
+
+[rule.threat.tactic]
+id = "TA0040"
+name = "Impact"
+reference = "https://attack.mitre.org/tactics/TA0040/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.08"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0034"
+name = "Cost Harvesting"
+reference = "https://atlas.mitre.org/techniques/AML.T0034/"
+
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0011"
+name = "Impact"
+reference = "https://atlas.mitre.org/tactics/AML.TA0011/"
+
+[rule.alert_suppression]
+group_by = ["user.id"]
+missing_fields_strategy = "suppress"
+
+[rule.investigation_fields]
+field_names = [
+    "user.id",
+    "Esql.recent_spend_usd",
+    "Esql.baseline_hourly_spend_usd",
+    "Esql.spend_ratio",
+    "Esql.recent_event_count",
+    "Esql.recent_gen_ai_usage_input_tokens_sum",
+    "Esql.recent_gen_ai_usage_output_tokens_sum",
+    "Esql.gen_ai_request_model_values",
+]
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1
+
