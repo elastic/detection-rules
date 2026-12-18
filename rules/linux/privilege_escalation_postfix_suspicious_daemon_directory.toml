@@ -1,0 +1,85 @@
+[metadata]
+creation_date = "2026/12/17"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/17"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects Postfix configuration utility invocations that attempt to point daemon_directory at a temporary, user-home, or
+selected Zimbra runtime directory. A privileged Postfix operation may subsequently use executables from the unexpected
+directory. This behavior applies to standalone Postfix as well as Postfix bundled with Zimbra (CVE-2026-50057).
+"""
+false_positives = [
+    """
+    Postfix development or packaging tests running from a temporary build tree, and nonstandard test deployments in user
+    home directories.
+    """,
+]
+from = "now-9m"
+index = ["logs-endpoint.events.process-*"]
+language = "eql"
+license = "Elastic License v2"
+name = "Postfix Daemon Directory Set to a Suspicious Path"
+note = """## Triage and analysis
+
+### Investigating Postfix Daemon Directory Set to a Suspicious Path
+
+- Inspect the postconf arguments, original caller, target configuration, and directory ownership. Compare the
+  selected daemon directory with the package default and approved settings for that host.
+- Determine whether the change took effect. Look for subsequent privileged Postfix maintenance or daemon execution
+  from the selected directory, unexpected symlinks or executables, and changes to file ownership or setuid bits.
+- If an unauthorized change is confirmed, preserve the configuration and directory contents before restoring the
+  trusted setting. Investigate any elevated activity that followed. On Zimbra, check the vendor patch level.
+
+This rule detects the command-line assignment, not a confirmed configuration change. Direct edits to the configuration
+and targets outside the listed path classes are not covered.
+"""
+references = [
+    "https://www.cve.org/CVERecord?id=CVE-2026-50057",
+    "https://www.postfix.org/postconf.5.html#daemon_directory",
+]
+risk_score = 73
+rule_id = "5955b6a5-f78f-447e-bf0f-863258cd1718"
+setup = """## Setup
+
+Collect Linux process starts using Elastic Defend on Postfix and Zimbra mail hosts. The rule uses the postconf
+argument array; verify it is collected even when postconf is launched by a service account or through sudo.
+"""
+severity = "high"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Use Case: Vulnerability",
+    "Tactic: Privilege Escalation",
+    "Data Source: Elastic Defend",
+    "Resources: Investigation Guide",
+    "Threat: Vulnerability Exploit",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+    "Vuln: CVE-2026-50057",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "linux" and event.type == "start" and event.action == "exec" and
+  process.name == "postconf" and
+  process.args regex "daemon_directory[ ]*=[ ]*/(tmp|var/tmp|dev/shm|home|run/user|opt/zimbra/(data|log|tmp))(/.*)?"
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1574"
+name = "Hijack Execution Flow"
+reference = "https://attack.mitre.org/techniques/T1574/"
+
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"

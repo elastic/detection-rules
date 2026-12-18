@@ -1,0 +1,93 @@
+[metadata]
+creation_date = "2026/12/17"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/17"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects a root shell started by the Zimbra zmstat-fd helper while it is handling an explicit log path. This process
+lineage can indicate exploitation of CVE-2026-93645, a local privilege escalation in Zimbra's statistics collection
+helper.
+"""
+false_positives = [
+    """
+    Zimbra maintenance or custom statistics automation that legitimately runs a root shell through zmstat-fd with a log
+    path.
+    """,
+]
+from = "now-9m"
+index = ["logs-endpoint.events.process-*"]
+language = "eql"
+license = "Elastic License v2"
+name = "Root Shell Spawned by Zimbra zmstat-fd"
+note = """## Triage and analysis
+
+### Investigating Root Shell Spawned by Zimbra zmstat-fd
+
+- Inspect the shell and its parent arguments, executable paths, and effective user. Confirm that the parent was the
+  installed Zimbra helper or its interpreter, and establish what the shell actually did.
+- Review sudo or Auditd records for the original caller and trace the session back to the process that invoked
+  the helper. Look for prior unexpected service-account activity and subsequent root-owned processes or file changes.
+- Compare the lineage with normal statistics collection on the same Zimbra release. Verify the patch level against the
+  vendor advisory. If unauthorized root execution is confirmed, isolate the server and investigate peer Zimbra hosts.
+
+The rule requires a recorded shell start with the helper as its immediate parent. It does not alert on an invocation
+that did not launch a shell, or when parent arguments are missing.
+"""
+references = [
+    "https://www.cve.org/CVERecord?id=CVE-2026-93645",
+    "https://wiki.zimbra.com/wiki/Zimbra_Security_Advisories",
+]
+risk_score = 73
+rule_id = "c3b7727a-bbb8-4bb4-a781-d2ca78029ad3"
+setup = """## Setup
+
+Collect Linux process starts using Elastic Defend on Zimbra hosts. Verify that process user IDs and the parent
+executable and argument fields are populated for the helper and its interpreter.
+"""
+severity = "high"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Use Case: Vulnerability",
+    "Tactic: Privilege Escalation",
+    "Data Source: Elastic Defend",
+    "Resources: Investigation Guide",
+    "Threat: Vulnerability Exploit",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+    "Vuln: CVE-2026-93645",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "linux" and event.type == "start" and event.action == "exec" and
+  (process.user.id == "0" or user.id == "0") and
+  process.name in ("ash", "bash", "dash", "ksh", "sh", "zsh") and process.args == "-c" and
+  (
+    process.parent.executable == "/opt/zimbra/libexec/zmstat-fd" or
+    (
+      process.parent.args == "/opt/zimbra/libexec/zmstat-fd" and
+      (process.parent.name like ("perl*", "zmstat-fd") or process.parent.executable like "*/perl*")
+    )
+  ) and
+  process.parent.args like ("--log", "--log=*")
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1068"
+name = "Exploitation for Privilege Escalation"
+reference = "https://attack.mitre.org/techniques/T1068/"
+
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
