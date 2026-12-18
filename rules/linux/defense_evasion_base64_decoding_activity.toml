@@ -2,7 +2,7 @@
 creation_date = "2025/02/21"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/08"
 
 [rule]
 author = ["Elastic"]
@@ -99,14 +99,20 @@ timestamp_override = "event.ingested"
 type = "esql"
 query = '''
 from logs-endpoint.events.process-* metadata _id, _index, _version
-| mv_expand event.action 
 | where
     host.os.type == "linux" and
-    event.type == "start" and
-    event.action == "exec" and (
+    event.type == "start" and (
         (
             process.name in ("base64", "base64plain", "base64url", "base64mime", "base64pem", "base32", "base16") and
             (process.args like "--d*" or process.args like "-d*")
+        ) or
+        (
+            process.name == "basenc" and
+            (match(process.args, "--base16") or match(process.args, "--base32") or
+             match(process.args, "--base32hex") or match(process.args, "--base64") or match(process.args, "--base64url")) and
+            (match(process.args, "-d") or match(process.args, "--decode") or
+             match(process.args, "-di") or match(process.args, "-id")) and
+            not (match(process.args, "--help") or match(process.args, "--version"))
         ) or
         (
             process.name == "openssl" and
@@ -136,6 +142,8 @@ from logs-endpoint.events.process-* metadata _id, _index, _version
             process.command_line like "*Base64.decode64*"
         )
     )
+| mv_expand event.action
+| where event.action == "exec"
 | keep
     @timestamp,
     _id,
