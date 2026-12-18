@@ -1,0 +1,196 @@
+[metadata]
+creation_date = "2026/12/16"
+integration = ["gcp"]
+maturity = "production"
+updated_date = "2026/12/16"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects GKE API requests authenticated as kube-controller-manager, kube-scheduler, or one of the built-in controller
+service accounts that kube-controller-manager uses, where the user agent is not the corresponding control plane
+component or identifies a different controller service account. These components run in the Google-managed control
+plane, so customers do not hold their credentials. A mismatch or missing user agent may indicate credential replay,
+such as misuse of a generic-garbage-collector token exposed through CVE-2026-126533.
+"""
+from = "now-9m"
+language = "esql"
+license = "Elastic License v2"
+name = "GKE Control Plane Identity Used by Unexpected Client"
+note = """## Triage and analysis
+
+### Investigating GKE Control Plane Identity Used by Unexpected Client
+
+GKE records Kubernetes API calls in Cloud Audit Logs under `service.name: k8s.io`, with the caller in
+`client.user.email` and the client in `user_agent.original`. Upstream kube-controller-manager and kube-scheduler
+requests use a component-specific prefix, either `kube-controller-manager/` or `kube-scheduler/`. For a controller
+service account, the controller manager client also appends the full service account username, and controller service
+accounts are checked by that suffix alone. An unexpected or missing user agent warrants investigation but does not by
+itself establish credential theft.
+
+### Possible investigation steps
+
+- Use `cloud.project.id` to identify the project.
+- Review `client.user.email`, `user_agent.original`, and `source.ip`. A pod IP, node IP, or an address outside the VPC
+  strongly indicates token theft.
+- Review `Esql.event_action_values`, `Esql.gcp_audit_resource_name_values`, and `Esql.event_outcome_values` for the
+  activity performed. Prioritize Secret reads, workload patches (DaemonSets, Deployments), RBAC changes, and deletes.
+- If the identity is `generic-garbage-collector` or `system:kube-controller-manager`, search for earlier proxy
+  subresource requests by the same identity.
+- Check the cluster's GKE version against Google's fix for CVE-2026-126533.
+
+### False positive analysis
+
+- No legitimate use is expected, since customers do not have access to GKE control plane credentials. Validate the
+  identity list against the cluster's audit logs after upgrades, as controller service accounts can change between
+  Kubernetes versions.
+
+### Response and remediation
+
+- Engage Google Cloud Support to rotate the affected control plane credential, and upgrade to a patched GKE version.
+- Assume every Secret readable by the identity is exposed and rotate high-value secrets.
+- Review DaemonSets, Deployments, and RBAC objects modified by the identity during the suspicious window and revert
+  unauthorized changes.
+"""
+references = [
+    "https://research.jfrog.com/post/garbage-in-tokens-out/",
+    "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#controller-roles",
+]
+risk_score = 73
+rule_id = "f4e45ca2-89b5-4e92-8f2e-d89196dda537"
+setup = """## Setup
+
+The GCP Fleet integration with GKE audit logs is required for this rule. Read requests (`get`, `list`, `watch`) are
+recorded as Data Access audit logs; confirm Data Access logs for the Kubernetes Engine API are enabled and exported.
+Without them, only write activity by a stolen token is visible.
+
+GKE audit logs do not carry a cluster name field, so alerts are scoped by `cloud.project.id`. Clusters in the same
+project share that scope.
+"""
+severity = "high"
+tags = [
+    "Domain: Cloud",
+    "Domain: Kubernetes",
+    "Domain: Containers",
+    "Data Source: GCP",
+    "Data Source: Google Cloud Platform",
+    "Platform: GCP",
+    "Platform: Kubernetes",
+    "Use Case: Threat Detection",
+    "Tactic: Lateral Movement",
+    "Tactic: Credential Access",
+    "Rule Type: ES|QL",
+    "Resources: Investigation Guide",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+FROM logs-gcp.audit-*
+| WHERE data_stream.dataset == "gcp.audit"
+    AND service.name == "k8s.io"
+    AND client.user.email IN (
+      "system:kube-controller-manager",
+      "system:kube-scheduler",
+      "system:serviceaccount:kube-system:attachdetach-controller",
+      "system:serviceaccount:kube-system:bootstrap-signer",
+      "system:serviceaccount:kube-system:certificate-controller",
+      "system:serviceaccount:kube-system:clusterrole-aggregation-controller",
+      "system:serviceaccount:kube-system:cronjob-controller",
+      "system:serviceaccount:kube-system:daemon-set-controller",
+      "system:serviceaccount:kube-system:deployment-controller",
+      "system:serviceaccount:kube-system:disruption-controller",
+      "system:serviceaccount:kube-system:endpoint-controller",
+      "system:serviceaccount:kube-system:endpointslice-controller",
+      "system:serviceaccount:kube-system:endpointslicemirroring-controller",
+      "system:serviceaccount:kube-system:ephemeral-volume-controller",
+      "system:serviceaccount:kube-system:expand-controller",
+      "system:serviceaccount:kube-system:generic-garbage-collector",
+      "system:serviceaccount:kube-system:horizontal-pod-autoscaler",
+      "system:serviceaccount:kube-system:job-controller",
+      "system:serviceaccount:kube-system:legacy-service-account-token-cleaner",
+      "system:serviceaccount:kube-system:namespace-controller",
+      "system:serviceaccount:kube-system:node-controller",
+      "system:serviceaccount:kube-system:persistent-volume-binder",
+      "system:serviceaccount:kube-system:pod-garbage-collector",
+      "system:serviceaccount:kube-system:pv-protection-controller",
+      "system:serviceaccount:kube-system:pvc-protection-controller",
+      "system:serviceaccount:kube-system:replicaset-controller",
+      "system:serviceaccount:kube-system:replication-controller",
+      "system:serviceaccount:kube-system:resourcequota-controller",
+      "system:serviceaccount:kube-system:root-ca-cert-publisher",
+      "system:serviceaccount:kube-system:service-account-controller",
+      "system:serviceaccount:kube-system:statefulset-controller",
+      "system:serviceaccount:kube-system:token-cleaner",
+      "system:serviceaccount:kube-system:ttl-after-finished-controller",
+      "system:serviceaccount:kube-system:ttl-controller",
+      "system:serviceaccount:kube-system:validatingadmissionpolicy-status-controller"
+    )
+    AND (
+      user_agent.original IS NULL OR
+      (
+        client.user.email LIKE "system:serviceaccount:kube-system:*" AND
+        NOT ENDS_WITH(user_agent.original, CONCAT("/", client.user.email))
+      ) OR
+      (client.user.email == "system:kube-controller-manager" AND NOT user_agent.original LIKE "kube-controller-manager/*") OR
+      (client.user.email == "system:kube-scheduler" AND NOT user_agent.original LIKE "kube-scheduler/*")
+    )
+| STATS
+    Esql.event_count = COUNT(*),
+    Esql.timestamp_first_seen = MIN(@timestamp),
+    Esql.timestamp_last_seen = MAX(@timestamp),
+    Esql.event_action_values = VALUES(event.action),
+    Esql.event_outcome_values = VALUES(event.outcome),
+    Esql.gcp_audit_resource_name_values = VALUES(gcp.audit.resource_name)
+  BY cloud.project.id, client.user.email, source.ip, user_agent.original, data_stream.namespace
+| KEEP cloud.project.id, client.user.email, source.ip, user_agent.original, data_stream.namespace, Esql.*
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1550"
+name = "Use Alternate Authentication Material"
+reference = "https://attack.mitre.org/techniques/T1550/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1550.001"
+name = "Application Access Token"
+reference = "https://attack.mitre.org/techniques/T1550/001/"
+
+[rule.threat.tactic]
+id = "TA0008"
+name = "Lateral Movement"
+reference = "https://attack.mitre.org/tactics/TA0008/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1528"
+name = "Steal Application Access Token"
+reference = "https://attack.mitre.org/techniques/T1528/"
+
+[rule.threat.tactic]
+id = "TA0006"
+name = "Credential Access"
+reference = "https://attack.mitre.org/tactics/TA0006/"
+
+[rule.investigation_fields]
+field_names = [
+    "cloud.project.id",
+    "client.user.email",
+    "source.ip",
+    "user_agent.original",
+    "Esql.event_count",
+    "Esql.event_action_values",
+    "Esql.event_outcome_values",
+    "Esql.gcp_audit_resource_name_values",
+    "Esql.timestamp_first_seen",
+    "Esql.timestamp_last_seen",
+]
+
+[rule.alert_suppression]
+group_by = ["cloud.project.id", "client.user.email", "source.ip"]
+duration = { value = 1, unit = "h" }
+missing_fields_strategy = "suppress"
