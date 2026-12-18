@@ -74,6 +74,26 @@ For more details on Elastic Agent configuration settings, refer to the [helper g
 - Click "Save and Continue".
 - To complete the integration, select "Add Elastic Agent to your hosts" and continue to the next section to install the Elastic Agent on your hosts.
 For more details on Elastic Defend refer to the [helper guide](https://www.elastic.co/guide/en/security/current/install-endpoint.html).
+
+### Auditd Manager Integration Setup
+The Auditd Manager Integration receives audit events from the Linux Audit Framework which is a part of the Linux kernel.
+Auditd Manager provides a user-friendly interface and automation capabilities for configuring and monitoring system auditing through the auditd daemon. With `auditd_manager`, administrators can easily define audit rules, track system events, and generate comprehensive audit reports, improving overall security and compliance in the system.
+
+#### The following steps should be executed in order to add the Elastic Agent System integration "auditd_manager" on a Linux System:
+- Go to the Kibana home page and click "Add integrations".
+- In the query bar, search for "Auditd Manager" and select the integration to see more details about it.
+- Click "Add Auditd Manager".
+- Configure the integration name and optionally add a description.
+- Review optional and advanced settings accordingly.
+- Add the newly installed "auditd manager" to an existing or a new agent policy, and deploy the agent on a Linux system from which auditd log files are desirable.
+- Click "Save and Continue".
+- For more details on the integration refer to the [helper guide](https://docs.elastic.co/integrations/auditd_manager).
+
+#### Rule Specific Setup Note
+Auditd Manager subscribes to the kernel and receives events as they occur without any additional configuration.
+However, if more advanced configuration is required to detect specific behavior, audit rules can be added to the integration in either the "audit rules" configuration box or the "auditd rule files" box by specifying a file to read the audit rules from.
+- For this detection rule the following additional audit rule is required to be added to the integration:
+  -- "-a always,exit -F arch=b64 -S execve,execveat -k exec"
 """
 severity = "medium"
 tags = [
@@ -95,7 +115,8 @@ event.action in ("exec", "exec_event", "start", "executed", "process_started") a
 (
   process.name : ("ld-linux*", "ld-musl*") or
   process.executable : ("*/ld-linux-*.so*", "*/ld-musl-*.so*")
-)
+) and
+not process.args in ("--verify", "--list", "--list-tunables", "--list-diagnostics", "--help", "--usage", "--version")
 '''
 
 [[rule.threat]]
