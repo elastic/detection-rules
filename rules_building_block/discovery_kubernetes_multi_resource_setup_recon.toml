@@ -1,11 +1,13 @@
 [metadata]
+bypass_bbr_timing = true
 creation_date = "2026/04/22"
 integration = ["kubernetes"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/17"
 
 [rule]
 author = ["Elastic"]
+building_block_type = "default"
 description = """
 Adversaries who land credentials in a cluster—or abuse an over-privileged token—often map the environment before
 exfiltration or privilege escalation. A practical first pass is to learn where workloads run, how the cluster is
@@ -21,54 +23,23 @@ interval = "5m"
 language = "esql"
 license = "Elastic License v2"
 name = "Kubernetes Multi-Resource Discovery"
-note = """## Triage and analysis
-
-### Investigating Kubernetes Multi-Resource Discovery
-
-The rule groups Kubernetes audit `get`/`list` events on namespaces, pods, roles, and clusterroles into one-minute windows 
-per `user.name`, `source.ip`, `user_agent.original`, and flags windows where three or more distinct resource types appear. 
-That combination is consistent with someone sketching cluster layout and privilege structure rather than touching a single 
-resource type. **Allowed and denied** authorizations are both included: failures still signal probing and validate which 
-object types the caller attempted to reach.
-
-### Possible investigation steps
-
-- Pivot on `Esql.time_interval` and the same identity or IP in raw audit logs to see ordering (e.g. namespaces first,
-  then roles, then pods) and whether calls succeeded.
-- Review `Esql.decisions` and namespaces touched; correlate with RBAC for that identity to see if scope matches a
-  known job or breaks least-privilege expectations.
-- Hunt for follow-on activity: secret/configmap reads, rolebinding changes, pod exec, anonymous or unusual user agents.
-- Baseline automation: CI, GitOps, and some monitoring agents can read several resource types during sync; exclude
-  known service accounts or source networks if noisy.
-
-### False positive analysis
-
-- Platform operators or runbooks that reconcile RBAC and workload state may legitimately span these resource types in
-  a short window; tune by user, IP allowlist, or user agent when documented.
-- Some installers briefly query namespaces, pods, and roles during upgrades—correlate with change windows.
-
-### Response and remediation
-
-- If malicious, revoke or rotate the implicated credentials, review and tighten RBAC, and inspect for data access or
-  persistence established after the burst.
-"""
 references = [
     "https://attack.mitre.org/techniques/T1613/",
     "https://microsoft.github.io/Threat-Matrix-for-Kubernetes/",
 ]
-risk_score = 47
+risk_score = 21
 rule_id = "c2a91e88-4f4b-4e1d-9c7b-8fde112a9403"
-severity = "medium"
+severity = "low"
 tags = [
     "Data Source: Kubernetes",
     "Domain: Kubernetes",
     "Use Case: Threat Detection",
     "Tactic: Discovery",
-    "Resources: Investigation Guide",
     "Noise: High",
     "Performance: Fast",
     "Profile: Aggressive",
     "Rule Type: ES|QL",
+    "Rule Type: BBR",
     "Platform: Kubernetes",
     "Domain: Containers",
     "Domain: Cloud",
@@ -90,9 +61,9 @@ from logs-kubernetes.audit_logs-* metadata _id, _index, _version
     Esql.enumerated_resources = values(kubernetes.audit.objectRef.resource),
     Esql.enumerated_namespaces = values(kubernetes.audit.objectRef.namespace),
     Esql.decisions = values(`kubernetes.audit.annotations.authorization_k8s_io/decision`)
-  by user.name, kubernetes.audit.user.username, source.ip, user_agent.original, Esql.time_interval
+  by user.name, kubernetes.audit.user.username, source.ip, user_agent.original, orchestrator.cluster.name, Esql.time_interval
 | where Esql.unique_resources >= 3
-| keep Esql.*, kubernetes.audit.user.username, user.name, source.ip, user_agent.original
+| keep Esql.*, kubernetes.audit.user.username, user.name, source.ip, user_agent.original, orchestrator.cluster.name
 '''
 
 [[rule.threat]]
