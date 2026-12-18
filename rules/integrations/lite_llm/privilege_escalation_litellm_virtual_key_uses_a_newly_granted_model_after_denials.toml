@@ -85,7 +85,7 @@ from logs-lite_llm.audit-*, logs-lite_llm.spend_tracking-*
          AND (NOT MV_CONTAINS(lite_llm.audit.before_value.models, lite_llm.audit.updated_values.models)
            OR NOT MV_CONTAINS(lite_llm.audit.updated_values.models, lite_llm.audit.before_value.models)),
        denied = event.dataset == "lite_llm.spend_tracking" AND event.outcome == "failure"
-         AND error.type == "ModelAccessDeniedProxyException",
+         AND error.type IN ("ModelAccessDeniedHTTPException", "ModelAccessDeniedProxyException"),
        success = event.dataset == "lite_llm.spend_tracking" AND event.outcome == "success"
 | WHERE Esql.key_id RLIKE "[0-9a-f]{64}" AND (audit_update OR denied OR success)
 | EVAL Esql.model = CASE(audit_update,
