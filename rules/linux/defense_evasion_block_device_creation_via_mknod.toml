@@ -1,0 +1,130 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["endpoint", "auditd_manager"]
+maturity = "production"
+updated_date = "2026/12/18"
+
+[rule]
+author = ["Vahid Malekmohammadi"]
+description = """
+Identifies the creation of a block device node using the mknod command. An adversary can create a block device for a
+disk partition (for example "mknod /tmp/blockfile b 8 2") and then read or write the raw filesystem through it, which
+allows access to or modification of protected files such as /etc/shadow while bypassing path based file integrity
+monitoring and auditd file watches. Legitimate block device nodes are created by udev under /dev, so a block device
+created from a shell, especially in a writable directory, is anomalous. This rule complements existing direct volume
+access coverage (mounting /dev/sd* and debugfs) by detecting the block device node creation step itself.
+"""
+from = "now-9m"
+index = [
+    "auditbeat-*",
+    "logs-auditd_manager.auditd-*",
+    "logs-endpoint.events.process*",
+]
+language = "eql"
+license = "Elastic License v2"
+name = "Block Device Creation via Mknod"
+note = """## Triage and analysis
+
+### Investigating Block Device Creation via Mknod
+
+The mknod command creates special files, including block device nodes. A block device node maps to a disk or partition by its major and minor numbers; reading or writing it accesses the raw filesystem, bypassing file path based controls and monitoring. Udev creates legitimate block device nodes under /dev, so creation elsewhere via a shell is suspicious.
+
+### Possible investigation steps
+
+- Review process.command_line to confirm a block device ("b") was created and identify the major/minor numbers (which disk/partition it maps to) and the target path.
+- Investigate the user and parent process that executed mknod to determine whether it was an administrator action or unauthorized.
+- Look for subsequent activity against the node: a mount of the created node, or raw reads/writes (dd, debugfs), and correlate with changes to sensitive files.
+
+### False positive analysis
+
+- Block device creation outside /dev is uncommon. Container runtimes, installers and filesystem provisioning tooling may create device nodes in staging directories; identify and exclude those parents or paths.
+
+### Response and remediation
+
+- Remove the unauthorized block device node and investigate any raw disk access performed through it.
+- Review sensitive files (e.g. /etc/shadow, /etc/passwd) for unauthorized modification made via the raw device.
+- Isolate the host if direct volume access is confirmed and continue incident response."""
+references = [
+    "https://attack.mitre.org/techniques/T1006/",
+    "https://man7.org/linux/man-pages/man1/mknod.1.html",
+    "https://man7.org/linux/man-pages/man2/mknod.2.html",
+]
+risk_score = 47
+rule_id = "e4f0f75d-cf5d-4527-a1c8-807f467a4cbb"
+setup = """## Setup
+
+This rule requires data coming in from Elastic Defend.
+
+### Elastic Defend Integration Setup
+Elastic Defend is integrated into the Elastic Agent using Fleet. Upon configuration, the integration allows the Elastic Agent to monitor events on your host and send data to the Elastic Security app.
+
+#### Prerequisite Requirements:
+- Fleet is required for Elastic Defend.
+- To configure Fleet Server refer to the [documentation](https://www.elastic.co/guide/en/fleet/current/fleet-server.html).
+
+#### The following steps should be executed in order to add the Elastic Defend integration on a Linux System:
+- Go to the Kibana home page and click "Add integrations".
+- In the query bar, search for "Elastic Defend" and select the integration to see more details about it.
+- Click "Add Elastic Defend".
+- Configure the integration name and optionally add a description.
+- Select the type of environment you want to protect, either "Traditional Endpoints" or "Cloud Workloads".
+- Select a configuration preset. Each preset comes with different default settings for Elastic Agent, you can further customize these later by configuring the Elastic Defend integration policy. [Helper guide](https://www.elastic.co/guide/en/security/current/configure-endpoint-integration-policy.html).
+- We suggest selecting "Complete EDR (Endpoint Detection and Response)" as a configuration setting, that provides "All events; all preventions"
+- Enter a name for the agent policy in "New agent policy name". If other agent policies already exist, you can click the "Existing hosts" tab and select an existing policy instead.
+For more details on Elastic Agent configuration settings, refer to the [helper guide](https://www.elastic.co/guide/en/fleet/8.10/agent-policy.html).
+- Click "Save and Continue".
+- To complete the integration, select "Add Elastic Agent to your hosts" and continue to the next section to install the Elastic Agent on your hosts.
+For more details on Elastic Defend refer to the [helper guide](https://www.elastic.co/guide/en/security/current/install-endpoint.html).
+
+### Auditd Manager Integration Setup
+The Auditd Manager Integration receives audit events from the Linux Audit Framework which is a part of the Linux kernel.
+Auditd Manager provides a user-friendly interface and automation capabilities for configuring and monitoring system auditing through the auditd daemon. With `auditd_manager`, administrators can easily define audit rules, track system events, and generate comprehensive audit reports, improving overall security and compliance in the system.
+
+#### The following steps should be executed in order to add the Elastic Agent System integration "auditd_manager" on a Linux System:
+- Go to the Kibana home page and click "Add integrations".
+- In the query bar, search for "Auditd Manager" and select the integration to see more details about it.
+- Click "Add Auditd Manager".
+- Configure the integration name and optionally add a description.
+- Review optional and advanced settings accordingly.
+- Add the newly installed "auditd manager" to an existing or a new agent policy, and deploy the agent on a Linux system from which auditd log files are desirable.
+- Click "Save and Continue".
+- For more details on the integration refer to the [helper guide](https://docs.elastic.co/integrations/auditd_manager).
+
+#### Rule Specific Setup Note
+Auditd Manager subscribes to the kernel and receives events as they occur without any additional configuration.
+However, if more advanced configuration is required to detect specific behavior, audit rules can be added to the integration in either the "audit rules" configuration box or the "auditd rule files" box by specifying a file to read the audit rules from.
+- For this detection rule the following additional audit rule is required to be added to the integration:
+  -- "-a always,exit -F arch=b64 -S mknod,mknodat -k specialfiles"
+"""
+severity = "medium"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Tactic: Defense Evasion",
+    "Data Source: Elastic Defend",
+    "Data Source: Auditd Manager",
+    "Resources: Investigation Guide",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+query = '''
+process where host.os.type == "linux" and event.type == "start" and
+event.action in ("exec", "exec_event", "start", "executed", "process_started") and
+process.name == "mknod" and process.command_line regex~ """.* b [0-9]+ [0-9]+.*"""
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1006"
+name = "Direct Volume Access"
+reference = "https://attack.mitre.org/techniques/T1006/"
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
