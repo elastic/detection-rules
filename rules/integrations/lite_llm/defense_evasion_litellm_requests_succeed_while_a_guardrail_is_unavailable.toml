@@ -1,0 +1,125 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["lite_llm"]
+maturity = "production"
+updated_date = "2026/12/18"
+
+[rule]
+author = ["Elastic"]
+description = """
+A gateway can continue processing requests when a required guardrail becomes unavailable, creating an enforcement gap a
+caller could exploit. This rule flags five or more successful requests for one identity that record a guardrail response
+failure in 15 minutes.
+"""
+false_positives = [
+    "An optional or logging-only guardrail is unavailable while an enforcement guardrail continues to function.",
+]
+from = "now-20m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Requests Succeed While a Guardrail Is Unavailable"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Requests Succeed While a Guardrail Is Unavailable
+
+A successful request and a failed guardrail response appear together in the spend record. Determine which guardrail
+failed and whether policy allowed the gateway to proceed. `Esql.key_count` and `Esql.model_aliases` help scope the
+affected workloads when a recorded user represents several clients.
+
+### Possible investigation steps
+
+- Pivot from `user.id` and the alert time range to successful spend events with guardrail failures. Record request
+  IDs, the guardrail and hook, and the affected model aliases.
+- Compare the effective guardrail policy for the workload with gateway and guardrail provider logs. Check for an
+  outage, a timeout, or a configuration change around the start of the errors.
+- Review whether another control enforced the same policy and which requests completed during any gap.
+
+### False positive analysis
+
+- Approved fail-open designs, monitoring-only scanners, and planned provider failover can produce this signal. Confirm
+  that the configured behavior was permitted for the affected workload.
+
+### Response and remediation
+
+- Restore the required guardrail or route traffic to a path with verified enforcement. Temporarily restrict affected
+  workloads if policy requires a fail-closed response.
+- Preserve the failure and request history and review successful traffic during the affected period for possible
+  policy violations.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/guardrails/quick_start",
+]
+risk_score = 47
+rule_id = "fff01d69-fa60-47fb-a33c-d9c3254ca2de"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.spend_tracking`.
+
+For API inputs, set the polling interval to one minute as a starting point and verify collection lag during peak
+traffic. The default is 24 hours. For exported logs, confirm that delivery and ingestion fit the 15-minute event
+window.
+
+Use a separate Elastic namespace per gateway to keep identities and activity from different gateways separate.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Tactic: Defense Evasion",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.spend_tracking-*
+| WHERE @timestamp >= NOW() - 15 minutes
+    AND event.outcome == "success"
+    AND event.id IS NOT NULL
+    AND user.id IS NOT NULL
+    AND user.id != ""
+    AND MATCH(lite_llm.spend_tracking.metadata.guardrail_information.guardrail_status, "guardrail_failed_to_respond")
+| STATS Esql.requests = COUNT_DISTINCT(event.id),
+        Esql.key_count = COUNT_DISTINCT(lite_llm.spend_tracking.api_key) WHERE lite_llm.spend_tracking.api_key RLIKE "[0-9a-f]{64}",
+        Esql.model_aliases = VALUES(lite_llm.spend_tracking.model_group),
+        Esql.first_seen = MIN(@timestamp),
+        Esql.last_seen = MAX(@timestamp)
+  BY data_stream.namespace, user.id
+| WHERE Esql.requests >= 5
+| KEEP data_stream.namespace, user.id, Esql.requests, Esql.key_count, Esql.model_aliases, Esql.first_seen, Esql.last_seen
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0007"
+name = "Defense Evasion"
+reference = "https://atlas.mitre.org/tactics/AML.TA0007/"
+
+[rule.alert_suppression]
+group_by = ["data_stream.namespace", "user.id"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = ["user.id", "Esql.requests", "Esql.key_count", "Esql.model_aliases", "Esql.first_seen", "Esql.last_seen"]
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1

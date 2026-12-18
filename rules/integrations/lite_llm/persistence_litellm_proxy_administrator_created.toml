@@ -1,0 +1,117 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["lite_llm"]
+maturity = "production"
+updated_date = "2026/12/18"
+
+[rule]
+author = ["Elastic"]
+description = """
+An actor with control of a LiteLLM gateway can create another proxy administrator for persistent access to keys, model
+routes, and enforcement settings. This rule detects accounts created with the `proxy_admin` role. Verify provisioning
+approval and review the account’s first privileged actions.
+"""
+false_positives = ["Approved privileged onboarding, bootstrap, and break-glass provisioning."]
+from = "now-9m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Proxy Administrator Created"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Proxy Administrator Created
+
+The alert identifies the account at creation and the actor recorded in the audit event. Inspect subsequent activity to
+determine whether the role was used and whether the creator had authorization.
+
+### Possible investigation steps
+
+- Retrieve the original audit event using `event.id`. Resolve the new account by `lite_llm.audit.object_id` and the
+  creating identity by `user.email`.
+- Verify the owner, approval, and provisioning source. Review identity-provider or gateway authentication records for
+  the creator and newly created account.
+- Review subsequent actions by both identities, prioritizing additional administrators, new keys, model changes,
+  guardrail changes, and log access.
+
+### False positive analysis
+
+- Approved onboarding, disaster recovery, and break-glass procedures may create proxy admins. Verify the ticket, named
+  owner, and expected time window.
+
+### Response and remediation
+
+- Disable unauthorized administrator access and invalidate associated credentials. Preserve the creation audit and
+  identify keys or privileges the account created.
+- Contain the creating identity if compromised and verify that no other unexpected privileged accounts remain.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/audit_logs",
+    "https://docs.litellm.ai/blog/security-hardening-april-2026",
+    "https://www.countercraftsec.com/blog/litellm-one-patch-four-open-doors/",
+    "https://cloud.google.com/blog/topics/threat-intelligence/llmjacking-monetizing-compromised-cloud-models",
+]
+risk_score = 47
+rule_id = "12e19c8e-1986-4eeb-833d-162cdb367fe5"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
+gateway with audit logging enabled.
+
+For timely alerts, reduce the API polling interval from the default of 24 hours. The rule looks back from ingestion
+time.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Mitre Atlas: AML.T0125",
+    "Tactic: Persistence",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.audit-* METADATA _id, _version, _index
+| WHERE event.action == "created"
+    AND lite_llm.audit.table_name == "LiteLLM_UserTable"
+    AND lite_llm.audit.updated_values.user_role == "proxy_admin"
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action,
+       user.email, lite_llm.audit.object_id, lite_llm.audit.updated_values.user_role
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1136"
+name = "Create Account"
+reference = "https://attack.mitre.org/techniques/T1136/"
+
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0125"
+name = "Create Account"
+reference = "https://atlas.mitre.org/techniques/AML.T0125/"
+
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0006"
+name = "Persistence"
+reference = "https://atlas.mitre.org/tactics/AML.TA0006/"
+
+[rule.investigation_fields]
+field_names = ["user.email", "lite_llm.audit.object_id", "lite_llm.audit.updated_values.user_role"]

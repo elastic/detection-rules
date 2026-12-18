@@ -1,0 +1,151 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["lite_llm"]
+maturity = "production"
+min_stack_comments = "ES|QL INLINE STATS requires Elastic Stack 9.3.0 or later."
+min_stack_version = "9.4.0"
+updated_date = "2026/12/18"
+
+[rule]
+author = ["Elastic"]
+description = """
+An actor can give a virtual key access to a restricted model after repeated authorization failures, enabling use of
+capabilities or data handling paths outside the original grant. This rule flags an explicit model grant between at least
+three denials and the first subsequent success for that key and alias in 20 minutes.
+"""
+false_positives = ["Approved model rollout following application permission errors."]
+from = "now-25m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Virtual Key Uses a Newly Granted Model After Denials"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Virtual Key Uses a Newly Granted Model After Denials
+
+The correlation tracks the latest explicit grant for each key and proxy alias and excludes later explicit revocations.
+Spend events must use the same proxy alias. Verify inherited and wildcard entitlements in the effective team and
+gateway policy.
+
+### Possible investigation steps
+
+- Find the exact grant using `Esql.grant_event_id`. Verify which actor added `Esql.model` and compare the key’s before
+  and after allowlists with the access request.
+- Use `Esql.key_id`, the model alias, and the alert timestamps to review the denied and successful calls. Determine
+  whether the same client requested access before and after the change.
+- Review the model’s data handling, tool permissions, and cost profile. Check how the key used the model after the
+  first success and look for similar grants by the actor.
+
+### False positive analysis
+
+- A legitimate rollout may initially fail while authorization is pending. Verify that the new grant was approved
+  before use and limited to the intended workload and alias.
+
+### Response and remediation
+
+- Remove unauthorized model access and rotate the key if compromise is suspected. Preserve the entitlement audit and
+  scope activity that occurred through the newly available model.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/audit_logs",
+    "https://docs.litellm.ai/docs/proxy/access_management/llm",
+]
+risk_score = 47
+rule_id = "5d2735c2-d8e2-484b-9eb3-500fca2d643f"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` and `lite_llm.spend_tracking`
+in the same namespace for each gateway. Audit collection requires LiteLLM Enterprise with audit logging enabled.
+
+For API inputs, set the polling interval to one minute as a starting point and verify collection lag during peak
+traffic. The default is 24 hours. For exported logs, confirm that delivery and ingestion fit the 20-minute event
+window.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Tactic: Privilege Escalation",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.audit-*, logs-lite_llm.spend_tracking-*
+| WHERE @timestamp >= NOW() - 20 minutes
+    AND event.dataset IN ("lite_llm.audit", "lite_llm.spend_tracking")
+| EVAL Esql.key_id = COALESCE(lite_llm.audit.object_id, lite_llm.spend_tracking.api_key),
+       audit_update = lite_llm.audit.table_name == "LiteLLM_VerificationToken" AND event.action == "updated"
+         AND lite_llm.audit.before_value.models IS NOT NULL AND lite_llm.audit.updated_values.models IS NOT NULL
+         AND (NOT MV_CONTAINS(lite_llm.audit.before_value.models, lite_llm.audit.updated_values.models)
+           OR NOT MV_CONTAINS(lite_llm.audit.updated_values.models, lite_llm.audit.before_value.models)),
+       denied = event.dataset == "lite_llm.spend_tracking" AND event.outcome == "failure"
+         AND error.type IN ("ModelAccessDeniedHTTPException", "ModelAccessDeniedProxyException"),
+       success = event.dataset == "lite_llm.spend_tracking" AND event.outcome == "success"
+| WHERE Esql.key_id RLIKE "[0-9a-f]{64}" AND (audit_update OR denied OR success)
+| EVAL Esql.model = CASE(audit_update,
+         MV_DEDUPE(MV_APPEND(lite_llm.audit.before_value.models, lite_llm.audit.updated_values.models)),
+         lite_llm.spend_tracking.model_group)
+| MV_EXPAND Esql.model
+| WHERE Esql.model IS NOT NULL AND Esql.model != "" AND Esql.model != "all-proxy-models"
+| EVAL granted = audit_update AND NOT MV_CONTAINS(lite_llm.audit.before_value.models, "all-proxy-models")
+         AND NOT MV_CONTAINS(lite_llm.audit.before_value.models, Esql.model)
+         AND MV_CONTAINS(lite_llm.audit.updated_values.models, Esql.model),
+       revoked = audit_update AND MV_CONTAINS(lite_llm.audit.before_value.models, Esql.model)
+         AND NOT MV_CONTAINS(lite_llm.audit.updated_values.models, Esql.model)
+         AND NOT MV_CONTAINS(lite_llm.audit.updated_values.models, "all-proxy-models")
+| WHERE granted OR revoked OR denied OR success
+| INLINE STATS Esql.grant_time = MAX(@timestamp) WHERE granted,
+               last_revocation = MAX(@timestamp) WHERE revoked
+  BY data_stream.namespace, Esql.key_id, Esql.model
+| WHERE Esql.grant_time IS NOT NULL AND (last_revocation IS NULL OR last_revocation < Esql.grant_time)
+| STATS Esql.denied_requests = COUNT_DISTINCT(event.id) WHERE denied AND @timestamp < Esql.grant_time,
+        Esql.first_success = MIN(@timestamp) WHERE success AND @timestamp > Esql.grant_time,
+        Esql.key_alias = VALUES(lite_llm.spend_tracking.metadata.user_api_key_alias),
+        Esql.actor = VALUES(user.email) WHERE granted AND @timestamp == Esql.grant_time,
+        Esql.grant_event_id = VALUES(event.id) WHERE granted AND @timestamp == Esql.grant_time
+  BY data_stream.namespace, Esql.key_id, Esql.model, Esql.grant_time
+| WHERE Esql.denied_requests >= 3 AND Esql.first_success IS NOT NULL
+| KEEP data_stream.namespace, Esql.key_id, Esql.key_alias, Esql.model, Esql.denied_requests,
+       Esql.grant_time, Esql.actor, Esql.grant_event_id, Esql.first_success
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0012"
+name = "Privilege Escalation"
+reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
+
+[rule.alert_suppression]
+group_by = ["data_stream.namespace", "Esql.key_id", "Esql.model"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = ["Esql.key_alias", "Esql.model", "Esql.actor", "Esql.grant_event_id", "Esql.first_success"]
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1

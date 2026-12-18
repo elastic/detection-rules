@@ -1,0 +1,126 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["lite_llm"]
+maturity = "production"
+updated_date = "2026/12/18"
+
+[rule]
+author = ["Elastic"]
+description = """
+An actor with gateway administration privileges can disrupt inference and tool access by revoking many application keys.
+This rule detects one audit actor deleting ten or more distinct keys in 15 minutes. Approved rotation and offboarding
+can cause the same activity.
+"""
+false_positives = ["Scheduled cleanup, emergency incident response, or termination of a shared environment."]
+from = "now-20m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Bulk Virtual Key Deletion by One Actor"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Bulk Virtual Key Deletion by One Actor
+
+This is a potential service-disruption signal. Ten distinct keys in 15 minutes is a starting threshold intended to
+separate bulk activity from isolated cleanup. Check recent spend for the deleted keys to establish whether they were
+active and whether service was disrupted.
+
+### Possible investigation steps
+
+- Use `user.email`, `data_stream.namespace`, and the first and last event times to retrieve the underlying deletion
+  audits. Collect the affected key IDs and map them to applications and teams.
+- Verify the actor and change record. Compare the deleted key inventory with the expected scope of offboarding or
+  emergency credential rotation.
+- Review spend and service health around the change. Identify prior use, subsequent authentication failures, and other
+  destructive actions by the same actor.
+
+### False positive analysis
+
+- Bulk rotation, cleanup of expired keys, and tenant offboarding can meet the threshold. Verify the approved list of
+  keys and evidence of successful replacement.
+
+### Response and remediation
+
+- Stop unauthorized administrative activity and preserve the audit history. Issue replacement keys only for verified
+  workloads and confirm that their intended access is restored.
+- Review related role and key changes to determine whether the deletion was part of a broader compromise.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/audit_logs",
+]
+risk_score = 47
+rule_id = "a261464d-9c25-4f83-a21d-bba3ebb4ba63"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
+gateway with audit logging enabled.
+
+For API inputs, set the polling interval to one minute as a starting point and verify collection lag during peak
+traffic. The default is 24 hours. For exported logs, confirm that delivery and ingestion fit the 15-minute event
+window.
+
+Use a separate Elastic namespace per gateway to keep identities and activity from different gateways separate.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Tactic: Impact",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.audit-*
+| WHERE @timestamp >= NOW() - 15 minutes
+    AND event.action == "deleted"
+    AND lite_llm.audit.table_name == "LiteLLM_VerificationToken"
+    AND user.email IS NOT NULL AND user.email != ""
+    AND lite_llm.audit.object_id IS NOT NULL
+| STATS Esql.keys_deleted = COUNT_DISTINCT(lite_llm.audit.object_id),
+        Esql.first_seen = MIN(@timestamp),
+        Esql.last_seen = MAX(@timestamp)
+  BY data_stream.namespace, user.email
+| WHERE Esql.keys_deleted >= 10
+| KEEP data_stream.namespace, user.email, Esql.keys_deleted, Esql.first_seen, Esql.last_seen
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1531"
+name = "Account Access Removal"
+reference = "https://attack.mitre.org/techniques/T1531/"
+
+
+[rule.threat.tactic]
+id = "TA0040"
+name = "Impact"
+reference = "https://attack.mitre.org/tactics/TA0040/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0011"
+name = "Impact"
+reference = "https://atlas.mitre.org/tactics/AML.TA0011/"
+
+[rule.alert_suppression]
+group_by = ["data_stream.namespace", "user.email"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = ["user.email", "Esql.keys_deleted", "Esql.first_seen", "Esql.last_seen"]
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1

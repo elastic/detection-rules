@@ -1,0 +1,118 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["lite_llm"]
+maturity = "production"
+updated_date = "2026/12/18"
+
+[rule]
+author = ["Elastic"]
+description = """
+A compromised administrator can grant a virtual key access to audit or spend records and use that access to identify
+users, workloads, model usage, and recent security changes. This rule detects a newly granted log route. The key must
+also pass the endpoint’s role checks before it can read records.
+"""
+false_positives = ["New or rotated credentials for authorized security monitoring or billing systems."]
+from = "now-9m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Virtual Key Granted a Sensitive Log Route"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Virtual Key Granted a Sensitive Log Route
+
+An explicit `/audit` or `/spend/logs/v2` grant is a collection precursor. Audit records can reveal who changed keys
+and gateway controls. Spend records reveal usage and workload attribution. Confirm the key owner’s effective role and
+look for successful reads in gateway access logs. A missing prior route list can also reflect an omitted audit value.
+
+### Possible investigation steps
+
+- Use `event.id` to retrieve the original audit event within the alert namespace. Compare the old and new route lists
+  and identify the virtual key using `lite_llm.audit.object_id`.
+- Verify the actor in `user.email`, the owner of the virtual key, and the approval for the route. Check whether the
+  owner has a role that can actually read the granted logs.
+- Search gateway access logs for calls to the newly granted route by that key after the change. Review HTTP status,
+  volume, caller IP, and time range to assess what data could have been returned.
+
+### False positive analysis
+
+- Approved logging and billing collectors may receive these routes during onboarding or rotation. Verify the collector
+  role, destination, and secret inventory against the change record.
+
+### Response and remediation
+
+- Preserve the permission change and relevant access records. Remove an unauthorized route grant and revoke or rotate
+  the affected key if it was used unexpectedly.
+- Scope any successful reads by record type and time range. Follow the data exposure process if the records included
+  sensitive request or identity data.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/audit_logs",
+]
+risk_score = 47
+rule_id = "88606e92-0124-4bdf-9915-96065a84989c"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
+gateway with audit logging enabled.
+
+For timely alerts, reduce the API polling interval from the default of 24 hours. The rule looks back from ingestion
+time.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Tactic: Collection",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.audit-* METADATA _id, _version, _index
+| WHERE event.action IN ("created", "updated")
+    AND lite_llm.audit.table_name == "LiteLLM_VerificationToken"
+| WHERE (MATCH(lite_llm.audit.updated_values.allowed_routes, "/audit")
+    AND NOT MATCH(lite_llm.audit.before_value.allowed_routes, "/audit"))
+    OR (MATCH(lite_llm.audit.updated_values.allowed_routes, "/spend/logs/v2")
+    AND NOT MATCH(lite_llm.audit.before_value.allowed_routes, "/spend/logs/v2"))
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action,
+       user.email, lite_llm.audit.object_id, lite_llm.audit.before_value.allowed_routes, lite_llm.audit.updated_values.allowed_routes
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1213"
+name = "Data from Information Repositories"
+reference = "https://attack.mitre.org/techniques/T1213/"
+
+
+[rule.threat.tactic]
+id = "TA0009"
+name = "Collection"
+reference = "https://attack.mitre.org/tactics/TA0009/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0009"
+name = "Collection"
+reference = "https://atlas.mitre.org/tactics/AML.TA0009/"
+
+[rule.investigation_fields]
+field_names = [
+    "user.email",
+    "lite_llm.audit.object_id",
+    "lite_llm.audit.before_value.allowed_routes",
+    "lite_llm.audit.updated_values.allowed_routes",
+]
