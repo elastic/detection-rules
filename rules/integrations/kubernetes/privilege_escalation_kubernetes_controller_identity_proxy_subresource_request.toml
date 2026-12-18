@@ -2,15 +2,15 @@
 creation_date = "2026/12/15"
 integration = ["kubernetes"]
 maturity = "production"
-updated_date = "2026/12/16"
+updated_date = "2026/12/18"
 
 [rule]
 author = ["Elastic"]
 description = """
-Detects allowed requests to the pods, services, or nodes proxy subresource made by the generic-garbage-collector
-service account or the kube-controller-manager identity. These identities do not normally proxy requests through the
-API server to workloads or kubelets. Unexpected proxy use may indicate credential misuse or an attempt to exploit
-CVE-2026-126533.
+Detects requests to the pods, services, or nodes proxy subresource, whether allowed or denied, made by the
+generic-garbage-collector service account or the kube-controller-manager identity. These identities do not normally
+proxy requests through the API server to workloads or kubelets. Unexpected proxy use may indicate credential misuse or
+an attempt to exploit CVE-2026-126533.
 """
 language = "esql"
 license = "Elastic License v2"
@@ -21,13 +21,16 @@ note = """## Triage and analysis
 
 The `proxy` subresource of pods, services, and nodes forwards a request from the API server to a workload or kubelet.
 CVE-2026-126533 can cause the garbage collector to make an unexpected proxy request and expose its credential.
-The rule matches requests that passed authorization, even if the proxy request itself failed.
+The rule matches both allowed and denied requests. An allowed request is the exploitation path, because the garbage
+collector's role grants get on all resources, including `pods/proxy`. A denied request means the identity was used for
+something its role does not permit, which indicates an attempt with a stolen credential.
 
 ### Possible investigation steps
 
 - Use `Esql.cluster_scope` to identify the cluster.
 - Review `kubernetes.audit.requestURI` and `kubernetes.audit.objectRef.namespace` / `kubernetes.audit.objectRef.name`
   to identify the targeted pod, service, or node.
+- Check `kubernetes.audit.annotations.authorization_k8s_io/decision` to see whether the request was allowed or denied.
 - Identify who created the targeted object and review their recent Kubernetes activity.
 - Check `kubernetes.audit.responseStatus.code`. A redirect response warrants checking control plane egress and
   subsequent requests for evidence of credential exposure. Use `kubernetes.audit.auditID` to find other audit stages
@@ -85,7 +88,6 @@ query = '''
 FROM logs-kubernetes.audit_logs-* METADATA _id, _index, _version
 | WHERE data_stream.dataset == "kubernetes.audit_logs"
     AND kubernetes.audit.stage == "ResponseStarted"
-    AND `kubernetes.audit.annotations.authorization_k8s_io/decision` == "allow"
     AND kubernetes.audit.user.username IN (
       "system:serviceaccount:kube-system:generic-garbage-collector",
       "system:kube-controller-manager"
@@ -166,6 +168,7 @@ field_names = [
     "kubernetes.audit.objectRef.name",
     "kubernetes.audit.requestURI",
     "kubernetes.audit.responseStatus.code",
+    "kubernetes.audit.annotations.authorization_k8s_io/decision",
 ]
 
 [rule.alert_suppression]
