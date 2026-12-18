@@ -2,7 +2,7 @@
 creation_date = "2020/11/18"
 integration = ["endpoint", "windows", "m365_defender", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/17"
 
 [rule]
 author = ["Elastic"]
@@ -104,6 +104,21 @@ registry where host.os.type == "windows" and event.type == "change" and
       "\"C:\\Program Files (x86)\\VERITAS\\VxPBX\\bin\\pbx_exchange.exe\"",
       "\"C:\\ProgramData\\McAfee\\Agent\\Current\\*") and
   not (process.name : "procexp??.exe" and registry.data.strings : "?:\\*\\procexp*.sys") and
+  /* Microsoft Defender for Endpoint sensor updates (KB5005292). */
+  not (
+      registry.path like (
+          "HKLM\\SYSTEM\\ControlSet*\\Services\\Sense\\ImagePath",
+          "\\REGISTRY\\MACHINE\\SYSTEM\\ControlSet*\\Services\\Sense\\ImagePath",
+          "MACHINE\\SYSTEM\\ControlSet*\\Services\\Sense\\ImagePath"
+      ) and
+      ?process.code_signature.trusted != null and ?process.code_signature.trusted == true and
+      ?process.code_signature.subject_name != null and ?process.code_signature.subject_name == "Microsoft Windows Publisher" and
+      process.executable regex """[A-Za-z]:\\ProgramData\\Microsoft\\Microsoft Defender\\Defender Update\\Platform\\10(\.[0-9]+){3}-[0-9]+\\DefenderUpdateService\.exe""" and
+      registry.data.strings regex (
+          """[A-Za-z]:\\ProgramData\\Microsoft\\Windows Defender Advanced Threat Protection\\Platform\\Versions\\10(\.[0-9]+){3}-[0-9]+\\MsSense\.exe""",
+          """["][A-Za-z]:\\ProgramData\\Microsoft\\Windows Defender Advanced Threat Protection\\Platform\\Versions\\10(\.[0-9]+){3}-[0-9]+\\MsSense\.exe["]"""
+      )
+  ) and
   not process.executable : (
       "?:\\Program Files\\*.exe",
       "?:\\Program Files (x86)\\*.exe",
