@@ -156,7 +156,9 @@ from .alerts-security.*
     Esql.rule_severity_values = values(kibana.alert.severity)
   by source.ip = Esql.source_ip, Esql.other_rule_name = kibana.alert.rule.name
 
-// the lookback is 48 hours, so only report an address and rule with a new alert since the last run
+// the lookback is 48 hours, so only report an address and rule with a new alert since the last run.
+// On an alert, @timestamp is when the alert was written. event.ingested is copied from the source event,
+// so it is older and is missing on many alerts, and is not used here
 | where Esql.other_last_seen >= now() - 70 minutes
 | keep source.ip, Esql.*
 '''
