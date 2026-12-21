@@ -1,0 +1,125 @@
+[metadata]
+creation_date = "2026/12/04"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/11"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies file activity or command-line writes involving persistent Linux UFW configuration files. Adversaries may
+modify these files to weaken firewall protections or permit unauthorized network access.
+"""
+from = "now-9m"
+index = ["logs-endpoint.events.file-*", "logs-endpoint.events.process-*"]
+language = "eql"
+license = "Elastic License v2"
+name = "Linux UFW Configuration File Modification"
+note = """## Triage and analysis
+
+### Investigating Linux UFW Configuration File Modification
+
+UFW configuration files control firewall defaults, persistent rules, and kernel networking settings. Unauthorized
+changes can weaken host protections or permit unwanted network access. The rule uses both file telemetry and process
+commands because successful writes do not always produce a corresponding file event.
+
+### Possible investigation steps
+
+- Review the affected `file.path` or `process.command_line` and identify the setting or rule that changed.
+- Inspect the responsible process, parent process, user, and any preceding privilege escalation.
+- Compare the current UFW configuration with an approved baseline and review package-management activity.
+- Look for subsequent inbound connections, new listeners, or security-control tampering.
+
+### False positive analysis
+
+- Administrators and configuration-management systems may update UFW files during approved firewall changes.
+- Package installation may replace these files. The rule excludes direct writes by dpkg but retains other writers for
+  investigation.
+- Scope any additional exclusions to a verified process and parent or to a specific managed file.
+
+### Response and remediation
+
+- Restore the approved UFW configuration and reload the firewall.
+- Isolate the host if the change enabled unauthorized access or accompanied other malicious activity.
+- Investigate the initiating account and process tree and search for the same modification across the environment.
+"""
+references = [
+    "https://manpages.ubuntu.com/manpages/latest/en/man8/ufw-framework.8.html",
+]
+risk_score = 21
+rule_id = "68f405c2-7bf3-4e48-9c8d-e8a011f6895e"
+severity = "low"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Tactic: Defense Evasion",
+    "Data Source: Elastic Defend",
+    "Resources: Investigation Guide",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+any where host.os.type == "linux" and
+(
+  (
+    event.category == "file" and event.type in ("change", "creation") and
+    file.path in (
+      "/etc/default/ufw", "/etc/ufw/ufw.conf", "/etc/ufw/sysctl.conf",
+      "/etc/ufw/user.rules", "/etc/ufw/user6.rules"
+    ) and
+    not ?process.executable in ("/usr/bin/dpkg", "/usr/bin/apt", "/usr/bin/apt-get")
+  ) or
+  (
+    event.category == "process" and event.type == "start" and event.action == "exec" and
+    (
+      (
+        process.name in ("bash", "dash", "ash", "sh", "tcsh", "csh", "zsh", "ksh", "fish", "mksh") and
+        process.args == "-c" and
+        process.command_line like (
+          "* > /etc/default/ufw*", "*>/etc/default/ufw*",
+          "* > /etc/ufw/ufw.conf*", "*>/etc/ufw/ufw.conf*",
+          "* > /etc/ufw/sysctl.conf*", "*>/etc/ufw/sysctl.conf*",
+          "* > /etc/ufw/user.rules*", "*>/etc/ufw/user.rules*",
+          "* > /etc/ufw/user6.rules*", "*>/etc/ufw/user6.rules*"
+        )
+      ) or
+      (
+        process.name == "sed" and process.args == "-i" and
+        process.args in (
+          "/etc/default/ufw", "/etc/ufw/ufw.conf", "/etc/ufw/sysctl.conf",
+          "/etc/ufw/user.rules", "/etc/ufw/user6.rules"
+        )
+      ) or
+      (
+        process.name == "tee" and
+        process.args in (
+          "/etc/default/ufw", "/etc/ufw/ufw.conf", "/etc/ufw/sysctl.conf",
+          "/etc/ufw/user.rules", "/etc/ufw/user6.rules"
+        )
+      )
+    )
+  )
+)
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+  [rule.threat.tactic]
+  name = "Defense Evasion"
+  id = "TA0005"
+  reference = "https://attack.mitre.org/tactics/TA0005/"
+
+  [[rule.threat.technique]]
+  name = "Impair Defenses"
+  id = "T1562"
+  reference = "https://attack.mitre.org/techniques/T1562/"
+
+    [[rule.threat.technique.subtechnique]]
+    name = "Disable or Modify System Firewall"
+    id = "T1562.004"
+    reference = "https://attack.mitre.org/techniques/T1562/004/"

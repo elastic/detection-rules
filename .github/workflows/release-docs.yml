@@ -16,6 +16,11 @@ on:
       post_version:
         description: 'Post version'
         required: true
+      ignore_parse_errors:
+        description: 'Skip rules in the previous version whose query no longer parses (instead of failing)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -66,12 +71,17 @@ jobs:
           REGISTRY_VERSION: ${{ github.event.inputs.post_version }}
           PRE_VERSION: ${{ github.event.inputs.pre_version }}
           POST_VERSION: ${{ github.event.inputs.post_version }}
+          IGNORE_PARSE_ERRORS: ${{ github.event.inputs.ignore_parse_errors }}
         run: |
           cd detection-rules
+          EXTRA_ARGS=""
+          if [ "$IGNORE_PARSE_ERRORS" = "true" ]; then
+            EXTRA_ARGS="--ignore-parse-errors"
+          fi
           python -m detection_rules dev build-integration-docs $REGISTRY_VERSION \
             --pre $PRE_VERSION --post $POST_VERSION \
             -d ../security-docs \
-            --update-message "$UPDATE_MESSAGE" --force
+            --update-message "$UPDATE_MESSAGE" --force $EXTRA_ARGS
 
       - name: Set github config
         run: |
