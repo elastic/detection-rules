@@ -2,14 +2,14 @@
 creation_date = "2026/02/02"
 integration = ["kubernetes"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/22"
 
 [rule]
 author = ["Elastic"]
 description = """
-This rule detects attempts to create, update, or patch pods by an anonymous user. An anonymous user is a user that
-is not authenticated or authorized to access the Kubernetes API server. Creating, updating, or patching pods is a common
-activity for attackers to gain access to the cluster and execute commands.
+This rule detects an anonymous user that is allowed to create, update, or patch pods. An anonymous user is a user that
+is not authenticated to the Kubernetes API server. An allowed request means RBAC grants pod write access to anonymous
+users, so anyone who can reach the API server can run containers in the cluster and execute commands.
 """
 index = ["logs-kubernetes.audit_logs-*"]
 language = "eql"
@@ -34,13 +34,15 @@ tags = [
 timestamp_override = "event.ingested"
 type = "eql"
 query = '''
-any where data_stream.dataset == "kubernetes.audit_logs" and (
+any where data_stream.dataset == "kubernetes.audit_logs" and
+  (
     kubernetes.audit.user.username in ("system:anonymous", "system:unauthenticated") or
     kubernetes.audit.user.username == null or
     kubernetes.audit.user.username == ""
-  ) and kubernetes.audit.level in ("RequestResponse", "ResponseComplete", "Request") and kubernetes.audit.verb in ("create", "update", "patch") and
-kubernetes.audit.objectRef.resource == "pods"
-
+  ) and
+  kubernetes.audit.verb in ("create", "update", "patch") and
+  kubernetes.audit.objectRef.resource == "pods" and
+  `kubernetes.audit.annotations.authorization_k8s_io/decision` == "allow"
 '''
 
 [[rule.threat]]
