@@ -2,14 +2,15 @@
 creation_date = "2021/07/22"
 integration = ["endpoint", "windows", "m365_defender", "sentinel_one_cloud_funnel", "crowdstrike"]
 maturity = "production"
-updated_date = "2026/11/15"
+updated_date = "2026/12/22"
 
 [rule]
 author = ["Austin Songer"]
 description = """
-Identifies when a user enables DNS-over-HTTPS. This can be used to hide internet activity or the process of exfiltrating
-data. With this enabled, an organization will lose visibility into data such as query type, response, and originating
-IP, which are used to determine bad actors.
+Identifies registry changes that enable DNS-over-HTTPS (DoH) through browser policies (Chrome, Edge, Brave, Firefox),
+point a browser at a custom DoH resolver, or enable DoH in the Windows DNS client. This can be used to hide internet
+activity or the process of exfiltrating data. With this enabled, an organization will lose visibility into data such as
+query type, response, and originating IP, which are used to determine bad actors.
 """
 from = "now-9m"
 index = [
@@ -31,11 +32,11 @@ note = """## Triage and analysis
 
 ### Investigating DNS-over-HTTPS Enabled via Registry
 
-DNS-over-HTTPS (DoH) encrypts DNS queries to enhance privacy and security, preventing eavesdropping and manipulation. However, adversaries can exploit DoH to conceal malicious activities, such as data exfiltration, by bypassing traditional DNS monitoring. The detection rule identifies registry changes enabling DoH in browsers like Edge, Chrome, and Firefox, signaling potential misuse for defense evasion.
+DNS-over-HTTPS (DoH) encrypts DNS queries to enhance privacy and security, preventing eavesdropping and manipulation. However, adversaries can exploit DoH to conceal malicious activities, such as data exfiltration, by bypassing traditional DNS monitoring. The detection rule identifies registry changes enabling DoH through browser policies (Chrome, Edge, Brave, Firefox), configuring a custom DoH resolver for a browser, or enabling DoH in the Windows DNS client, signaling potential misuse for defense evasion.
 
 ### Possible investigation steps
 
-- Review the registry path and data values from the alert to determine which browser and setting were modified. Check if the change aligns with known user activity or policy.
+- Review the registry path and data values from the alert to determine which browser or Windows DNS client setting was modified. For `ProviderURL` and `DnsOverHttpsTemplates` changes, check whether the configured resolver URL belongs to a known public or corporate DoH provider. Check if the change aligns with known user activity or policy.
 - Investigate the user account associated with the registry change to assess if the activity is expected or if the account has a history of suspicious behavior.
 - Examine recent network traffic from the host to identify any unusual or unauthorized DNS queries that could indicate data exfiltration or other malicious activities.
 - Check for any other recent registry changes or system modifications on the host that might suggest further attempts at defense evasion or persistence.
@@ -51,15 +52,18 @@ DNS-over-HTTPS (DoH) encrypts DNS queries to enhance privacy and security, preve
 ### Response and remediation
 
 - Immediately isolate the affected system from the network to prevent potential data exfiltration or further malicious activity.
-- Review and revert any unauthorized registry changes related to DNS-over-HTTPS settings in Edge, Chrome, and Firefox to restore standard DNS monitoring capabilities.
+- Review and revert any unauthorized registry changes related to DNS-over-HTTPS settings in browsers and the Windows DNS client to restore standard DNS monitoring capabilities.
 - Conduct a thorough scan of the affected system using updated antivirus and endpoint detection tools to identify and remove any malicious software or scripts.
 - Analyze network traffic logs to identify any unusual or unauthorized DNS queries or data transfers that may have occurred during the period of DoH activation.
 - Escalate the incident to the security operations center (SOC) or incident response team for further investigation and to determine if additional systems are affected.
 - Implement enhanced monitoring for registry changes related to DNS settings across the organization to detect similar threats in the future.
 - Review and update security policies to ensure that DNS-over-HTTPS is only enabled through approved channels and for legitimate purposes, reducing the risk of misuse."""
 references = [
-    "https://www.tenforums.com/tutorials/151318-how-enable-disable-dns-over-https-doh-microsoft-edge.html",
     "https://chromeenterprise.google/policies/?policy=DnsOverHttpsMode",
+    "https://chromeenterprise.google/policies/?policy=DnsOverHttpsTemplates",
+    "https://learn.microsoft.com/en-us/deployedge/microsoft-edge-browser-policies/dnsoverhttpsmode",
+    "https://firefox-admin-docs.mozilla.org/reference/policies/dnsoverhttps/",
+    "https://learn.microsoft.com/en-us/windows-server/networking/dns/doh-client-support",
 ]
 risk_score = 21
 rule_id = "a22a09c2-2162-4df0-a356-9aacbeb56a04"
@@ -86,12 +90,34 @@ type = "eql"
 
 query = '''
 registry where host.os.type == "windows" and event.type == "change" and
-  (registry.path : "*\\SOFTWARE\\Policies\\Microsoft\\Edge\\BuiltInDnsClientEnabled" and
-  registry.data.strings : ("1", "0x00000001")) or
-  (registry.path : "*\\SOFTWARE\\Google\\Chrome\\DnsOverHttpsMode" and
-  registry.data.strings : "secure") or
+(
+  /* Chromium-based browsers: DoH forced on, no insecure fallback */
+  (registry.path : (
+     "*\\SOFTWARE\\Policies\\Google\\Chrome\\DnsOverHttpsMode",
+     "*\\SOFTWARE\\Policies\\Microsoft\\Edge\\DnsOverHttpsMode",
+     "*\\SOFTWARE\\Policies\\BraveSoftware\\Brave\\DnsOverHttpsMode"
+   ) and
+   registry.data.strings : "secure") or
+
+  /* Firefox */
   (registry.path : "*\\SOFTWARE\\Policies\\Mozilla\\Firefox\\DNSOverHTTPS\\Enabled" and
-  registry.data.strings : ("1", "0x00000001"))
+   registry.data.strings : ("1", "0x00000001")) or
+
+  /* Custom DoH resolver configured through browser policy */
+  (registry.path : (
+     "*\\SOFTWARE\\Policies\\Mozilla\\Firefox\\DNSOverHTTPS\\ProviderURL",
+     "*\\SOFTWARE\\Policies\\Google\\Chrome\\DnsOverHttpsTemplates",
+     "*\\SOFTWARE\\Policies\\Microsoft\\Edge\\DnsOverHttpsTemplates",
+     "*\\SOFTWARE\\Policies\\BraveSoftware\\Brave\\DnsOverHttpsTemplates"
+   ) and
+   registry.data.strings : "https://*") or
+
+  /* Windows DNS client: allow (2) or require (3) DoH */
+  (registry.path : "*\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\DNSClient\\DoHPolicy" and
+   registry.data.strings : ("2", "3", "0x00000002", "0x00000003")) or
+  (registry.path : "*\\SYSTEM\\*ControlSet*\\Services\\Dnscache\\Parameters\\EnableAutoDoh" and
+   registry.data.strings : ("2", "0x00000002"))
+)
 '''
 
 setup = """## Setup
