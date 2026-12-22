@@ -38,6 +38,7 @@ from .cli_utils import multi_collection, single_collection
 from .config import (
     DEFAULT_THREAT_MAPPING_FRAMEWORK,
     DEFAULT_THREAT_MAPPING_VERSION,
+    PROMOTED_THREAT_MAPPING_VERSION,
     parse_rules_config,
 )
 from .docs import REPO_DOCS_DIR, IntegrationSecurityDocs, IntegrationSecurityDocsMDX
@@ -217,14 +218,20 @@ def get_release_diff(
     pre: str,
     post: str,
     remote: str = "origin",
+    ignore_parse_errors: bool = False,
 ) -> tuple[dict[str, TOMLRule], dict[str, TOMLRule], dict[str, DeprecatedRule]]:
-    """Build documents from two git tags for an integration package."""
+    """Get the updated, new and deprecated rules between two git tags for an integration package."""
     pre_rules = RuleCollection()
-    pre_rules.load_git_tag(f"integration-v{pre}", remote, skip_query_validation=True)
+    pre_rules.load_git_tag(
+        f"integration-v{pre}", remote, skip_query_validation=True, ignore_parse_errors=ignore_parse_errors
+    )
 
-    if pre_rules.errors:
-        click.echo(f"error loading {len(pre_rules.errors)} rule(s) from: {pre}, skipping:")
-        click.echo(" - " + "\n - ".join([str(p) for p in pre_rules.errors]))
+    # rules skipped for query parse errors are reported below, once their outcome in the diff is known
+    unparsed_paths = set(pre_rules.unparsed_rule_ids.values())
+    pre_errors = [p for p in pre_rules.errors if p not in unparsed_paths]
+    if pre_errors:
+        click.echo(f"error loading {len(pre_errors)} rule(s) from: {pre}, skipping:")
+        click.echo(" - " + "\n - ".join([str(p) for p in pre_errors]))
 
     post_rules = RuleCollection()
     post_rules.load_git_tag(f"integration-v{post}", remote, skip_query_validation=True)
@@ -233,7 +240,20 @@ def get_release_diff(
         click.echo(f"error loading {len(post_rules.errors)} rule(s) from: {post}, skipping:")
         click.echo(" - " + "\n - ".join([str(p) for p in post_rules.errors]))
 
-    return pre_rules.compare_collections(post_rules)
+    updated, new, deprecated = pre_rules.compare_collections(post_rules)
+
+    if pre_rules.unparsed_rule_ids:
+        click.echo(f"{len(pre_rules.unparsed_rule_ids)} production rule(s) in {pre} skipped for query parse errors:")
+        for rule_id, path in pre_rules.unparsed_rule_ids.items():
+            if rule_id in updated:
+                outcome = f"present in {post}, treated as updated"
+            elif rule_id in deprecated:
+                outcome = f"deprecated in {post}, treated as deprecated"
+            else:
+                outcome = f"not in the {post} diff, omitted"
+            click.echo(f" - {path} ({rule_id}): {outcome}")
+
+    return updated, new, deprecated
 
 
 @dev_group.command("build-integration-docs")
@@ -244,6 +264,11 @@ def get_release_diff(
 @click.option("--force", "-f", is_flag=True, help="Bypass the confirmation prompt")
 @click.option("--remote", "-r", default="origin", help='Override the remote from "origin"')
 @click.option("--update-message", default="Rule Updates.", type=str, help="Update message for new package")
+@click.option(
+    "--ignore-parse-errors",
+    is_flag=True,
+    help="Skip rules in the --pre tag whose query fails to parse instead of aborting the build",
+)
 @click.pass_context
 def build_integration_docs(  # noqa: PLR0913, PLR0917
     ctx: click.Context,
@@ -254,6 +279,7 @@ def build_integration_docs(  # noqa: PLR0913, PLR0917
     force: bool,
     update_message: str,
     remote: str = "origin",
+    ignore_parse_errors: bool = False,
 ) -> IntegrationSecurityDocs:
     """Build documents from two git tags for an integration package."""
     if not force and not click.confirm(
@@ -270,7 +296,7 @@ def build_integration_docs(  # noqa: PLR0913, PLR0917
     if not Version.parse(post):
         raise ValueError(f"post: {post} is not a valid semver")
 
-    rules_changes = get_release_diff(pre, post, remote)
+    rules_changes = get_release_diff(pre, post, remote, ignore_parse_errors=ignore_parse_errors)
     docs = IntegrationSecurityDocs(
         registry_version,
         directory,
@@ -1887,7 +1913,12 @@ def _get_source_threat(rule: TOMLRule, framework: str, source_version: str) -> l
 
 
 @attack_group.command("convert-threat-mappings")
-@click.option("--target-version", "-t", required=True, help="Target framework version to generate (e.g. 19)")
+@click.option(
+    "--target-version",
+    "-t",
+    required=True,
+    help=f"Target framework version to generate (e.g. {PROMOTED_THREAT_MAPPING_VERSION})",
+)
 @click.option(
     "--source-version",
     "-s",
@@ -2024,7 +2055,9 @@ def convert_threat_mappings(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917
 
 
 @attack_group.command("scaffold-version-map")
-@click.option("--target-version", "-t", required=True, help="Target framework version (e.g. 19)")
+@click.option(
+    "--target-version", "-t", required=True, help=f"Target framework version (e.g. {PROMOTED_THREAT_MAPPING_VERSION})"
+)
 @click.option(
     "--source-version",
     "-s",

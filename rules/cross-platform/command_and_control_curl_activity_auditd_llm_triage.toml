@@ -4,7 +4,7 @@ integration = ["auditd_manager"]
 maturity = "production"
 min_stack_comments = "ES|QL COMPLETION and INLINE STATS require Elastic Stack 9.3.0 or later."
 min_stack_version = "9.4.0"
-updated_date = "2026/11/03"
+updated_date = "2026/12/11"
 
 [rule]
 author = ["Elastic"]
@@ -190,12 +190,11 @@ FROM logs-auditd_manager.auditd-*, auditbeat-* METADATA _id, _version, _index
 // Map model output to ECS fields while retaining the complete triage context.
 | EVAL message = Esql.summary,
        event.reason = Esql.summary,
-       event.outcome = TO_LOWER(Esql.verdict),
        event.category = "intrusion_detection",
        event.action = "curl_llm_triage",
        host.name = MV_MIN(Esql.host_name_values),
        user.name = MV_FIRST(Esql.user_name_values)
-| KEEP host.name, user.name, message, event.reason, event.outcome, event.category, event.action, Esql.*
+| KEEP host.name, user.name, message, event.reason, event.category, event.action, Esql.*
 '''
 
 
