@@ -2,7 +2,7 @@
 creation_date = "2026/01/30"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/11"
 
 [rule]
 author = ["Elastic"]
@@ -23,6 +23,25 @@ references = [
 ]
 risk_score = 73
 rule_id = "fb8790fc-d485-45e2-8d6e-2fb813f4af95"
+setup = """## Setup
+
+This rule requires data coming in from Elastic Defend.
+
+Elastic Defend does not collect environment variables by default. This rule relies on the `process.env_vars` field,
+which is only populated when environment variable capture is enabled in the advanced settings of the Elastic Defend
+integration policy.
+
+#### To set up environment variable capture for an Elastic Agent policy:
+- Go to “Security → Manage → Policies”.
+- Select an “Elastic Agent policy”.
+- Click “Show advanced settings”.
+- Scroll down or search for “mac.advanced.capture_env_vars”.
+- Enter the names of environment variables you want to capture, separated by commas (up to five per policy).
+- For this rule the mac.advanced.capture_env_vars variable should be set to "DYLD_INSERT_LIBRARIES,LD_PRELOAD".
+- Click “Save”.
+After saving the integration change, the Elastic Agents running this policy will be updated and the rule will function properly.
+For more information on capturing environment variables refer to the [helper guide](https://www.elastic.co/guide/en/security/current/environment-variable-capture.html).
+"""
 severity = "high"
 tags = [
     "Domain: Endpoint",
