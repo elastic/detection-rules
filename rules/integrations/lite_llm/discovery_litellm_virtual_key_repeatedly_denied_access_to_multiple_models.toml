@@ -2,7 +2,7 @@
 creation_date = "2026/12/18"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/18"
+updated_date = "2026/12/23"
 
 [rule]
 author = ["Elastic"]
@@ -12,7 +12,7 @@ workloads. This rule flags at least five model authorization failures against at
 minutes.
 """
 false_positives = ["Misconfigured model aliases or clients retrying after a planned change to model entitlements."]
-from = "now-25m"
+from = "now-20m"
 interval = "5m"
 language = "esql"
 license = "Elastic License v2"
@@ -53,9 +53,10 @@ setup = """## Setup
 
 Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.spend_tracking`.
 
-For API inputs, set the polling interval to one minute as a starting point and verify collection lag during peak
-traffic. The default is 24 hours. For exported logs, confirm that delivery and ingestion fit the 20-minute event
-window.
+The rule schedule selects events by `event.ingested`, so events that arrive late are still evaluated. Events
+that arrive in one batch are evaluated together, so a long polling interval or a delayed export can group activity
+that happened more than 20 minutes apart. For API inputs, set the polling interval to one minute as a starting
+point. The default is 24 hours.
 
 Use a separate Elastic namespace per gateway to keep identities and activity from different gateways separate.
 """
@@ -74,8 +75,7 @@ type = "esql"
 
 query = '''
 from logs-lite_llm.spend_tracking-*
-| WHERE @timestamp >= NOW() - 20 minutes
-    AND event.outcome == "failure"
+| WHERE event.outcome == "failure"
     AND error.type IN ("ModelAccessDeniedHTTPException", "ModelAccessDeniedProxyException")
     AND event.id IS NOT NULL
     AND lite_llm.spend_tracking.model_group IS NOT NULL
@@ -121,3 +121,4 @@ field_names = ["Esql.key_alias", "Esql.denied_requests", "Esql.denied_models", "
 [rule.alert_suppression.duration]
 unit = "h"
 value = 1
+
