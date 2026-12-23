@@ -1,0 +1,164 @@
+[metadata]
+creation_date = "2026/12/21"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/21"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects Redis writing files to Linux scheduler, SSH, startup, web root, or library paths. Adversaries may redirect Redis
+snapshots to these locations to install scheduled jobs, add SSH keys, or stage code for execution.
+"""
+false_positives = [
+    "Custom Redis deployments may store data or generated files under a monitored web root or library directory.",
+]
+from = "now-2m"
+interval = "1m"
+language = "esql"
+license = "Elastic License v2"
+name = "Suspicious File Write to a Sensitive Path by Redis"
+note = """## Triage and analysis
+
+### Investigating Suspicious File Write to a Sensitive Path by Redis
+
+Start with the destination in `file.path`. A rename from `temp-*.rdb` in `file.Ext.original.path` is consistent with Redis saving a snapshot. The write alone does not prove that the file was used.
+
+### Possible investigation steps
+
+- Verify `process.executable`, `user.name` and the service configuration. Some Linux packages resolve the Redis server executable to `redis-check-rdb`. Confirm the service invocation in process events using `host.id` and `process.entity_id`.
+- Check for changes to the Redis snapshot directory or filename before the write. Review the destination's contents, ownership and permissions in a restricted view.
+- Look for subsequent use of the file, such as a scheduled task, SSH login, web request or library load. Check related cron and SSH alerts for the same write.
+
+In Discover, select the alert namespace and the ten minutes around the event. Substitute the host and process entity IDs to review the writer's file activity, including temporary snapshot creation.
+
+```esql
+FROM logs-endpoint.events.file-*
+| WHERE host.id == "HOST_ID" AND process.entity_id == "PROCESS_ENTITY_ID"
+| KEEP @timestamp, host.name, event.action, process.entity_id, process.name, file.Ext.original.path, file.path
+| SORT @timestamp ASC
+| LIMIT 100
+```
+
+### False positive analysis
+
+Compare the destination with the configured Redis data directory and approved deployment changes. Confirm that the service is expected to write this specific file before creating an exception.
+
+### Response and remediation
+
+Preserve unexpected files, isolate the host if a persistence mechanism was installed and restrict service writes to approved directories.
+"""
+references = [
+    "https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/",
+    "https://blog.qualys.com/product-tech/2020/01/17/libminer-container-based-cryptocurrency-miner-targeting-unprotected-redis-servers",
+    "https://securitylabs.datadoghq.com/articles/redisraider-weaponizing-misconfigured-redis/",
+]
+risk_score = 73
+rule_id = "253ffc1a-be99-4ca3-922c-4653ea7b586f"
+setup = """## Setup
+
+Collect Linux file events from Elastic Defend in `logs-endpoint.events.file-*`. Include rename events to capture
+the final destination of Redis snapshots."""
+severity = "high"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Platform: Linux",
+    "Data Source: Elastic Defend",
+    "Use Case: Threat Detection",
+    "Tactic: Persistence",
+    "Resources: Investigation Guide",
+    "Noise: Unknown",
+    "Performance: Unknown",
+    "Rule Type: ES|QL",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-endpoint.events.file-* METADATA _id, _index, _version
+| WHERE KQL("""event.action:(rename or modification or overwrite) or (event.action:creation and not file.name:temp-*.rdb)""")
+    AND host.os.type == "linux"
+    AND process.name IN ("redis-server", "redis-check-rdb", "redis-sentinel")
+    AND (
+        file.path IN ("/etc/crontab", "/etc/anacrontab", "/etc/cron.allow", "/etc/cron.deny")
+        OR file.path LIKE "/etc/cron.*/*"
+        OR file.path LIKE "/etc/crontabs/*"
+        OR file.path LIKE "/var/spool/cron/*"
+        OR file.path LIKE "*/.ssh/*"
+        OR file.path LIKE "/etc/ssh/*"
+        OR file.path LIKE "/etc/init.d/*"
+        OR file.path LIKE "/etc/systemd/*"
+        OR file.path LIKE "*/.config/systemd/user/*"
+        OR file.path LIKE "*/.local/share/systemd/user/*"
+        OR file.path IN ("/etc/rc.local", "/etc/profile", "/etc/bash.bashrc", "/etc/bashrc")
+        OR file.path LIKE "/etc/profile.d/*"
+        OR file.path LIKE "*/.bashrc"
+        OR file.path LIKE "*/.bash_profile"
+        OR file.path LIKE "*/.profile"
+        OR file.path LIKE "*/.zshrc"
+        OR file.path LIKE "/var/www/*"
+        OR file.path LIKE "/usr/share/nginx/html/*"
+        OR file.path LIKE "/srv/www/*"
+        OR file.path LIKE "/srv/http/*"
+        OR file.path IN ("/etc/ld.so.preload", "/etc/ld.so.conf")
+        OR file.path LIKE "/etc/ld.so.conf.d/*"
+        OR file.path LIKE "/usr/lib/*"
+        OR file.path LIKE "/usr/lib64/*"
+        OR file.path LIKE "/usr/local/lib/*"
+        OR file.path LIKE "/lib/*"
+        OR file.path LIKE "/lib64/*"
+    )
+| KEEP @timestamp, host.id, host.name, process.entity_id, process.name, process.executable,
+    user.name, event.action, file.Ext.original.path, file.path, _id, _index, _version
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1053"
+name = "Scheduled Task/Job"
+reference = "https://attack.mitre.org/techniques/T1053/"
+[[rule.threat.technique.subtechnique]]
+id = "T1053.003"
+name = "Cron"
+reference = "https://attack.mitre.org/techniques/T1053/003/"
+
+
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+[[rule.threat.technique.subtechnique]]
+id = "T1098.004"
+name = "SSH Authorized Keys"
+reference = "https://attack.mitre.org/techniques/T1098/004/"
+
+
+[[rule.threat.technique]]
+id = "T1543"
+name = "Create or Modify System Process"
+reference = "https://attack.mitre.org/techniques/T1543/"
+[[rule.threat.technique.subtechnique]]
+id = "T1543.002"
+name = "Systemd Service"
+reference = "https://attack.mitre.org/techniques/T1543/002/"
+
+
+[[rule.threat.technique]]
+id = "T1546"
+name = "Event Triggered Execution"
+reference = "https://attack.mitre.org/techniques/T1546/"
+[[rule.threat.technique.subtechnique]]
+id = "T1546.004"
+name = "Unix Shell Configuration Modification"
+reference = "https://attack.mitre.org/techniques/T1546/004/"
+
+
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
+

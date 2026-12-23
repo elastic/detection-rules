@@ -1,0 +1,127 @@
+[metadata]
+creation_date = "2026/12/21"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/21"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects Redis or Redis Sentinel directly launching a shell, interpreter, or network utility on Linux. Adversaries may
+use a compromised Redis instance to execute commands, download payloads, or establish remote access.
+"""
+false_positives = [
+    "Sentinel notification hooks, reconfiguration scripts and approved module helpers may spawn child processes.",
+]
+from = "now-2m"
+interval = "1m"
+language = "esql"
+license = "Elastic License v2"
+name = "Suspicious Child Process Execution by Redis"
+note = """## Triage and analysis
+
+### Investigating Suspicious Child Process Execution by Redis
+
+Verify the parent executable and service unit. Some Linux packages resolve the Redis service executable to `redis-check-rdb`. For that alias, the rule requires a Redis server or Sentinel invocation in the parent command line.
+
+### Possible investigation steps
+
+- Review `process.name`, `process.executable` and `process.args`. For a shell or Python interpreter, check whether `-c` supplied an inline command. For network tools, verify the destination and any downloaded files.
+- Use `process.parent.entity_id` to trace earlier writes, module loads and connections by the same instance. Check the child's subsequent activity using `process.entity_id`.
+- Treat command lines and arguments as sensitive. Redact credentials and application data before sharing evidence.
+
+In Discover, select the alert namespace and the ten minutes around the event. Substitute the host and parent entity IDs to review all executions by the same service, including children outside the rule's scope.
+
+```esql
+FROM logs-endpoint.events.process-*
+| WHERE KQL("event.type:start and event.action:exec")
+    AND host.id == "HOST_ID" AND process.parent.entity_id == "PARENT_ENTITY_ID"
+| KEEP @timestamp, host.name, process.parent.name, process.entity_id, process.name, process.executable, process.args
+| SORT @timestamp ASC
+| LIMIT 100
+```
+
+### False positive analysis
+
+Compare the exact child path and arguments with the configured Sentinel notification or reconfiguration script and the failover timeline. Verify module helpers against the deployment manifest before making a narrowly scoped exception.
+
+### Response and remediation
+
+Contain unauthorized execution, preserve the process tree and inspect the service configuration, loaded modules and credentials before restarting.
+"""
+references = [
+    "https://redis.io/docs/latest/operate/oss_and_stack/management/security/",
+    "https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/",
+    "https://www.aquasec.com/blog/redigo-redis-backdoor-malware/",
+]
+risk_score = 73
+rule_id = "e5c3654b-6fa7-4c76-b989-838c100df118"
+setup = """## Setup
+
+Collect Linux process events from Elastic Defend in `logs-endpoint.events.process-*`. Retain the parent command
+line when the service resolves to `redis-check-rdb`. Restrict alert access because child arguments may contain
+sensitive data."""
+severity = "high"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Platform: Linux",
+    "Data Source: Elastic Defend",
+    "Use Case: Threat Detection",
+    "Tactic: Execution",
+    "Resources: Investigation Guide",
+    "Noise: Unknown",
+    "Performance: Unknown",
+    "Rule Type: ES|QL",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-endpoint.events.process-* METADATA _id, _index, _version
+| WHERE KQL("""event.type:start and event.action:exec""")
+    AND host.os.type == "linux"
+    AND (
+        process.parent.name IN ("redis-server", "redis-sentinel")
+        OR process.parent.executable LIKE "*/redis-server"
+        OR process.parent.executable LIKE "*/redis-sentinel"
+        OR (
+            (process.parent.name == "redis-check-rdb" OR process.parent.executable LIKE "*/redis-check-rdb")
+            AND process.parent.command_line RLIKE "([^ ]*/)?redis-(server|sentinel)( .*)?"
+        )
+    )
+    AND (
+        process.name IN ("sh", "bash", "dash", "ash", "zsh", "ksh", "node", "nodejs",
+                         "curl", "wget", "socat", "nc", "ncat", "netcat", "nc.openbsd", "nc.traditional")
+        OR process.name RLIKE "(python|perl|ruby|php|lua)([0-9]+([.][0-9]+)*)?"
+        OR (process.name == "busybox" AND process.command_line RLIKE "([^ ]*/)?(busybox +)?(sh|ash)( .*)?")
+    )
+| KEEP @timestamp, host.id, host.name, event.type, event.action, user.name,
+    process.parent.entity_id, process.parent.name, process.parent.executable,
+    process.entity_id, process.name, process.executable, process.args, process.command_line, _id, _index, _version
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1059"
+name = "Command and Scripting Interpreter"
+reference = "https://attack.mitre.org/techniques/T1059/"
+[[rule.threat.technique.subtechnique]]
+id = "T1059.004"
+name = "Unix Shell"
+reference = "https://attack.mitre.org/techniques/T1059/004/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1059.006"
+name = "Python"
+reference = "https://attack.mitre.org/techniques/T1059/006/"
+
+
+
+[rule.threat.tactic]
+id = "TA0002"
+name = "Execution"
+reference = "https://attack.mitre.org/tactics/TA0002/"
+

@@ -1,0 +1,104 @@
+[metadata]
+creation_date = "2026/12/22"
+integration = ["redis"]
+maturity = "production"
+updated_date = "2026/12/22"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects a Redis server warning that it received an HTTP POST or Host header on a Redis listener. This may indicate an
+attempt to send Redis commands through an HTTP client. Redis aborts the connection, so the warning alone does not
+indicate successful command execution.
+"""
+false_positives = [
+    """
+    HTTP health checks, misconfigured reverse proxies, and authorized service discovery may send HTTP traffic to Redis.
+    """,
+]
+from = "now-9m"
+language = "esql"
+license = "Elastic License v2"
+name = "Redis Cross-Protocol Security Warning"
+note = """## Triage and analysis
+
+### Investigating Redis Cross-Protocol Security Warning
+
+Redis may rate-limit this warning and omit the client address. The number of warnings is not a count of connection attempts.
+
+Repeated warnings for the same host, log path and PID are grouped for five minutes. Review the underlying events for different clients.
+
+### Possible investigation steps
+
+- Identify the Redis instance using `host.id`, `log.file.path` and `process.pid`. Multiple instances on one host may share the same PID in separate containers.
+- Check `message` for a peer address and port. If absent, use network flows or proxy logs around the alert time to identify the client and confirm whether the listener is externally reachable.
+- Review nearby Redis logs for unexpected replication changes, module loads or configuration rewrites. Verify the initiating client separately before linking these events to the warning.
+
+In Discover, select the alert namespace and the ten minutes around the warning. Replace `HOST_ID` and `LOG_PATH` with the alert values.
+
+```esql
+FROM logs-redis.log-*
+| WHERE host.id == "HOST_ID" AND log.file.path == "LOG_PATH"
+| KEEP @timestamp, host.name, log.file.path, process.pid, log.level, message
+| SORT @timestamp ASC
+| LIMIT 100
+```
+
+### False positive analysis
+
+Compare the source and timing with scheduled health checks and authorized scans. Check whether a load balancer or proxy routes HTTP requests to the Redis listener.
+
+### Response and remediation
+
+Correct misrouted health checks or proxy traffic. If the source is unauthorized, restrict access to trusted clients and preserve the Redis and network logs for investigation.
+"""
+references = [
+    "https://redis.io/docs/latest/operate/oss_and_stack/management/security/",
+    "https://github.com/redis/redis/blob/7.2.5/src/networking.c#L3641-L3651",
+]
+risk_score = 47
+rule_id = "9f0cba33-c842-498d-8186-f43eb92009bc"
+setup = """## Setup
+
+Collect Redis server logs with the Redis integration (`redis.log`) at the `warning` level or more verbose.
+Verify that the integration preserves the warning at the start of `message`. Packet capture is not required."""
+severity = "medium"
+tags = [
+    "Domain: Endpoint",
+    "Use Case: Threat Detection",
+    "Tactic: Initial Access",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-redis.log-* METADATA _id, _index, _version
+| WHERE data_stream.dataset == "redis.log"
+    AND message LIKE "Possible SECURITY ATTACK detected*"
+| KEEP @timestamp, host.id, host.name, log.file.path, process.pid, redis.log.role, log.level, message, _id, _index, _version
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1190"
+name = "Exploit Public-Facing Application"
+reference = "https://attack.mitre.org/techniques/T1190/"
+
+
+[rule.threat.tactic]
+id = "TA0001"
+name = "Initial Access"
+reference = "https://attack.mitre.org/tactics/TA0001/"
+
+[rule.alert_suppression]
+group_by = ["host.id", "log.file.path", "process.pid"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.alert_suppression.duration]
+unit = "m"
+value = 5
+
