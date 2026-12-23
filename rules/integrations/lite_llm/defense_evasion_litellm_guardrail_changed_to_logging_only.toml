@@ -2,32 +2,36 @@
 creation_date = "2026/12/18"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/18"
+updated_date = "2026/12/22"
 
 [rule]
 author = ["Elastic"]
 description = """
 Changing a LiteLLM guardrail from enforcement to logging-only mode can let content or tool activity pass while
-downstream logs still show a guardrail evaluation. This rule detects an audit update that replaces the guardrail's
-recorded enforcement modes with logging-only mode.
+downstream logs still show a guardrail evaluation. Turning off a guardrail's `default_on` setting removes it from every
+request that does not ask for it. This rule detects an audit update that replaces the guardrail's enforcement modes,
+including MCP and realtime modes, with logging-only mode, or that changes `default_on` from true to false.
 """
 false_positives = ["Approved monitoring-only rollouts or temporary mode changes during guardrail validation."]
 from = "now-9m"
 interval = "5m"
 language = "esql"
 license = "Elastic License v2"
-name = "LiteLLM Guardrail Changed to Logging Only"
+name = "LiteLLM Guardrail Enforcement Disabled or Changed to Logging Only"
 note = """## Triage and analysis
 
-### Investigating LiteLLM Guardrail Changed to Logging Only
+### Investigating LiteLLM Guardrail Enforcement Disabled or Changed to Logging Only
 
-An audit record shows that an enforcing guardrail was changed to logging-only mode. Check which teams, keys, or
-requests used that guardrail and whether other controls continued enforcing the same policy.
+An audit record shows that an enforcing guardrail was changed to logging-only mode, or that a default-on guardrail no
+longer applies by default. Check which teams, keys, or requests used that guardrail and whether other controls
+continued enforcing the same policy.
 
 ### Possible investigation steps
 
-- Retrieve the audit event by `event.id` and identify the actor in `user.email`. Compare the modes in
-  `lite_llm.audit.before_value.litellm_params` and `lite_llm.audit.updated_values.litellm_params`.
+- Retrieve the audit event by `event.id`. Identify the acting key in `lite_llm.audit.changed_by_api_key` and the
+  recorded actor in `user.email` (a caller with an opted-in key can set it through the `litellm-changed-by` header).
+  Compare `mode` and `default_on` in `lite_llm.audit.before_value.litellm_params` and
+  `lite_llm.audit.updated_values.litellm_params`.
 - Resolve the guardrail ID in the gateway and review policy attachments and default settings. Check whether the
   changed guardrail was active on requests that require enforcement.
 - Compare traffic and guardrail verdicts before and after the edit. Identify successful requests during the gap and
@@ -57,6 +61,11 @@ Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_ll
 gateway with audit logging enabled. Verify that guardrail updates record the old and new mode in
 `lite_llm.audit.before_value.litellm_params.mode` and `lite_llm.audit.updated_values.litellm_params.mode`.
 
+Integration version 0.3.0 does not map `litellm_params.mode`. The first guardrail audit event in a backing index sets
+its type. If an object-form mode (`{"tags": ..., "default": ...}`) arrives first, later string-mode events are
+rejected, and the reverse also happens. Check `logs-lite_llm.audit-*::failures` for `document_parsing_exception` on
+this field.
+
 For timely alerts, reduce the API polling interval from the default of 24 hours. The rule looks back from ingestion
 time.
 """
@@ -76,14 +85,15 @@ type = "esql"
 query = '''
 from logs-lite_llm.audit-* METADATA _id, _version, _index
 | WHERE event.action == "updated" AND lite_llm.audit.table_name == "LiteLLM_GuardrailsTable"
-    AND (KQL("lite_llm.audit.before_value.litellm_params.mode: pre_call OR lite_llm.audit.before_value.litellm_params.mode: during_call")
-      OR KQL("lite_llm.audit.before_value.litellm_params.mode: post_call OR lite_llm.audit.before_value.litellm_params.mode: pre_mcp_call")
-      OR KQL("lite_llm.audit.before_value.litellm_params.mode: post_mcp_call"))
-    AND KQL("lite_llm.audit.updated_values.litellm_params.mode: logging_only")
-    AND NOT (KQL("lite_llm.audit.updated_values.litellm_params.mode: pre_call OR lite_llm.audit.updated_values.litellm_params.mode: during_call")
-      OR KQL("lite_llm.audit.updated_values.litellm_params.mode: post_call OR lite_llm.audit.updated_values.litellm_params.mode: pre_mcp_call")
-      OR KQL("lite_llm.audit.updated_values.litellm_params.mode: post_mcp_call"))
-| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email, lite_llm.audit.object_id
+    // An enforcing mode list replaced by logging_only alone.
+    AND ((KQL("lite_llm.audit.before_value.litellm_params.mode: (pre_call or during_call or post_call or pre_mcp_call or during_mcp_call or post_mcp_call or realtime_input_transcription)")
+        AND KQL("lite_llm.audit.updated_values.litellm_params.mode: logging_only")
+        AND NOT KQL("lite_llm.audit.updated_values.litellm_params.mode: (pre_call or during_call or post_call or pre_mcp_call or during_mcp_call or post_mcp_call or realtime_input_transcription)"))
+      // A guardrail that applied to every request no longer applies by default.
+      OR (KQL("lite_llm.audit.before_value.litellm_params.default_on: true")
+        AND KQL("lite_llm.audit.updated_values.litellm_params.default_on: false")))
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email,
+       lite_llm.audit.changed_by_api_key, lite_llm.audit.object_id
 '''
 
 
@@ -116,4 +126,5 @@ name = "Defense Evasion"
 reference = "https://atlas.mitre.org/tactics/AML.TA0007/"
 
 [rule.investigation_fields]
-field_names = ["event.id", "user.email", "lite_llm.audit.object_id"]
+field_names = ["event.id", "user.email", "lite_llm.audit.changed_by_api_key", "lite_llm.audit.object_id"]
+
