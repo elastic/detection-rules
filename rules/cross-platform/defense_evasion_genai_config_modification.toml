@@ -2,7 +2,7 @@
 creation_date = "2025/12/04"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/10/06"
+updated_date = "2026/12/23"
 
 [rule]
 author = ["Elastic"]
@@ -39,7 +39,7 @@ Configuration files for GenAI tools like Cursor, Claude, Copilot, and Ollama con
 - Novel but legitimate configuration changes will trigger this rule when the process hasn't been seen modifying these files within the configured history window. Review the modified file content to determine legitimacy.
 - GenAI tool updates may modify config files in new ways; correlate with recent software updates.
 - IDE extensions integrating with GenAI tools may modify configs as part of initial setup.
-- Developer tools (git, go, npm) checking out or downloading projects containing `.gemini/` or `.claude/` directories may trigger alerts. These are project-level configs, not user configs - verify by checking if the path is within a project directory.
+- Developer tools (git, go, npm) checking out or downloading projects that contain these config filenames may trigger alerts. These are project-level configs, not user configs - verify by checking if the path is within a project directory. Writes under `node_modules`, the Cargo registry, and the Go module cache are excluded.
 
 ### Response and remediation
 
@@ -65,7 +65,7 @@ tags = [
     "Data Source: Elastic Defend",
     "Resources: Investigation Guide",
     "Noise: Medium",
-    "Performance: Normal",
+    "Performance: Fast",
     "Profile: Recommended",
     "Threat: Unauthorized AI Usage",
     "Rule Type: New Terms",
@@ -79,62 +79,29 @@ type = "new_terms"
 
 query = '''
 event.category : "file" and event.action : ("modification" or "overwrite") and
-file.path : (
-    */.cursor/mcp.json or */.cursor/settings.json or */AppData/Roaming/Cursor/*mcp* or
-    */.claude/* or */claude_desktop_config.json or */AppData/Roaming/Claude/* or
-    */.config/github-copilot/* or */AppData/Local/GitHub?Copilot/* or
-    */.ollama/config* or */AppData/Local/Ollama/* or
-    */.codex/* or */AppData/Roaming/Codex/* or
-    */.gemini/* or */AppData/Roaming/gemini-cli/* or
-    */.grok/* or */AppData/Roaming/Grok/* or
-    */.windsurf/* or */AppData/Roaming/Windsurf/* or
-    */.vscode/extensions/*mcp* or
-    */.openclaw/* or */AppData/Roaming/OpenClaw/* or
-    */.moltbot/* or */AppData/Roaming/Moltbot/* or
-    */.config/openclaw/*
-) and not (
-  file.extension : (lck or lock or log or png or marker or shm or wal or sqlite or sqlite-shm or sqlite-wal or jsonl or journal or xcuserstate) or
+file.extension : ("json" or "toml") and
+(
   file.name : (
-    .DS_Store or .last-cleanup or mcp-needs-auth-cache.json or policy-limits.json or
-    .claude.json.backup* or
-    *.tmp*
+    "mcp.json" or ".mcp.json" or "mcp_config.json" or "mcp-config.json" or
+    "claude_desktop_config.json" or ".claude.json" or "settings.local.json" or
+    "managed-settings.json" or "openclaw.json" or "clawdbot.json" or
+    "moltbot.json" or "moldbot.json" or "managed_config.toml"
   ) or
   file.path : (
-    */.claude/cache/* or
-    */.claude/statsig/* or
-    */.claude/sessions/* or
-    */.claude/shell-snapshots/* or
-    */.claude/plugins/* or
-    */.claude/worktrees/* or
-    */.gemini/antigravity-browser-profile/* or
-    */.gemini/tmp/* or
-    */.codex/.tmp/* or
-    */.codex/tmp/* or
-    */.codex/log/* or
-    */.codex/sessions/* or
-    */.cursor/extensions/* or
-    */.vscode/extensions/* or
-    */.vscode-oss/extensions/* or
-    */opt/homebrew/.claude/* or
-    */opt/homebrew/.cursor/* or
-    */opt/homebrew/.codex/* or
+    */.claude/settings.json or
+    */.cursor/settings.json or */.cursor/hooks.json or
+    *gemini*/settings.json or
+    *codex/config.toml or
+    *grok/*.toml or
+    *ollama/config.json
+  )
+) and not (
+  file.path : (
     */node_modules/* or
     */cargo/registry/* or
     */go/pkg/mod/*
   ) or
-  (
-    file.path : (*/.codex/* or */.claude/* or */.gemini/*) and
-    file.extension : sqlite
-  ) or
-  (
-    file.path : */.config/github-copilot/* and
-    file.name : (apps.json or versions.json or copilot*nitrite.db)
-  ) or
-  process.name : build-script-build or
-  (
-    file.path : (*/.codex/.tmp/* or */.claude/plugins/* or */.claude/worktrees/* or */node_modules/* or */cargo/registry/* or */go/pkg/mod/*) and
-    file.extension : (h or out or part or rs or toml)
-  )
+  process.name : "build-script-build"
 )
 '''
 
