@@ -2,14 +2,14 @@
 creation_date = "2026/12/18"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/18"
+updated_date = "2026/12/22"
 
 [rule]
 author = ["Elastic"]
 description = """
 Changing a restricted LiteLLM key to all-model access can expose premium or sensitive model routes and bypass the key’s
 intended least-privilege scope. This rule flags an explicit transition from a recorded restricted list to
-`all-proxy-models`.
+`all-proxy-models`, the `*` wildcard, or `all-team-models` for a team key.
 """
 false_positives = ["Approved migration to broad access for a dedicated gateway service."]
 from = "now-9m"
@@ -22,7 +22,9 @@ note = """## Triage and analysis
 ### Investigating LiteLLM Restricted Key Granted All Proxy Models
 
 The alert compares before and after model lists from an audit change. Effective access may still depend on team,
-organization, or gateway controls.
+organization, or gateway controls. Setting the list to empty (`[]`) also allows every model, but LiteLLM writes `models: []` into
+the audit record of every key update, even when models are unchanged, so an empty list cannot be told apart from an
+unrelated update. Confirm the effective model list in the gateway.
 
 ### Possible investigation steps
 
@@ -76,10 +78,13 @@ from logs-lite_llm.audit-* METADATA _id, _version, _index
 | WHERE event.action == "updated"
     AND lite_llm.audit.table_name == "LiteLLM_VerificationToken"
     AND lite_llm.audit.before_value.models IS NOT NULL
-    AND NOT MATCH(lite_llm.audit.before_value.models, "all-proxy-models")
-    AND MATCH(lite_llm.audit.updated_values.models, "all-proxy-models")
+    // "all-proxy-models", "*", and (for team keys) "all-team-models" all lift the per-key model restriction.
+    AND NOT (MATCH(lite_llm.audit.before_value.models, "all-proxy-models") OR MATCH(lite_llm.audit.before_value.models, "*")
+      OR MATCH(lite_llm.audit.before_value.models, "all-team-models"))
+    AND (MATCH(lite_llm.audit.updated_values.models, "all-proxy-models") OR MATCH(lite_llm.audit.updated_values.models, "*")
+      OR MATCH(lite_llm.audit.updated_values.models, "all-team-models"))
 | KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action,
-       user.email, lite_llm.audit.object_id, lite_llm.audit.before_value.models, lite_llm.audit.updated_values.models
+       user.email, lite_llm.audit.changed_by_api_key, lite_llm.audit.object_id, lite_llm.audit.before_value.models, lite_llm.audit.updated_values.models
 '''
 
 
@@ -109,7 +114,9 @@ reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
 [rule.investigation_fields]
 field_names = [
     "user.email",
+    "lite_llm.audit.changed_by_api_key",
     "lite_llm.audit.object_id",
     "lite_llm.audit.before_value.models",
     "lite_llm.audit.updated_values.models",
 ]
+
