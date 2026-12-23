@@ -4,7 +4,7 @@ integration = ["lite_llm"]
 maturity = "production"
 min_stack_comments = "ES|QL MV_CONTAINS requires Elastic Stack 9.2.0 or later."
 min_stack_version = "9.2.0"
-updated_date = "2026/12/22"
+updated_date = "2026/12/23"
 
 [rule]
 author = ["Elastic"]
@@ -27,8 +27,9 @@ note = """## Triage and analysis
 
 A grant that covers `/audit` or the spend-log endpoints is a collection precursor. LiteLLM matches `allowed_routes`
 by prefix and by route-group name, so `/spend`, `/global`, `/*`, `spend_tracking_routes`, `admin_viewer_routes`, and
-`management_routes` give the same or broader access as the explicit paths. Audit records can reveal who changed keys
-and gateway controls. Spend records reveal usage and workload attribution.
+`management_routes` give the same or broader access as the explicit paths. Other routes under `/global`, such as
+`/global/spend/reset` or `/global/spend/report`, do not cover a log endpoint and are not flagged. Audit records can
+reveal who changed keys and gateway controls. Spend records reveal usage and workload attribution.
 
 Impact depends on the key owner. Every virtual key can call `/spend/logs/v2` for its own rows, so a route grant on an
 ordinary key exposes little. A key owned by a `proxy_admin` or `proxy_admin_viewer` user reads proxy-wide records once
@@ -93,14 +94,14 @@ from logs-lite_llm.audit-* METADATA _id, _version, _index
 | EVAL Esql.granted_route = lite_llm.audit.updated_values.allowed_routes
 | MV_EXPAND Esql.granted_route
 // Routes that grant spend-log or audit reads, as exact paths, prefixes ("the route and anything under it"),
-// trailing wildcards, or route-group names.
-| WHERE Esql.granted_route RLIKE "/audit|/spend(/logs(/.*)?|/\\*)?|/global(/.*)?|/?\\*|(global_)?spend_tracking_routes|admin_viewer_routes|management_routes"
+// trailing wildcards, or route-group names. Under /global, only grants that cover /global/spend/logs.
+| WHERE Esql.granted_route RLIKE "/audit|/spend(/logs(/.*)?|/\\*)?|/global(/spend(/logs(/.*)?|/\\*)?|/\\*)?|/?\\*|(global_)?spend_tracking_routes|admin_viewer_routes|management_routes"
     AND (lite_llm.audit.before_value.allowed_routes IS NULL
       OR NOT MV_CONTAINS(lite_llm.audit.before_value.allowed_routes, Esql.granted_route))
 | STATS Esql.granted_routes = VALUES(Esql.granted_route),
         Esql.previous_routes = VALUES(lite_llm.audit.before_value.allowed_routes),
         Esql.new_routes = VALUES(lite_llm.audit.updated_values.allowed_routes),
-        Esql.key_owner = VALUES(COALESCE(lite_llm.audit.before_value.user_id, lite_llm.audit.updated_values.user_id))
+        Esql.key_owner = VALUES(COALESCE(lite_llm.audit.updated_values.user_id, lite_llm.audit.before_value.user_id))
   BY _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email,
      lite_llm.audit.object_id, lite_llm.audit.changed_by_api_key
 | KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email,
