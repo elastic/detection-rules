@@ -1,0 +1,194 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["lite_llm"]
+maturity = "production"
+min_stack_comments = "ES|QL SET unmapped_fields requires Elastic Stack 9.4.0 or later."
+min_stack_version = "9.4.0"
+updated_date = "2026/12/23"
+
+[rule]
+author = ["Elastic"]
+description = """
+A stolen or shared LiteLLM virtual key can be used concurrently from distant networks. This rule compares the first
+successful request for a key with later successful requests in a 15-minute window. It flags a pair at least 500 km apart
+when the original clients resolve to different countries and autonomous systems.
+"""
+false_positives = [
+    "Approved multi-region workers, distributed gateways, or VPN egress that share the same virtual key.",
+]
+from = "now-15m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Virtual Key Impossible Travel"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Virtual Key Impossible Travel
+
+Two successful requests with the same key came from geographically distant client networks. Compare the recorded
+egress with the key owner's architecture and determine whether the same credential belongs in both workloads.
+
+### Possible investigation steps
+
+- Identify the key using `Esql.key_hash` and the gateway namespace. Retrieve the spend events with
+  `Esql.first_request_id` and `Esql.distant_request_id` and check the models or tools used by each client.
+- Compare the client IP addresses, country codes, autonomous system numbers, and elapsed time with known workload
+  egress and recent rollout or VPN changes. Verify the client addresses against trusted ingress logs.
+- Review adjacent requests for new callers, sensitive functions, unusual spend, or changes to the key's permissions.
+
+### False positive analysis
+
+- Distributed applications can legitimately share a key across regions. Use the workload's approved egress and key
+  inventory to confirm whether both locations are expected.
+- GeoIP can place an address at a carrier or relay location. Corroborate the observed source with load-balancer or
+  application logs before attributing activity to a user.
+
+### Response and remediation
+
+- Revoke or rotate a key confirmed to be in unauthorized use. Issue separate least-privilege keys to legitimate
+  workloads and review activity and charges during the exposure window.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/virtual_keys",
+    "https://cloud.google.com/blog/topics/threat-intelligence/llmjacking-monetizing-compromised-cloud-models",
+]
+risk_score = 47
+rule_id = "8cf3e018-6994-446a-b72c-9fbb44fb7738"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later and collect `lite_llm.spend_tracking` in a separate
+namespace per gateway. Verify that `client.ip` identifies the original client through trusted ingress and that
+`client.geo.location`, `client.geo.country_iso_code`, and `client.as.number` are populated for public requests.
+
+`client.ip` can be missing even behind trusted ingress. In LiteLLM 1.114.2, successful requests that pass through a
+`pre_call` guardrail have no `requester_ip_address` in the spend log. With `use_x_forwarded_for` enabled, LiteLLM stores
+the full `X-Forwarded-For` value, and integration version 0.3.0 drops `client.ip` when that value lists several
+addresses. Confirm that `client.ip` is populated for successful requests on guarded keys before relying on this rule.
+
+The rule schedule selects events by `event.ingested`, so events that arrive late are still evaluated. Events
+that arrive in one batch are evaluated together, so a long polling interval or a delayed export can group activity
+that happened more than 15 minutes apart. For API inputs, set the polling interval to one minute as a starting
+point. The default is 24 hours.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Mitre Atlas: AML.T0012",
+    "Tactic: Initial Access",
+    "Threat: Impossible Travel",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+SET unmapped_fields = "nullify";
+from logs-lite_llm.spend_tracking-*
+| WHERE event.outcome == "success" AND event.id IS NOT NULL
+    AND client.ip IS NOT NULL AND client.geo.location IS NOT NULL
+    AND client.geo.country_iso_code IS NOT NULL AND client.geo.country_iso_code != ""
+    AND client.as.number > 0
+    AND CIDR_MATCH(client.ip, "0.0.0.0/0", "2000::/3")
+    AND NOT CIDR_MATCH(client.ip, "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+        "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16",
+        "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
+        "2001:db8::/32", "3fff::/20")
+| EVAL Esql.key_hash = CASE(lite_llm.spend_tracking.user_api_key_hash RLIKE "[0-9a-f]{64}",
+         lite_llm.spend_tracking.user_api_key_hash, lite_llm.spend_tracking.api_key),
+       observation = CONCAT(TO_STRING(TO_LONG(@timestamp)), "|", TO_STRING(client.ip), "|",
+         client.geo.country_iso_code, "|", TO_STRING(client.as.number), "|",
+         TO_STRING(ST_X(client.geo.location)), "|", TO_STRING(ST_Y(client.geo.location)), "|", event.id)
+// The master key is logged as the literal "litellm_proxy_master_key" instead of a fingerprint.
+| WHERE (Esql.key_hash RLIKE "[0-9a-f]{64}" OR Esql.key_hash == "litellm_proxy_master_key")
+// Preserve the fields from the same request when events share a timestamp.
+| INLINE STATS anchor = MIN(observation) BY data_stream.namespace, Esql.key_hash
+| DISSECT anchor "%{}|%{first_ip}|%{first_country}|%{first_asn}|%{first_longitude}|%{first_latitude}|%{first_request}"
+| WHERE event.id != first_request AND client.ip != TO_IP(first_ip)
+    AND client.geo.country_iso_code != first_country AND client.as.number != TO_LONG(first_asn)
+| EVAL first_point = TO_GEOPOINT(CONCAT("POINT(", first_longitude, " ", first_latitude, ")"))
+| EVAL distance_km = ST_DISTANCE(first_point, client.geo.location) / 1000.0
+| WHERE distance_km >= 500
+| INLINE STATS furthest_distance = MAX(distance_km) BY data_stream.namespace, Esql.key_hash
+| WHERE distance_km == furthest_distance
+| STATS first_observation = MIN(anchor), distant_observation = MIN(observation), Esql.distance_km = MAX(distance_km)
+  BY data_stream.namespace, Esql.key_hash
+| DISSECT first_observation "%{first_time}|%{first_ip}|%{Esql.first_country}|%{first_asn}|%{}|%{}|%{Esql.first_request_id}"
+| DISSECT distant_observation "%{distant_time}|%{distant_ip}|%{Esql.distant_country}|%{distant_asn}|%{}|%{}|%{Esql.distant_request_id}"
+| EVAL Esql.first_seen = TO_DATETIME(TO_LONG(first_time)), Esql.distant_seen = TO_DATETIME(TO_LONG(distant_time)),
+       Esql.first_client_ip = TO_IP(first_ip), Esql.distant_client_ip = TO_IP(distant_ip),
+       Esql.first_asn = TO_LONG(first_asn), Esql.distant_asn = TO_LONG(distant_asn)
+| EVAL Esql.elapsed_seconds = DATE_DIFF("second", Esql.first_seen, Esql.distant_seen),
+       Esql.distance_km = ROUND(Esql.distance_km, 0)
+| KEEP data_stream.namespace, Esql.key_hash, Esql.first_client_ip, Esql.first_country, Esql.first_asn,
+       Esql.first_seen, Esql.first_request_id, Esql.distant_client_ip, Esql.distant_country, Esql.distant_asn,
+       Esql.distant_seen, Esql.distant_request_id, Esql.distance_km, Esql.elapsed_seconds
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1078"
+name = "Valid Accounts"
+reference = "https://attack.mitre.org/techniques/T1078/"
+
+
+[rule.threat.tactic]
+id = "TA0001"
+name = "Initial Access"
+reference = "https://attack.mitre.org/tactics/TA0001/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0012"
+name = "Valid Accounts"
+reference = "https://atlas.mitre.org/techniques/AML.T0012/"
+
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0004"
+name = "Initial Access"
+reference = "https://atlas.mitre.org/tactics/AML.TA0004/"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0091"
+name = "Use Alternate Authentication Material"
+reference = "https://atlas.mitre.org/techniques/AML.T0091/"
+[[rule.threat_mappings.threat.technique.subtechnique]]
+id = "AML.T0091.000"
+name = "Application Access Token"
+reference = "https://atlas.mitre.org/techniques/AML.T0091.000/"
+
+
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0015"
+name = "Lateral Movement"
+reference = "https://atlas.mitre.org/tactics/AML.TA0015/"
+
+[rule.alert_suppression]
+group_by = ["data_stream.namespace", "Esql.key_hash"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = [
+    "Esql.key_hash",
+    "Esql.first_client_ip",
+    "Esql.distant_client_ip",
+    "Esql.distance_km",
+    "Esql.elapsed_seconds",
+]
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1
+

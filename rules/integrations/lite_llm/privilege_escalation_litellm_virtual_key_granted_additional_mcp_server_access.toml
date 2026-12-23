@@ -1,0 +1,126 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["lite_llm"]
+maturity = "production"
+min_stack_comments = "ES|QL SET unmapped_fields requires Elastic Stack 9.4.0 or later."
+min_stack_version = "9.4.0"
+updated_date = "2026/12/22"
+
+[rule]
+author = ["Elastic"]
+description = """
+Broad MCP entitlements on a LiteLLM virtual key can expose additional tools, privileged operations, or connected data if
+the key is abused. This rule flags a key update that grants direct access to at least three distinct MCP servers,
+including at least one server absent from the key's prior entitlement list or when the key had no servers before.
+"""
+false_positives = ["Approved onboarding or replacement of a key for a multi-tool agent."]
+from = "now-9m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Virtual Key Granted Additional MCP Server Access"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Virtual Key Granted Additional MCP Server Access
+
+The alert shows the direct server IDs before and after the change. An empty prior list means the key had no direct
+server access, because the integration drops empty lists. Keys created with broad access, and grants through MCP
+access groups or toolsets, are not covered. Team or toolset permissions can still affect the key's effective scope.
+
+### Possible investigation steps
+
+- Use `event.id` to retrieve the audit change. Compare the server lists under `lite_llm.audit.before_value` and
+  `lite_llm.audit.updated_values` to identify newly added IDs.
+- Resolve server IDs in the approved MCP registry. Review their tool allowlists, downstream identities, and access to
+  sensitive data or write operations.
+- Check the actor and change approval. Correlate subsequent MCP calls with server access logs to scope which newly
+  reachable tools were used.
+
+### False positive analysis
+
+- Approved multi-tool agents and key rotations can include several server IDs. Compare the effective entitlement with
+  the registered workload and approved server list.
+
+### Response and remediation
+
+- Remove unauthorized MCP grants and rotate or restrict the key if it was misused. Preserve the change audit and use
+  downstream records to assess tool actions and their effects.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/audit_logs",
+    "https://docs.litellm.ai/docs/mcp",
+]
+risk_score = 47
+rule_id = "128490e9-a611-4af2-8e72-2a8b89d79b30"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
+gateway with audit logging enabled. Verify that key updates retain both the prior and updated direct server lists in
+`lite_llm.audit.before_value.object_permission.mcp_servers` and `lite_llm.audit.updated_values.object_permission.mcp_servers`.
+
+For timely alerts, reduce the API polling interval from the default of 24 hours. The rule looks back from ingestion
+time.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Tactic: Privilege Escalation",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+SET unmapped_fields = "nullify";
+from logs-lite_llm.audit-* METADATA _id, _version, _index
+| WHERE event.action == "updated"
+    AND lite_llm.audit.table_name == "LiteLLM_VerificationToken"
+    AND lite_llm.audit.updated_values.object_permission.mcp_servers IS NOT NULL
+    AND MV_COUNT(MV_DEDUPE(lite_llm.audit.updated_values.object_permission.mcp_servers)) >= 3
+    // The integration drops empty lists, so a key that had no servers has no prior list.
+    AND (lite_llm.audit.before_value.object_permission.mcp_servers IS NULL
+      OR NOT MV_CONTAINS(lite_llm.audit.before_value.object_permission.mcp_servers,
+        lite_llm.audit.updated_values.object_permission.mcp_servers))
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email, lite_llm.audit.changed_by_api_key,
+       lite_llm.audit.object_id, lite_llm.audit.before_value.object_permission.mcp_servers,
+       lite_llm.audit.updated_values.object_permission.mcp_servers
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0012"
+name = "Privilege Escalation"
+reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
+
+[rule.investigation_fields]
+field_names = [
+    "user.email",
+    "lite_llm.audit.changed_by_api_key",
+    "lite_llm.audit.object_id",
+    "lite_llm.audit.before_value.object_permission.mcp_servers",
+    "lite_llm.audit.updated_values.object_permission.mcp_servers",
+]
+

@@ -1,0 +1,122 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["lite_llm"]
+maturity = "production"
+updated_date = "2026/12/22"
+
+[rule]
+author = ["Elastic"]
+description = """
+Changing a restricted LiteLLM key to all-model access can expose premium or sensitive model routes and bypass the key’s
+intended least-privilege scope. This rule flags an explicit transition from a recorded restricted list to
+`all-proxy-models`, the `*` wildcard, or `all-team-models` for a team key.
+"""
+false_positives = ["Approved migration to broad access for a dedicated gateway service."]
+from = "now-9m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Restricted Key Granted All Proxy Models"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Restricted Key Granted All Proxy Models
+
+The alert compares before and after model lists from an audit change. Effective access may still depend on team,
+organization, or gateway controls. Setting the list to empty (`[]`) also allows every model, but LiteLLM writes `models: []` into
+the audit record of every key update, even when models are unchanged, so an empty list cannot be told apart from an
+unrelated update. Confirm the effective model list in the gateway.
+
+### Possible investigation steps
+
+- Review the original audit event using `event.id`. Identify the actor in `user.email`, the key ID, and which
+  previously restricted lists were replaced.
+- Verify the effective access of the key and its team with the gateway owner. Compare the previous and current
+  reachable routes and check the approval for broadening scope.
+- Pivot to later spend events for the key. Prioritize use of newly reachable models, unusual client sources, and
+  unexpected cost.
+
+### False positive analysis
+
+- A centrally managed service account can legitimately be granted all-model access. Check the approved scope, owner,
+  and compensating team controls.
+
+### Response and remediation
+
+- Restore the intended allowlist if the grant was unauthorized and rotate the key if compromise is suspected. Review
+  downstream usage and related permission changes by the actor.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/audit_logs",
+    "https://docs.litellm.ai/docs/proxy/access_management/llm",
+]
+risk_score = 47
+rule_id = "98f52c4c-9cda-4b15-a73d-69820592b2ed"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
+gateway with audit logging enabled.
+
+For timely alerts, reduce the API polling interval from the default of 24 hours. The rule looks back from ingestion
+time.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Tactic: Privilege Escalation",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.audit-* METADATA _id, _version, _index
+| WHERE event.action == "updated"
+    AND lite_llm.audit.table_name == "LiteLLM_VerificationToken"
+    AND lite_llm.audit.before_value.models IS NOT NULL
+    // "all-proxy-models", "*", and (for team keys) "all-team-models" all lift the per-key model restriction.
+    AND NOT (MATCH(lite_llm.audit.before_value.models, "all-proxy-models") OR MATCH(lite_llm.audit.before_value.models, "*")
+      OR MATCH(lite_llm.audit.before_value.models, "all-team-models"))
+    AND (MATCH(lite_llm.audit.updated_values.models, "all-proxy-models") OR MATCH(lite_llm.audit.updated_values.models, "*")
+      OR MATCH(lite_llm.audit.updated_values.models, "all-team-models"))
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action,
+       user.email, lite_llm.audit.changed_by_api_key, lite_llm.audit.object_id, lite_llm.audit.before_value.models, lite_llm.audit.updated_values.models
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0012"
+name = "Privilege Escalation"
+reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
+
+[rule.investigation_fields]
+field_names = [
+    "user.email",
+    "lite_llm.audit.changed_by_api_key",
+    "lite_llm.audit.object_id",
+    "lite_llm.audit.before_value.models",
+    "lite_llm.audit.updated_values.models",
+]
+

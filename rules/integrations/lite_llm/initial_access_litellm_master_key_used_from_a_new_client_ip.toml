@@ -1,0 +1,140 @@
+[metadata]
+creation_date = "2026/12/23"
+integration = ["lite_llm"]
+maturity = "production"
+updated_date = "2026/12/23"
+
+[rule]
+author = ["Elastic"]
+description = """
+The LiteLLM master key has full administrative access to the gateway and every model. It is normally used from a small
+set of hosts to bootstrap and administer the gateway. This rule detects master key requests from a client IP address
+that has not used the master key in the previous seven days.
+"""
+false_positives = [
+    """
+    Administrators working from a new network, new automation hosts, or changed egress addresses. Deployments that use
+    the master key for application traffic will see new addresses more often.
+    """,
+]
+from = "now-7d"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Master Key Used from a New Client IP"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Master Key Used from a New Client IP
+
+Spend logs record the master key as the literal `litellm_proxy_master_key`. The rule groups its requests by
+`client.ip` over seven days and alerts when an address first arrives within the last ten minutes. It covers requests
+recorded in spend logs (model and MCP calls), not management API calls.
+
+### Possible investigation steps
+
+- Review `client.ip`, its geolocation and ASN against the hosts that are expected to hold the master key, and the user
+  agent in the matching spend records.
+- Review `Esql.models` and `Esql.requests` to see what the key was used for, and search audit records with
+  `lite_llm.audit.changed_by_api_key` equal to `litellm_proxy_master_key` for management changes in the same period.
+- Confirm with the gateway administrators whether the access was expected.
+
+### False positive analysis
+
+- New administrator networks and new automation hosts produce one alert per address. Use virtual keys for applications
+  so that master key use stays limited to a few known hosts.
+
+### Response and remediation
+
+- Rotate the master key if the use is not explained, and review management changes and spend since the first request.
+- Replace application use of the master key with scoped virtual keys.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/virtual_keys",
+]
+risk_score = 47
+rule_id = "98de1e5f-c2c9-4e22-9259-1a272947bd28"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later and collect `lite_llm.spend_tracking`. The rule needs
+seven days of spend records before every address it sees is a true first occurrence.
+
+`client.ip` must hold the original caller. Behind a load balancer or ingress, enable `use_x_forwarded_for` in LiteLLM
+only when the forwarding proxies are trusted. In LiteLLM 1.114.2, successful requests that pass through a `pre_call`
+guardrail have no `requester_ip_address`, and integration version 0.3.0 drops `client.ip` when `X-Forwarded-For` lists
+several addresses. Requests without `client.ip` are not evaluated.
+
+The rule schedule selects events by `event.ingested`, and an address is new when its first request arrived in the last
+ten minutes. For API inputs, set the polling interval to one minute as a starting point. The default is 24 hours.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Tactic: Initial Access",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.spend_tracking-*
+| WHERE lite_llm.spend_tracking.api_key == "litellm_proxy_master_key" AND client.ip IS NOT NULL
+| STATS Esql.first_arrival = MIN(event.ingested),
+        Esql.first_seen = MIN(@timestamp),
+        Esql.last_seen = MAX(@timestamp),
+        Esql.requests = COUNT(*),
+        Esql.outcomes = VALUES(event.outcome),
+        Esql.models = VALUES(lite_llm.spend_tracking.model_group),
+        Esql.country = VALUES(client.geo.country_iso_code),
+        Esql.as_organization = VALUES(client.as.organization.name)
+  BY data_stream.namespace, client.ip
+// New term: the address first arrived within the last ten minutes of the seven-day lookback.
+| WHERE Esql.first_arrival >= NOW() - 10 minutes
+| KEEP data_stream.namespace, client.ip, Esql.first_seen, Esql.last_seen, Esql.requests, Esql.outcomes, Esql.models,
+       Esql.country, Esql.as_organization
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1078"
+name = "Valid Accounts"
+reference = "https://attack.mitre.org/techniques/T1078/"
+
+
+[rule.threat.tactic]
+id = "TA0001"
+name = "Initial Access"
+reference = "https://attack.mitre.org/tactics/TA0001/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0012"
+name = "Valid Accounts"
+reference = "https://atlas.mitre.org/techniques/AML.T0012/"
+
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0004"
+name = "Initial Access"
+reference = "https://atlas.mitre.org/tactics/AML.TA0004/"
+
+[rule.alert_suppression]
+group_by = ["data_stream.namespace", "client.ip"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = ["client.ip", "Esql.models", "Esql.requests", "Esql.outcomes", "Esql.country", "Esql.as_organization"]
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 24
+

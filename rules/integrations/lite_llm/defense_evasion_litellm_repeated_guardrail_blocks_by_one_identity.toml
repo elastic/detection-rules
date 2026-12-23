@@ -1,0 +1,154 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["lite_llm"]
+maturity = "production"
+updated_date = "2026/12/23"
+
+[rule]
+author = ["Elastic"]
+description = """
+A caller can repeatedly probe a gateway guardrail to find inputs or request patterns that evade enforcement. This rule
+flags ten or more distinct failed requests with guardrail intervention verdicts for one recorded identity in 15 minutes.
+"""
+false_positives = [
+    "Guardrail regression tests, blocked input repeated by a client, and known high-volume policy violations.",
+]
+from = "now-15m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Repeated Guardrail Blocks by One Identity"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Repeated Guardrail Blocks by One Identity
+
+The alert aggregates by gateway namespace and `Esql.identity`: the recorded user, or the key fingerprint for keys
+without an owner. A shared service identity can represent several applications, so corroborate the source of the
+requests before containing the identity.
+
+### Possible investigation steps
+
+- Use `Esql.identity` (`user.id` or `lite_llm.spend_tracking.api_key`), `Esql.first_seen`, and `Esql.last_seen` to
+  retrieve failed spend events. Compare request IDs, the
+  recorded guardrail verdicts, and the targeted models.
+- Review `Esql.key_count` and `Esql.model_aliases` to scope the affected workloads. Use gateway access logs to
+  determine whether requests came from one client, several applications, or an automated retry loop.
+- Review successful requests from the same workload during and after the burst. Use authorized access to request
+  content only if needed to assess the behavior.
+
+### False positive analysis
+
+- Safety evaluations, red-team exercises, and clients that retry a blocked prompt may reach the threshold. Verify the
+  approved test, request patterns, and client retry policy.
+
+### Response and remediation
+
+- Throttle or temporarily restrict the offending workload if the activity is unauthorized. Review related successful
+  traffic and preserve evidence of the relevant enforcement decisions.
+- If retries caused the burst, have the application owner stop retries on policy denials and validate the change.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/guardrails/quick_start",
+]
+risk_score = 47
+rule_id = "aadcd540-b7d0-4760-9b36-73e841808edd"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.spend_tracking`.
+
+The rule schedule selects events by `event.ingested`, so events that arrive late are still evaluated. Events
+that arrive in one batch are evaluated together, so a long polling interval or a delayed export can group activity
+that happened more than 15 minutes apart. For API inputs, set the polling interval to one minute as a starting
+point. The default is 24 hours.
+
+Use a separate Elastic namespace per gateway to keep identities and activity from different gateways separate.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Tactic: Defense Evasion",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.spend_tracking-*
+| WHERE event.outcome == "failure"
+    AND event.id IS NOT NULL
+    AND MATCH(lite_llm.spend_tracking.metadata.guardrail_information.guardrail_status, "guardrail_intervened")
+// Keys without an owner (service keys) record no user.id; fall back to the key fingerprint.
+| EVAL Esql.identity = CASE(user.id IS NOT NULL AND user.id != "", user.id, lite_llm.spend_tracking.api_key)
+| WHERE Esql.identity IS NOT NULL AND Esql.identity != ""
+| STATS Esql.blocked_requests = COUNT_DISTINCT(event.id),
+        Esql.key_count = COUNT_DISTINCT(lite_llm.spend_tracking.api_key) WHERE lite_llm.spend_tracking.api_key RLIKE "[0-9a-f]{64}",
+        Esql.model_aliases = VALUES(lite_llm.spend_tracking.model_group),
+        Esql.first_seen = MIN(@timestamp),
+        Esql.last_seen = MAX(@timestamp),
+        user.id = VALUES(user.id)
+  BY data_stream.namespace, Esql.identity
+| WHERE Esql.blocked_requests >= 10
+| KEEP data_stream.namespace, Esql.identity, user.id, Esql.blocked_requests, Esql.key_count, Esql.model_aliases,
+       Esql.first_seen, Esql.last_seen
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0051"
+name = "LLM Prompt Injection"
+reference = "https://atlas.mitre.org/techniques/AML.T0051/"
+
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0005"
+name = "Execution"
+reference = "https://atlas.mitre.org/tactics/AML.TA0005/"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0054"
+name = "LLM Jailbreak"
+reference = "https://atlas.mitre.org/techniques/AML.T0054/"
+
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0007"
+name = "Defense Evasion"
+reference = "https://atlas.mitre.org/tactics/AML.TA0007/"
+
+[rule.alert_suppression]
+group_by = ["data_stream.namespace", "Esql.identity"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = [
+    "Esql.identity",
+    "user.id",
+    "Esql.blocked_requests",
+    "Esql.key_count",
+    "Esql.model_aliases",
+    "Esql.first_seen",
+    "Esql.last_seen",
+]
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1
+

@@ -1,0 +1,132 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["lite_llm"]
+maturity = "production"
+updated_date = "2026/12/23"
+
+[rule]
+author = ["Elastic"]
+description = """
+Promoting an existing user to LiteLLM proxy administrator can give a compromised or malicious account control over
+credentials, model routing, and gateway policy. This rule flags a recorded transition to `proxy_admin` from a non-admin
+role or from no role.
+"""
+false_positives = ["Approved administrator promotion and identity synchronization."]
+from = "now-9m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM User Promoted to Proxy Administrator"
+note = """## Triage and analysis
+
+### Investigating LiteLLM User Promoted to Proxy Administrator
+
+The alert provides the original role, new role, and affected user object. Identify who made the change and whether any
+privileged actions followed.
+
+### Possible investigation steps
+
+- Retrieve the audit event using `event.id`. Validate the affected user and the actor, then compare the recorded
+  before and after roles with the access request.
+- Review authentication logs for the actor and promoted account. Confirm the source, session, and timing against
+  approved administrative activity.
+- Search subsequent audits by the promoted account for new identities, key issuance, entitlement changes, or disabled
+  policies.
+
+### False positive analysis
+
+- Routine role changes, on-call elevation, and break-glass use can match. Confirm that the approval includes the user,
+  scope, and expected expiry.
+
+### Response and remediation
+
+- Revert unauthorized elevation and invalidate affected sessions or keys as appropriate. Preserve audit records and
+  identify actions taken while the role was active.
+- Review other changes by the promoting actor and confirm privileged access has returned to the intended baseline.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/audit_logs",
+    "https://docs.litellm.ai/blog/security-hardening-april-2026",
+    "https://cloud.google.com/blog/topics/threat-intelligence/llmjacking-monetizing-compromised-cloud-models",
+]
+risk_score = 47
+rule_id = "ead2fe6c-2e4b-4694-a93f-48b1cf245162"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
+gateway with audit logging enabled.
+
+For timely alerts, reduce the API polling interval from the default of 24 hours. The rule looks back from ingestion
+time.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Tactic: Persistence",
+    "Tactic: Privilege Escalation",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.audit-* METADATA _id, _version, _index
+| WHERE event.action == "updated"
+    AND lite_llm.audit.table_name == "LiteLLM_UserTable"
+    // Users created without a role have no prior user_role; updated_values only lists changed fields.
+    AND COALESCE(lite_llm.audit.before_value.user_role, "") != "proxy_admin"
+    AND lite_llm.audit.updated_values.user_role == "proxy_admin"
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action,
+       user.email, lite_llm.audit.changed_by_api_key, lite_llm.audit.object_id, lite_llm.audit.before_value.user_role, lite_llm.audit.updated_values.user_role
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0012"
+name = "Privilege Escalation"
+reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
+
+[rule.investigation_fields]
+field_names = [
+    "user.email",
+    "lite_llm.audit.changed_by_api_key",
+    "lite_llm.audit.object_id",
+    "lite_llm.audit.before_value.user_role",
+    "lite_llm.audit.updated_values.user_role",
+]
+

@@ -1,0 +1,130 @@
+[metadata]
+creation_date = "2026/12/23"
+integration = ["lite_llm"]
+maturity = "production"
+updated_date = "2026/12/23"
+
+[rule]
+author = ["Elastic"]
+description = """
+LiteLLM records the actor of every management change as `changed_by`. A caller can replace that value with the
+`litellm-changed-by` request header when the calling key or its team has `allow_litellm_changed_by_header` enabled in
+its metadata. An administrator who enables the setting on their own key can attribute later changes to any user. This
+rule detects a key or team that is created or updated with the setting enabled when it was not enabled before.
+"""
+false_positives = [
+    """
+    Internal portals or automation that make LiteLLM changes on behalf of named users and are approved to record those
+    users as the audit actor.
+    """,
+]
+from = "now-9m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Virtual Key or Team Allowed to Set the Audit Actor"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Virtual Key or Team Allowed to Set the Audit Actor
+
+With `allow_litellm_changed_by_header` enabled, the `changed_by` value in LiteLLM audit records for
+changes made with that key, or any key of that team, is whatever the caller sends. Only
+`lite_llm.audit.changed_by_api_key` still identifies the key that made a change. The recorded actor is `user.email` in
+integration 0.3.0 and `user.id` in later versions, where `user.email` is set only for email addresses.
+
+### Possible investigation steps
+
+- Identify the key or team in `lite_llm.audit.object_id` and its owner, and the key that enabled the setting in
+  `lite_llm.audit.changed_by_api_key`. Enabling it on the acting key itself is the most suspicious case.
+- Search later audit records whose `lite_llm.audit.changed_by_api_key` is this key, or a key of this team. Several
+  different `user.email` values for one acting key show the header in use.
+- Confirm whether an approved portal or service needs the setting.
+
+### False positive analysis
+
+- Approved services that act on behalf of users can need the setting. Document them and add exceptions by key or team.
+
+### Response and remediation
+
+- Remove the setting if it is not approved, and review the changes made with the key since it was enabled.
+- Treat audit actors recorded for those changes as untrusted, and use `lite_llm.audit.changed_by_api_key` instead.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/audit_logs",
+]
+risk_score = 47
+rule_id = "6e3b5bd2-4a57-4ac9-9a32-aa586d091ede"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later and collect `lite_llm.audit`. Audit collection requires
+LiteLLM Enterprise with audit logging enabled. For API inputs, set the polling interval to one minute as a starting
+point. The default is 24 hours.
+
+In LiteLLM 1.114.2, `/team/update` records team `metadata` as a JSON string. Integration version 0.3.0 maps the field
+as an object and rejects these audit records into `logs-lite_llm.audit-*::failures`, so the setting enabled on an
+existing team is not detected until the integration parses the string. Keys, and teams created with the setting, are
+detected.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Tactic: Defense Evasion",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.audit-* METADATA _id, _version, _index
+| WHERE lite_llm.audit.table_name IN ("LiteLLM_VerificationToken", "LiteLLM_TeamTable")
+    AND event.action IN ("created", "updated")
+    // metadata is a flattened field; KQL reads its keys.
+    AND KQL("lite_llm.audit.updated_values.metadata.allow_litellm_changed_by_header: true")
+    AND NOT KQL("lite_llm.audit.before_value.metadata.allow_litellm_changed_by_header: true")
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email, user.id,
+       lite_llm.audit.changed_by_api_key, lite_llm.audit.table_name, lite_llm.audit.object_id
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1562"
+name = "Impair Defenses"
+reference = "https://attack.mitre.org/techniques/T1562/"
+[[rule.threat.technique.subtechnique]]
+id = "T1562.008"
+name = "Disable or Modify Cloud Logs"
+reference = "https://attack.mitre.org/techniques/T1562/008/"
+
+
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0007"
+name = "Defense Evasion"
+reference = "https://atlas.mitre.org/tactics/AML.TA0007/"
+
+[rule.investigation_fields]
+field_names = [
+    "user.email",
+    "user.id",
+    "lite_llm.audit.changed_by_api_key",
+    "lite_llm.audit.table_name",
+    "lite_llm.audit.object_id",
+]
+

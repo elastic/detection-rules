@@ -1,0 +1,172 @@
+[metadata]
+creation_date = "2026/12/18"
+integration = ["lite_llm"]
+maturity = "production"
+updated_date = "2026/12/23"
+
+[rule]
+author = ["Elastic"]
+description = """
+A stolen or shared LiteLLM virtual key can be used by callers across unrelated networks. This rule detects successful
+use of the same key across at least five public IPv4 /24 or IPv6 /48 prefixes within 15 minutes. Distributed egress can
+produce the same pattern.
+"""
+false_positives = [
+    """
+    Authorized global workers, application gateways with distributed egress, and intentionally shared workload
+    credentials.
+    """,
+]
+from = "now-15m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Virtual Key Active Across Multiple Public Networks"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Virtual Key Active Across Multiple Public Networks
+
+The rule groups successful requests by key fingerprint and gateway. Five public prefixes in 15 minutes is a starting
+heuristic for IP-based diversity. Prefixes can belong to the same provider or workload, so verify client attribution
+and expected egress.
+
+### Possible investigation steps
+
+- Recover the matching spend events using `Esql.key_hash`, the alert namespace, and a 15-minute event window before
+  the execution window ended. Compare `client.ip`, timestamps, user IDs, models, and usage.
+- Check how the gateway and trusted ingress derive the client IP. Corroborate observed sources with load balancer,
+  application, or identity logs.
+- Compare the prefixes with the key owner’s approved egress inventory. Investigate unusual request concurrency,
+  models, or spend for any unattributed client.
+
+### False positive analysis
+
+- Global workers, managed gateways, and applications with distributed egress may meet the threshold. Verify expected
+  networks and key scope before creating a narrow exception.
+
+### Response and remediation
+
+- If the activity indicates credential replay, block or rotate the key and identify legitimate consumers before
+  replacing it.
+- Review other keys provisioned or stored by the same workload and scope any unexpected model or tool access.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/blog/security-incident-oct-21-2026",
+    "https://cloud.google.com/blog/topics/threat-intelligence/llmjacking-monetizing-compromised-cloud-models",
+]
+risk_score = 47
+rule_id = "4ad17cc8-8bd1-4bdd-b50b-c83a400028b3"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.spend_tracking`.
+
+`client.ip` can be missing even behind trusted ingress. In LiteLLM 1.114.2, successful requests that pass through a
+`pre_call` guardrail have no `requester_ip_address` in the spend log. With `use_x_forwarded_for` enabled, LiteLLM stores
+the full `X-Forwarded-For` value, and integration version 0.3.0 drops `client.ip` when that value lists several
+addresses. Confirm that `client.ip` is populated for successful requests on guarded keys before relying on this rule.
+
+The rule schedule selects events by `event.ingested`, so events that arrive late are still evaluated. Events
+that arrive in one batch are evaluated together, so a long polling interval or a delayed export can group activity
+that happened more than 15 minutes apart. For API inputs, set the polling interval to one minute as a starting
+point. The default is 24 hours.
+
+Use a separate Elastic namespace per gateway to keep identities and activity from different gateways separate.
+
+Verify that `client.ip` contains the original client address from trusted ingress. Shared proxy addresses and
+untrusted forwarding headers make this rule unreliable.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Mitre Atlas: AML.T0012",
+    "Tactic: Initial Access",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.spend_tracking-*
+| WHERE event.outcome == "success"
+    AND event.id IS NOT NULL
+    AND client.ip IS NOT NULL
+| EVAL Esql.key_hash = CASE(lite_llm.spend_tracking.user_api_key_hash RLIKE "[0-9a-f]{64}",
+        lite_llm.spend_tracking.user_api_key_hash, lite_llm.spend_tracking.api_key)
+// The master key is logged as the literal "litellm_proxy_master_key" instead of a fingerprint.
+| WHERE (Esql.key_hash RLIKE "[0-9a-f]{64}" OR Esql.key_hash == "litellm_proxy_master_key")
+    AND CIDR_MATCH(client.ip, "0.0.0.0/0", "2000::/3")
+    AND NOT CIDR_MATCH(client.ip, "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+        "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16",
+        "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0/4",
+        "2001:db8::/32", "3fff::/20")
+| EVAL Esql.client_network = IP_PREFIX(client.ip, 24, 48)
+| STATS Esql.client_networks = COUNT_DISTINCT(Esql.client_network),
+        Esql.requests = COUNT_DISTINCT(event.id),
+        Esql.users = VALUES(user.id)
+  BY data_stream.namespace, Esql.key_hash
+| WHERE Esql.client_networks >= 5 AND Esql.requests >= 5
+| KEEP data_stream.namespace, Esql.key_hash, Esql.client_networks, Esql.requests, Esql.users
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1078"
+name = "Valid Accounts"
+reference = "https://attack.mitre.org/techniques/T1078/"
+
+
+[rule.threat.tactic]
+id = "TA0001"
+name = "Initial Access"
+reference = "https://attack.mitre.org/tactics/TA0001/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0012"
+name = "Valid Accounts"
+reference = "https://atlas.mitre.org/techniques/AML.T0012/"
+
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0004"
+name = "Initial Access"
+reference = "https://atlas.mitre.org/tactics/AML.TA0004/"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0091"
+name = "Use Alternate Authentication Material"
+reference = "https://atlas.mitre.org/techniques/AML.T0091/"
+[[rule.threat_mappings.threat.technique.subtechnique]]
+id = "AML.T0091.000"
+name = "Application Access Token"
+reference = "https://atlas.mitre.org/techniques/AML.T0091.000/"
+
+
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0015"
+name = "Lateral Movement"
+reference = "https://atlas.mitre.org/tactics/AML.TA0015/"
+
+[rule.alert_suppression]
+group_by = ["data_stream.namespace", "Esql.key_hash"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = ["Esql.client_networks", "Esql.requests", "Esql.users", "data_stream.namespace"]
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1
+
