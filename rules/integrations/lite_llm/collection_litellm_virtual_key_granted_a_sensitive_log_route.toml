@@ -2,14 +2,18 @@
 creation_date = "2026/12/18"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/18"
+min_stack_comments = "ES|QL MV_CONTAINS requires Elastic Stack 9.2.0 or later."
+min_stack_version = "9.2.0"
+updated_date = "2026/12/22"
 
 [rule]
 author = ["Elastic"]
 description = """
 A compromised administrator can grant a virtual key access to audit or spend records and use that access to identify
-users, workloads, model usage, and recent security changes. This rule detects a newly granted log route. The key must
-also pass the endpoint’s role checks before it can read records.
+users, workloads, model usage, and recent security changes. This rule detects a newly granted route that covers spend
+logs or audit records: an explicit path, a parent prefix such as `/spend` or `/global`, a wildcard, or a route group
+such as `spend_tracking_routes` or `admin_viewer_routes`. The key must also pass the endpoint’s role checks before it
+can read records.
 """
 false_positives = ["New or rotated credentials for authorized security monitoring or billing systems."]
 from = "now-9m"
@@ -21,16 +25,24 @@ note = """## Triage and analysis
 
 ### Investigating LiteLLM Virtual Key Granted a Sensitive Log Route
 
-An explicit `/audit` or `/spend/logs/v2` grant is a collection precursor. Audit records can reveal who changed keys
-and gateway controls. Spend records reveal usage and workload attribution. Confirm the key owner’s effective role and
-look for successful reads in gateway access logs. A missing prior route list can also reflect an omitted audit value.
+A grant that covers `/audit` or the spend-log endpoints is a collection precursor. LiteLLM matches `allowed_routes`
+by prefix and by route-group name, so `/spend`, `/global`, `/*`, `spend_tracking_routes`, `admin_viewer_routes`, and
+`management_routes` give the same or broader access as the explicit paths. Audit records can reveal who changed keys
+and gateway controls. Spend records reveal usage and workload attribution.
+
+Impact depends on the key owner. Every virtual key can call `/spend/logs/v2` for its own rows, so a route grant on an
+ordinary key exposes little. A key owned by a `proxy_admin` or `proxy_admin_viewer` user reads proxy-wide records once
+the route is granted. `Esql.key_owner` holds the owner from the audit snapshot when present. A missing prior route list
+can also reflect an omitted audit value.
 
 ### Possible investigation steps
 
-- Use `event.id` to retrieve the original audit event within the alert namespace. Compare the old and new route lists
-  and identify the virtual key using `lite_llm.audit.object_id`.
-- Verify the actor in `user.email`, the owner of the virtual key, and the approval for the route. Check whether the
-  owner has a role that can actually read the granted logs.
+- Use `event.id` to retrieve the original audit event within the alert namespace. Compare `Esql.previous_routes`,
+  `Esql.new_routes`, and `Esql.granted_routes`, and identify the virtual key using `lite_llm.audit.object_id`.
+- Verify the actor and the approval for the route. `user.email` holds the LiteLLM `changed_by` value, which a caller
+  with an opted-in key can set through the `litellm-changed-by` header. `lite_llm.audit.changed_by_api_key` identifies
+  the key that made the change.
+- Check the role of `Esql.key_owner`. Prioritize keys owned by `proxy_admin` or `proxy_admin_viewer` users.
 - Search gateway access logs for calls to the newly granted route by that key after the change. Review HTTP status,
   volume, caller IP, and time range to assess what data could have been returned.
 
@@ -77,12 +89,23 @@ query = '''
 from logs-lite_llm.audit-* METADATA _id, _version, _index
 | WHERE event.action IN ("created", "updated")
     AND lite_llm.audit.table_name == "LiteLLM_VerificationToken"
-| WHERE (MATCH(lite_llm.audit.updated_values.allowed_routes, "/audit")
-    AND NOT MATCH(lite_llm.audit.before_value.allowed_routes, "/audit"))
-    OR (MATCH(lite_llm.audit.updated_values.allowed_routes, "/spend/logs/v2")
-    AND NOT MATCH(lite_llm.audit.before_value.allowed_routes, "/spend/logs/v2"))
-| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action,
-       user.email, lite_llm.audit.object_id, lite_llm.audit.before_value.allowed_routes, lite_llm.audit.updated_values.allowed_routes
+    AND lite_llm.audit.updated_values.allowed_routes IS NOT NULL
+| EVAL Esql.granted_route = lite_llm.audit.updated_values.allowed_routes
+| MV_EXPAND Esql.granted_route
+// Routes that grant spend-log or audit reads, as exact paths, prefixes ("the route and anything under it"),
+// trailing wildcards, or route-group names.
+| WHERE Esql.granted_route RLIKE "/audit|/spend(/logs(/.*)?|/\\*)?|/global(/.*)?|/?\\*|(global_)?spend_tracking_routes|admin_viewer_routes|management_routes"
+    AND (lite_llm.audit.before_value.allowed_routes IS NULL
+      OR NOT MV_CONTAINS(lite_llm.audit.before_value.allowed_routes, Esql.granted_route))
+| STATS Esql.granted_routes = VALUES(Esql.granted_route),
+        Esql.previous_routes = VALUES(lite_llm.audit.before_value.allowed_routes),
+        Esql.new_routes = VALUES(lite_llm.audit.updated_values.allowed_routes),
+        Esql.key_owner = VALUES(COALESCE(lite_llm.audit.before_value.user_id, lite_llm.audit.updated_values.user_id))
+  BY _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email,
+     lite_llm.audit.object_id, lite_llm.audit.changed_by_api_key
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email,
+       lite_llm.audit.changed_by_api_key, lite_llm.audit.object_id, Esql.key_owner, Esql.granted_routes,
+       Esql.previous_routes, Esql.new_routes
 '''
 
 
@@ -112,7 +135,10 @@ reference = "https://atlas.mitre.org/tactics/AML.TA0009/"
 [rule.investigation_fields]
 field_names = [
     "user.email",
+    "lite_llm.audit.changed_by_api_key",
     "lite_llm.audit.object_id",
-    "lite_llm.audit.before_value.allowed_routes",
-    "lite_llm.audit.updated_values.allowed_routes",
+    "Esql.key_owner",
+    "Esql.granted_routes",
+    "Esql.previous_routes",
 ]
+
