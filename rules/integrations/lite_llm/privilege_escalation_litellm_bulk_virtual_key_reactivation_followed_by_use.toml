@@ -4,7 +4,7 @@ integration = ["lite_llm"]
 maturity = "production"
 min_stack_comments = "ES|QL SET unmapped_fields requires Elastic Stack 9.4.0 or later."
 min_stack_version = "9.4.0"
-updated_date = "2026/12/22"
+updated_date = "2026/12/23"
 
 [rule]
 author = ["Elastic"]
@@ -26,8 +26,9 @@ note = """## Triage and analysis
 
 This rule correlates a bulk reversal of key blocks with successful reuse of at least three keys. The audit record must
 show that each key was blocked before the action. For each resumed key, the latest recorded lifecycle change must be
-an unblock. The starting thresholds of five unblocks and three resumed keys distinguish broad restoration from an
-isolated recovery.
+an unblock. Lifecycle changes are unblocks of blocked keys, blocks, and deletions; repeated unblocks of keys that are
+already unblocked are ignored, so they cannot hide earlier reactivations. The starting thresholds of five unblocks and
+three resumed keys distinguish broad restoration from an isolated recovery.
 
 ### Possible investigation steps
 
@@ -97,7 +98,10 @@ from logs-lite_llm.audit-*, logs-lite_llm.spend_tracking-*
        unblocked = event.dataset == "lite_llm.audit" AND lite_llm.audit.before_value.blocked == true
          AND (event.action == "unblocked" OR (event.action == "updated" AND lite_llm.audit.updated_values.blocked == false)),
        success = event.dataset == "lite_llm.spend_tracking" AND event.outcome == "success",
-       lifecycle_change = event.dataset == "lite_llm.audit"
+       // Only real state changes count; repeated unblocks of keys that are already unblocked are ignored.
+       lifecycle_change = unblocked OR (event.dataset == "lite_llm.audit"
+         AND (event.action IN ("blocked", "deleted")
+           OR (event.action == "updated" AND lite_llm.audit.updated_values.blocked == true)))
 | WHERE Esql.key_id RLIKE "[0-9a-f]{64}" AND (lifecycle_change OR success)
 | INLINE STATS last_unblock = MAX(@timestamp) WHERE unblocked,
                last_state_change = MAX(@timestamp) WHERE lifecycle_change,
