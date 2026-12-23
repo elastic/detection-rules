@@ -2,17 +2,17 @@
 creation_date = "2026/12/18"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/18"
+updated_date = "2026/12/22"
 
 [rule]
 author = ["Elastic"]
 description = """
 Repeated LiteLLM authorization failures can indicate that a caller is testing the scope of a virtual key’s access to MCP
-tools. This rule detects at least five failed MCP tool calls from one key in 20 minutes with both HTTP 403 and LiteLLM’s
-key-specific access-denied reason.
+tools. This rule detects at least five failed MCP tool calls from one key in 20 minutes with both HTTP 403 and a LiteLLM
+key permission reason, at either the server or the tool level.
 """
 false_positives = ["An MCP client retrying after a planned change to its gateway key permissions."]
-from = "now-25m"
+from = "now-20m"
 interval = "5m"
 language = "esql"
 license = "Elastic License v2"
@@ -21,9 +21,10 @@ note = """## Triage and analysis
 
 ### Investigating LiteLLM Virtual Key Repeatedly Denied MCP Tool Access
 
-The alert counts failed `call_mcp_tool` requests with HTTP 403 and an `access_denied` reason identifying a key
-permission failure. The reason separates these events from generic upstream 403 responses. Spend tracking can omit the
-tool name.
+The alert counts failed `call_mcp_tool` requests with HTTP 403 and a key permission reason: a server the key may not
+access (`The key is not allowed to access server ...`) or a tool outside the key's or team's tool list
+(`Tool '...' is not allowed for your key/team on server ...`). The reason separates these events from generic upstream
+403 responses. Spend tracking can omit the tool name, but the tool-level reason includes it.
 
 ### Possible investigation steps
 
@@ -51,9 +52,10 @@ setup = """## Setup
 
 Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.spend_tracking`.
 
-For API inputs, set the polling interval to one minute as a starting point and verify collection lag during peak
-traffic. The default is 24 hours. For exported logs, confirm that delivery and ingestion fit the 20-minute event
-window.
+The rule schedule selects events by `event.ingested`, so events that arrive late are still evaluated. Events
+that arrive in one batch are evaluated together, so a long polling interval or a delayed export can group activity
+that happened more than 20 minutes apart. For API inputs, set the polling interval to one minute as a starting
+point. The default is 24 hours.
 
 Use a separate Elastic namespace per gateway to keep identities and activity from different gateways separate.
 
@@ -75,12 +77,14 @@ type = "esql"
 
 query = '''
 from logs-lite_llm.spend_tracking-*
-| WHERE @timestamp >= NOW() - 20 minutes
-    AND event.outcome == "failure"
+| WHERE event.outcome == "failure"
     AND event.id IS NOT NULL
     AND gen_ai.operation.name == "call_mcp_tool"
     AND error.code == "403"
-    AND lite_llm.spend_tracking.metadata.error_information.error_message LIKE "*access_denied*key is not allowed*"
+    // Server-level ("The key is not allowed to access server ...", "... any MCP servers") and tool-level
+    // ("Tool '...' is not allowed for your key/team on server ...") denials.
+    AND (lite_llm.spend_tracking.metadata.error_information.error_message LIKE "*key is not allowed to access*"
+      OR lite_llm.spend_tracking.metadata.error_information.error_message LIKE "*is not allowed for your key/team*")
     AND lite_llm.spend_tracking.api_key RLIKE "[0-9a-f]{64}"
 | STATS Esql.denied_calls = COUNT_DISTINCT(event.id),
         Esql.key_alias = VALUES(lite_llm.spend_tracking.metadata.user_api_key_alias),
@@ -120,3 +124,4 @@ field_names = ["Esql.key_alias", "Esql.denied_calls", "Esql.first_denial", "Esql
 [rule.alert_suppression.duration]
 unit = "h"
 value = 1
+

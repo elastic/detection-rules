@@ -4,7 +4,7 @@ integration = ["lite_llm"]
 maturity = "production"
 min_stack_comments = "ES|QL SET unmapped_fields requires Elastic Stack 9.4.0 or later."
 min_stack_version = "9.4.0"
-updated_date = "2026/12/18"
+updated_date = "2026/12/23"
 
 [rule]
 author = ["Elastic"]
@@ -16,7 +16,7 @@ when the original clients resolve to different countries and autonomous systems.
 false_positives = [
     "Approved multi-region workers, distributed gateways, or VPN egress that share the same virtual key.",
 ]
-from = "now-20m"
+from = "now-15m"
 interval = "5m"
 language = "esql"
 license = "Elastic License v2"
@@ -61,8 +61,15 @@ Install the Elastic LiteLLM integration version 0.3.0 or later and collect `lite
 namespace per gateway. Verify that `client.ip` identifies the original client through trusted ingress and that
 `client.geo.location`, `client.geo.country_iso_code`, and `client.as.number` are populated for public requests.
 
-For API inputs, set the polling interval to one minute as a starting point and verify collection lag during peak
-traffic. The default is 24 hours. For exported logs, confirm that delivery and ingestion fit the 15-minute event window.
+`client.ip` can be missing even behind trusted ingress. In LiteLLM 1.114.2, successful requests that pass through a
+`pre_call` guardrail have no `requester_ip_address` in the spend log. With `use_x_forwarded_for` enabled, LiteLLM stores
+the full `X-Forwarded-For` value, and integration version 0.3.0 drops `client.ip` when that value lists several
+addresses. Confirm that `client.ip` is populated for successful requests on guarded keys before relying on this rule.
+
+The rule schedule selects events by `event.ingested`, so events that arrive late are still evaluated. Events
+that arrive in one batch are evaluated together, so a long polling interval or a delayed export can group activity
+that happened more than 15 minutes apart. For API inputs, set the polling interval to one minute as a starting
+point. The default is 24 hours.
 """
 severity = "medium"
 tags = [
@@ -82,7 +89,7 @@ type = "esql"
 query = '''
 SET unmapped_fields = "nullify";
 from logs-lite_llm.spend_tracking-*
-| WHERE @timestamp >= NOW() - 15 minutes AND event.outcome == "success" AND event.id IS NOT NULL
+| WHERE event.outcome == "success" AND event.id IS NOT NULL
     AND client.ip IS NOT NULL AND client.geo.location IS NOT NULL
     AND client.geo.country_iso_code IS NOT NULL AND client.geo.country_iso_code != ""
     AND client.as.number > 0
@@ -96,7 +103,8 @@ from logs-lite_llm.spend_tracking-*
        observation = CONCAT(TO_STRING(TO_LONG(@timestamp)), "|", TO_STRING(client.ip), "|",
          client.geo.country_iso_code, "|", TO_STRING(client.as.number), "|",
          TO_STRING(ST_X(client.geo.location)), "|", TO_STRING(ST_Y(client.geo.location)), "|", event.id)
-| WHERE Esql.key_hash RLIKE "[0-9a-f]{64}"
+// The master key is logged as the literal "litellm_proxy_master_key" instead of a fingerprint.
+| WHERE (Esql.key_hash RLIKE "[0-9a-f]{64}" OR Esql.key_hash == "litellm_proxy_master_key")
 // Preserve the fields from the same request when events share a timestamp.
 | INLINE STATS anchor = MIN(observation) BY data_stream.namespace, Esql.key_hash
 | DISSECT anchor "%{}|%{first_ip}|%{first_country}|%{first_asn}|%{first_longitude}|%{first_latitude}|%{first_request}"
@@ -149,6 +157,23 @@ reference = "https://atlas.mitre.org/techniques/AML.T0012/"
 id = "AML.TA0004"
 name = "Initial Access"
 reference = "https://atlas.mitre.org/tactics/AML.TA0004/"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0091"
+name = "Use Alternate Authentication Material"
+reference = "https://atlas.mitre.org/techniques/AML.T0091/"
+[[rule.threat_mappings.threat.technique.subtechnique]]
+id = "AML.T0091.000"
+name = "Application Access Token"
+reference = "https://atlas.mitre.org/techniques/AML.T0091.000/"
+
+
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0015"
+name = "Lateral Movement"
+reference = "https://atlas.mitre.org/tactics/AML.TA0015/"
 
 [rule.alert_suppression]
 group_by = ["data_stream.namespace", "Esql.key_hash"]
@@ -166,3 +191,4 @@ field_names = [
 [rule.alert_suppression.duration]
 unit = "h"
 value = 1
+

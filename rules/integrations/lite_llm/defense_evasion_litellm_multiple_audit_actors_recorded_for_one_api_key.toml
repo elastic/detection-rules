@@ -1,0 +1,145 @@
+[metadata]
+creation_date = "2026/12/23"
+integration = ["lite_llm"]
+maturity = "production"
+updated_date = "2026/12/23"
+
+[rule]
+author = ["Elastic"]
+description = """
+LiteLLM records the actor of each management change as `changed_by` and the key that made it as `changed_by_api_key`. A
+caller whose key allows the `litellm-changed-by` header can set `changed_by` to any value on each request, to blame
+another user or to spread bulk changes across several actors so that per-actor thresholds are not met. This rule detects
+one acting key recorded with three or more different actors within the rule window.
+"""
+false_positives = [
+    """
+    Internal portals or automation that are approved to make LiteLLM changes on behalf of several named users with one
+    service key.
+    """,
+]
+from = "now-15m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Multiple Audit Actors Recorded for One API Key"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Multiple Audit Actors Recorded for One API Key
+
+Without the `litellm-changed-by` header, every change made with one key records the same actor. Several actors for one
+`lite_llm.audit.changed_by_api_key` mean the caller set the actor per request.
+`Esql.actors` holds the recorded actors: `user.email` in integration 0.3.0, `user.id` in later versions.
+
+### Possible investigation steps
+
+- Identify the acting key in `lite_llm.audit.changed_by_api_key`, its owner, and when its metadata allowed the header.
+- Review `Esql.actors` for names of real users who did not make the changes, and `Esql.tables` and `Esql.actions` for
+  what was changed. Several deletions or permission changes under different actors suggest threshold evasion.
+- Retrieve the audit records for the key and window and reconstruct the changes.
+
+### False positive analysis
+
+- Approved services that act on behalf of users record those users as actors. Confirm the service and add an
+  exception for its key.
+- With integration 0.3.0, an audit record with an empty `changed_by` has no `user.email`, and the rule falls back to
+  `user.id`, which in 0.3.0 is the changed user. A key without a user ID that changes several users' objects can then
+  show several actors. LiteLLM leaves `changed_by` empty only for such keys when no proxy admin name is set.
+
+### Response and remediation
+
+- Disable `allow_litellm_changed_by_header` on the key or team, rotate the key if it is misused, and review the changes.
+- Attribute the changes to the acting key, not to the recorded actors.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/audit_logs",
+]
+risk_score = 73
+rule_id = "7620e702-ab06-4cee-9ab2-ed2c3d7eb82e"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later and collect `lite_llm.audit`. Audit collection requires
+LiteLLM Enterprise with audit logging enabled. The rule schedule selects events by `event.ingested`. Events that arrive
+in one batch are evaluated together, so a long polling interval can group changes made more than 15 minutes apart. For
+API inputs, set the polling interval to one minute as a starting point. The default is 24 hours.
+"""
+severity = "high"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Tactic: Defense Evasion",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.audit-*
+// The recorded actor (LiteLLM changed_by) is user.email in integration 0.3.0. Later versions store it in user.id and
+// set user.email only when the value is an email address.
+| EVAL Esql.actor = CASE(user.email IS NOT NULL AND user.email != "", user.email, user.id)
+| WHERE lite_llm.audit.changed_by_api_key IS NOT NULL AND lite_llm.audit.changed_by_api_key != ""
+    AND Esql.actor IS NOT NULL AND Esql.actor != ""
+| STATS Esql.actor_count = COUNT_DISTINCT(Esql.actor),
+        Esql.actors = VALUES(Esql.actor),
+        Esql.change_count = COUNT(*),
+        Esql.tables = VALUES(lite_llm.audit.table_name),
+        Esql.actions = VALUES(event.action),
+        Esql.object_ids = VALUES(lite_llm.audit.object_id),
+        Esql.first_seen = MIN(@timestamp),
+        Esql.last_seen = MAX(@timestamp)
+  BY data_stream.namespace, lite_llm.audit.changed_by_api_key
+| WHERE Esql.actor_count >= 3
+| KEEP data_stream.namespace, lite_llm.audit.changed_by_api_key, Esql.actor_count, Esql.actors, Esql.change_count,
+       Esql.tables, Esql.actions, Esql.object_ids, Esql.first_seen, Esql.last_seen
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1562"
+name = "Impair Defenses"
+reference = "https://attack.mitre.org/techniques/T1562/"
+[[rule.threat.technique.subtechnique]]
+id = "T1562.008"
+name = "Disable or Modify Cloud Logs"
+reference = "https://attack.mitre.org/techniques/T1562/008/"
+
+
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0074"
+name = "Masquerading"
+reference = "https://atlas.mitre.org/techniques/AML.T0074/"
+
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0007"
+name = "Defense Evasion"
+reference = "https://atlas.mitre.org/tactics/AML.TA0007/"
+
+[rule.alert_suppression]
+group_by = ["data_stream.namespace", "lite_llm.audit.changed_by_api_key"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = ["lite_llm.audit.changed_by_api_key", "Esql.actor_count", "Esql.actors", "Esql.tables", "Esql.actions"]
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1
+

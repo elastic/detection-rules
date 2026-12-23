@@ -2,7 +2,7 @@
 creation_date = "2026/12/18"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/18"
+updated_date = "2026/12/22"
 
 [rule]
 author = ["Elastic"]
@@ -73,7 +73,7 @@ type = "esql"
 query = '''
 from logs-lite_llm.audit-* METADATA _id, _version, _index
 | WHERE event.action == "deleted" AND lite_llm.audit.table_name == "LiteLLM_GuardrailsTable"
-| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email, lite_llm.audit.object_id
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email, lite_llm.audit.changed_by_api_key, lite_llm.audit.object_id
 '''
 
 
@@ -106,4 +106,5 @@ name = "Defense Evasion"
 reference = "https://atlas.mitre.org/tactics/AML.TA0007/"
 
 [rule.investigation_fields]
-field_names = ["user.email", "lite_llm.audit.object_id", "event.id"]
+field_names = ["user.email", "lite_llm.audit.changed_by_api_key", "lite_llm.audit.object_id", "event.id"]
+

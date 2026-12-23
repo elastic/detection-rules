@@ -2,7 +2,7 @@
 creation_date = "2026/12/18"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/18"
+updated_date = "2026/12/22"
 
 [rule]
 author = ["Elastic"]
@@ -14,7 +14,7 @@ failure in 15 minutes.
 false_positives = [
     "An optional or logging-only guardrail is unavailable while an enforcement guardrail continues to function.",
 ]
-from = "now-20m"
+from = "now-15m"
 interval = "5m"
 language = "esql"
 license = "Elastic License v2"
@@ -25,11 +25,12 @@ note = """## Triage and analysis
 
 A successful request and a failed guardrail response appear together in the spend record. Determine which guardrail
 failed and whether policy allowed the gateway to proceed. `Esql.key_count` and `Esql.model_aliases` help scope the
-affected workloads when a recorded user represents several clients.
+affected workloads when a recorded user represents several clients. `Esql.identity` is the recorded user, or the key
+fingerprint for keys without an owner.
 
 ### Possible investigation steps
 
-- Pivot from `user.id` and the alert time range to successful spend events with guardrail failures. Record request
+- Pivot from `Esql.identity` (`user.id` or `lite_llm.spend_tracking.api_key`) and the alert time range to successful spend events with guardrail failures. Record request
   IDs, the guardrail and hook, and the affected model aliases.
 - Compare the effective guardrail policy for the workload with gateway and guardrail provider logs. Check for an
   outage, a timeout, or a configuration change around the start of the errors.
@@ -57,9 +58,16 @@ setup = """## Setup
 
 Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.spend_tracking`.
 
-For API inputs, set the polling interval to one minute as a starting point and verify collection lag during peak
-traffic. The default is 24 hours. For exported logs, confirm that delivery and ingestion fit the 15-minute event
-window.
+The rule depends on LiteLLM recording `guardrail_failed_to_respond`. In LiteLLM 1.114.2 that status was recorded when a
+`logging_only` guardrail failed. A `pre_call` or `during_call` `generic_guardrail_api` guardrail with
+`unreachable_fallback: fail_open` records `success` when its endpoint is unreachable or returns 502/503/504, so
+requests that bypass an unavailable enforcing guardrail this way do not reach this rule. Test the fail-open behavior of
+the guardrail types in use before relying on the rule for them.
+
+The rule schedule selects events by `event.ingested`, so events that arrive late are still evaluated. Events
+that arrive in one batch are evaluated together, so a long polling interval or a delayed export can group activity
+that happened more than 15 minutes apart. For API inputs, set the polling interval to one minute as a starting
+point. The default is 24 hours.
 
 Use a separate Elastic namespace per gateway to keep identities and activity from different gateways separate.
 """
@@ -78,20 +86,21 @@ type = "esql"
 
 query = '''
 from logs-lite_llm.spend_tracking-*
-| WHERE @timestamp >= NOW() - 15 minutes
-    AND event.outcome == "success"
+| WHERE event.outcome == "success"
     AND event.id IS NOT NULL
-    AND user.id IS NOT NULL
-    AND user.id != ""
     AND MATCH(lite_llm.spend_tracking.metadata.guardrail_information.guardrail_status, "guardrail_failed_to_respond")
+// Keys without an owner (service keys) record no user.id; fall back to the key fingerprint.
+| EVAL Esql.identity = CASE(user.id IS NOT NULL AND user.id != "", user.id, lite_llm.spend_tracking.api_key)
+| WHERE Esql.identity IS NOT NULL AND Esql.identity != ""
 | STATS Esql.requests = COUNT_DISTINCT(event.id),
         Esql.key_count = COUNT_DISTINCT(lite_llm.spend_tracking.api_key) WHERE lite_llm.spend_tracking.api_key RLIKE "[0-9a-f]{64}",
         Esql.model_aliases = VALUES(lite_llm.spend_tracking.model_group),
         Esql.first_seen = MIN(@timestamp),
-        Esql.last_seen = MAX(@timestamp)
-  BY data_stream.namespace, user.id
+        Esql.last_seen = MAX(@timestamp),
+        user.id = VALUES(user.id)
+  BY data_stream.namespace, Esql.identity
 | WHERE Esql.requests >= 5
-| KEEP data_stream.namespace, user.id, Esql.requests, Esql.key_count, Esql.model_aliases, Esql.first_seen, Esql.last_seen
+| KEEP data_stream.namespace, Esql.identity, user.id, Esql.requests, Esql.key_count, Esql.model_aliases, Esql.first_seen, Esql.last_seen
 '''
 
 
@@ -114,12 +123,21 @@ name = "Defense Evasion"
 reference = "https://atlas.mitre.org/tactics/AML.TA0007/"
 
 [rule.alert_suppression]
-group_by = ["data_stream.namespace", "user.id"]
+group_by = ["data_stream.namespace", "Esql.identity"]
 missing_fields_strategy = "doNotSuppress"
 
 [rule.investigation_fields]
-field_names = ["user.id", "Esql.requests", "Esql.key_count", "Esql.model_aliases", "Esql.first_seen", "Esql.last_seen"]
+field_names = [
+    "Esql.identity",
+    "user.id",
+    "Esql.requests",
+    "Esql.key_count",
+    "Esql.model_aliases",
+    "Esql.first_seen",
+    "Esql.last_seen",
+]
 
 [rule.alert_suppression.duration]
 unit = "h"
 value = 1
+

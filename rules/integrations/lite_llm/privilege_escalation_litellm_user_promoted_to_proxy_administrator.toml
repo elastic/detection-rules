@@ -2,14 +2,14 @@
 creation_date = "2026/12/18"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/18"
+updated_date = "2026/12/23"
 
 [rule]
 author = ["Elastic"]
 description = """
 Promoting an existing user to LiteLLM proxy administrator can give a compromised or malicious account control over
-credentials, model routing, and gateway policy. This rule flags a recorded transition from a non-admin role to
-`proxy_admin`.
+credentials, model routing, and gateway policy. This rule flags a recorded transition to `proxy_admin` from a non-admin
+role or from no role.
 """
 false_positives = ["Approved administrator promotion and identity synchronization."]
 from = "now-9m"
@@ -68,6 +68,7 @@ tags = [
     "Use Case: Threat Detection",
     "Resources: Investigation Guide",
     "Rule Type: ES|QL",
+    "Tactic: Persistence",
     "Tactic: Privilege Escalation",
 ]
 timestamp_override = "event.ingested"
@@ -77,12 +78,11 @@ query = '''
 from logs-lite_llm.audit-* METADATA _id, _version, _index
 | WHERE event.action == "updated"
     AND lite_llm.audit.table_name == "LiteLLM_UserTable"
-    AND lite_llm.audit.before_value.user_role IS NOT NULL
-    AND lite_llm.audit.before_value.user_role != ""
-    AND lite_llm.audit.before_value.user_role != "proxy_admin"
+    // Users created without a role have no prior user_role; updated_values only lists changed fields.
+    AND COALESCE(lite_llm.audit.before_value.user_role, "") != "proxy_admin"
     AND lite_llm.audit.updated_values.user_role == "proxy_admin"
 | KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action,
-       user.email, lite_llm.audit.object_id, lite_llm.audit.before_value.user_role, lite_llm.audit.updated_values.user_role
+       user.email, lite_llm.audit.changed_by_api_key, lite_llm.audit.object_id, lite_llm.audit.before_value.user_role, lite_llm.audit.updated_values.user_role
 '''
 
 
@@ -98,6 +98,18 @@ reference = "https://attack.mitre.org/techniques/T1098/"
 id = "TA0004"
 name = "Privilege Escalation"
 reference = "https://attack.mitre.org/tactics/TA0004/"
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
 [[rule.threat_mappings]]
 framework = "MITRE ATLAS"
 version = "2026.09"
@@ -112,7 +124,9 @@ reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
 [rule.investigation_fields]
 field_names = [
     "user.email",
+    "lite_llm.audit.changed_by_api_key",
     "lite_llm.audit.object_id",
     "lite_llm.audit.before_value.user_role",
     "lite_llm.audit.updated_values.user_role",
 ]
+

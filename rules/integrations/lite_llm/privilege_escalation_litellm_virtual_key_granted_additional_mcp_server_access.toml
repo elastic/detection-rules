@@ -4,14 +4,14 @@ integration = ["lite_llm"]
 maturity = "production"
 min_stack_comments = "ES|QL SET unmapped_fields requires Elastic Stack 9.4.0 or later."
 min_stack_version = "9.4.0"
-updated_date = "2026/12/18"
+updated_date = "2026/12/22"
 
 [rule]
 author = ["Elastic"]
 description = """
 Broad MCP entitlements on a LiteLLM virtual key can expose additional tools, privileged operations, or connected data if
-the key is abused. This rule flags a recorded expansion of direct access to at least three distinct MCP servers,
-including at least one server absent from the key's prior entitlement list.
+the key is abused. This rule flags a key update that grants direct access to at least three distinct MCP servers,
+including at least one server absent from the key's prior entitlement list or when the key had no servers before.
 """
 false_positives = ["Approved onboarding or replacement of a key for a multi-tool agent."]
 from = "now-9m"
@@ -23,8 +23,9 @@ note = """## Triage and analysis
 
 ### Investigating LiteLLM Virtual Key Granted Additional MCP Server Access
 
-The alert shows the direct server IDs before and after the change. It requires a recorded prior server list. Team or
-toolset permissions can still affect the key's effective scope.
+The alert shows the direct server IDs before and after the change. An empty prior list means the key had no direct
+server access, because the integration drops empty lists. Keys created with broad access, and grants through MCP
+access groups or toolsets, are not covered. Team or toolset permissions can still affect the key's effective scope.
 
 ### Possible investigation steps
 
@@ -79,12 +80,13 @@ SET unmapped_fields = "nullify";
 from logs-lite_llm.audit-* METADATA _id, _version, _index
 | WHERE event.action == "updated"
     AND lite_llm.audit.table_name == "LiteLLM_VerificationToken"
-    AND lite_llm.audit.before_value.object_permission.mcp_servers IS NOT NULL
     AND lite_llm.audit.updated_values.object_permission.mcp_servers IS NOT NULL
     AND MV_COUNT(MV_DEDUPE(lite_llm.audit.updated_values.object_permission.mcp_servers)) >= 3
-    AND NOT MV_CONTAINS(lite_llm.audit.before_value.object_permission.mcp_servers,
-      lite_llm.audit.updated_values.object_permission.mcp_servers)
-| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email,
+    // The integration drops empty lists, so a key that had no servers has no prior list.
+    AND (lite_llm.audit.before_value.object_permission.mcp_servers IS NULL
+      OR NOT MV_CONTAINS(lite_llm.audit.before_value.object_permission.mcp_servers,
+        lite_llm.audit.updated_values.object_permission.mcp_servers))
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email, lite_llm.audit.changed_by_api_key,
        lite_llm.audit.object_id, lite_llm.audit.before_value.object_permission.mcp_servers,
        lite_llm.audit.updated_values.object_permission.mcp_servers
 '''
@@ -116,7 +118,9 @@ reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
 [rule.investigation_fields]
 field_names = [
     "user.email",
+    "lite_llm.audit.changed_by_api_key",
     "lite_llm.audit.object_id",
     "lite_llm.audit.before_value.object_permission.mcp_servers",
     "lite_llm.audit.updated_values.object_permission.mcp_servers",
 ]
+

@@ -1,0 +1,187 @@
+[metadata]
+creation_date = "2026/12/23"
+integration = ["lite_llm"]
+maturity = "production"
+updated_date = "2026/12/23"
+
+[rule]
+author = ["Elastic"]
+description = """
+A stolen or leaked LiteLLM virtual key is often used to run large volumes of model requests at the gateway owner's
+expense (LLMjacking). This rule compares each key's successful requests that arrived during the last hour with the same
+key's hourly activity over the previous 24 hours. It flags a key whose request count, spend, or token usage is at least
+five times its busiest baseline hour and above a minimum, or a new or rarely used key whose usage is high from the
+start.
+"""
+false_positives = [
+    """
+    Planned batch jobs, evaluations, backfills, or a new application rolling out on an existing key. Keys created for
+    load tests or one-off migrations have no baseline and can meet the higher minimum for keys without history.
+    """,
+]
+from = "now-25h"
+interval = "15m"
+language = "esql"
+license = "Elastic License v2"
+name = "LiteLLM Virtual Key Spend or Request Volume Spike"
+note = """## Triage and analysis
+
+### Investigating LiteLLM Virtual Key Spend or Request Volume Spike
+
+The current window holds successful requests that arrived (`event.ingested`) during the last hour. The baseline holds
+the key's earlier requests in the 24-hour lookback, grouped by the hour in which they ran (`@timestamp`).
+`Esql.baseline_hours` is the number of active baseline hours. A key is compared with its own baseline only when it has
+at least three: the first hour of a key's activity is usually partial, and a key that had only one or two requests in
+it would otherwise alert on normal use in its second hour. The thresholds are starting points: five times the busiest
+baseline hour and at least 200 requests, 20 spend units, or 200,000 tokens for keys with a baseline, and 1,000
+requests, 100 spend units, or 1,000,000 tokens for keys with fewer than three baseline hours. Spend uses the currency
+and prices configured in LiteLLM.
+
+### Possible investigation steps
+
+- Identify the key with `Esql.key_hash` and `Esql.key_alias`, and its owner, team, and purpose.
+- Compare `Esql.current_requests`, `Esql.current_spend`, and `Esql.current_tokens` with the `Esql.baseline_max_*`
+  values to see which dimension changed. A spend spike without a request spike points to a switch to more expensive
+  models; review `Esql.current_models`.
+- Review `Esql.current_client_ips` for new networks, hosting providers, or countries, and check whether the key was
+  recently created, unblocked, or granted more models or budget.
+- Pull the key's spend records for the window and review prompts, user agents, and request tags if they are logged.
+
+### False positive analysis
+
+- Batch jobs, evaluations, and backfills can increase usage sharply. Confirm the job owner and schedule.
+- A new application or tenant moved onto an existing key changes its baseline. Consider separate keys per workload.
+
+### Response and remediation
+
+- Block or rotate the key if the usage is not approved, and set or lower its budget and rate limits.
+- Review spend and provider invoices for the period and look for other keys used from the same networks.
+"""
+references = [
+    "https://www.elastic.co/docs/reference/integrations/lite_llm",
+    "https://docs.litellm.ai/docs/proxy/cost_tracking",
+    "https://docs.litellm.ai/docs/proxy/users",
+]
+risk_score = 47
+rule_id = "38f06ea2-ce48-472d-a4a4-d5e2faae990d"
+setup = """## Setup
+
+Install the Elastic LiteLLM integration version 0.3.0 or later and collect `lite_llm.spend_tracking`. The rule needs
+24 hours of spend records for a key before it can compare the key with its own baseline.
+
+The current window is based on `event.ingested`. With a long polling interval, a whole batch of older requests arrives
+at once and is counted in the current window. For API inputs, set the polling interval to one minute as a starting
+point. The default is 24 hours.
+
+The rule reads 25 hours of spend records on every run. In large deployments, consider a longer interval or a separate
+rule per gateway namespace, and adjust the minimums to the gateway's normal volume and pricing.
+"""
+severity = "medium"
+tags = [
+    "Domain: GenAI",
+    "Platform: LiteLLM",
+    "Data Source: LiteLLM",
+    "Use Case: Threat Detection",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Tactic: Impact",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from logs-lite_llm.spend_tracking-*
+| WHERE event.outcome == "success"
+    AND lite_llm.spend_tracking.api_key IS NOT NULL AND lite_llm.spend_tracking.api_key != ""
+// Requests that arrived during the last hour form the current window. Earlier requests form an hourly baseline by the
+// hour in which they ran.
+| EVAL current = event.ingested >= NOW() - 1 hour,
+       hour_bucket = CASE(current, "current", TO_STRING(DATE_TRUNC(1 hour, @timestamp)))
+| STATS hour_requests = COUNT(*),
+        hour_spend = SUM(lite_llm.spend_tracking.spend),
+        hour_tokens = SUM(lite_llm.spend_tracking.total_tokens),
+        hour_models = VALUES(lite_llm.spend_tracking.model_group),
+        hour_aliases = VALUES(lite_llm.spend_tracking.metadata.user_api_key_alias),
+        hour_ips = VALUES(client.ip)
+  BY data_stream.namespace, Esql.key_hash = lite_llm.spend_tracking.api_key, hour_bucket
+| EVAL current = hour_bucket == "current"
+| STATS Esql.current_requests = SUM(hour_requests) WHERE current,
+        Esql.current_spend = SUM(hour_spend) WHERE current,
+        Esql.current_tokens = SUM(hour_tokens) WHERE current,
+        Esql.baseline_hours = COUNT(*) WHERE NOT current,
+        Esql.baseline_max_requests = MAX(hour_requests) WHERE NOT current,
+        Esql.baseline_max_spend = MAX(hour_spend) WHERE NOT current,
+        Esql.baseline_max_tokens = MAX(hour_tokens) WHERE NOT current,
+        Esql.current_models = VALUES(hour_models) WHERE current,
+        Esql.current_client_ips = VALUES(hour_ips) WHERE current,
+        Esql.key_alias = VALUES(hour_aliases)
+  BY data_stream.namespace, Esql.key_hash
+| WHERE Esql.current_requests IS NOT NULL
+| EVAL Esql.current_spend = COALESCE(Esql.current_spend, 0.0),
+       Esql.current_tokens = COALESCE(Esql.current_tokens, 0),
+       Esql.baseline_max_spend = COALESCE(Esql.baseline_max_spend, 0.0),
+       Esql.baseline_max_tokens = COALESCE(Esql.baseline_max_tokens, 0)
+// A key needs three active baseline hours, so that at least one of them is a full hour of its normal use.
+| WHERE (Esql.baseline_hours >= 3
+      AND ((Esql.current_requests >= 200 AND Esql.current_requests >= 5 * Esql.baseline_max_requests)
+        OR (Esql.current_spend >= 20 AND Esql.current_spend >= 5 * Esql.baseline_max_spend)
+        OR (Esql.current_tokens >= 200000 AND Esql.current_tokens >= 5 * Esql.baseline_max_tokens)))
+    OR (Esql.baseline_hours < 3
+      AND (Esql.current_requests >= 1000 OR Esql.current_spend >= 100 OR Esql.current_tokens >= 1000000))
+| KEEP data_stream.namespace, Esql.key_hash, Esql.key_alias, Esql.current_requests, Esql.current_spend,
+       Esql.current_tokens, Esql.baseline_hours, Esql.baseline_max_requests, Esql.baseline_max_spend,
+       Esql.baseline_max_tokens, Esql.current_models, Esql.current_client_ips
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1496"
+name = "Resource Hijacking"
+reference = "https://attack.mitre.org/techniques/T1496/"
+[[rule.threat.technique.subtechnique]]
+id = "T1496.004"
+name = "Cloud Service Hijacking"
+reference = "https://attack.mitre.org/techniques/T1496/004/"
+
+
+
+[rule.threat.tactic]
+id = "TA0040"
+name = "Impact"
+reference = "https://attack.mitre.org/tactics/TA0040/"
+[[rule.threat_mappings]]
+framework = "MITRE ATLAS"
+version = "2026.09"
+[[rule.threat_mappings.threat]]
+framework = "MITRE ATLAS"
+[[rule.threat_mappings.threat.technique]]
+id = "AML.T0034"
+name = "Cost Harvesting"
+reference = "https://atlas.mitre.org/techniques/AML.T0034/"
+
+
+[rule.threat_mappings.threat.tactic]
+id = "AML.TA0011"
+name = "Impact"
+reference = "https://atlas.mitre.org/tactics/AML.TA0011/"
+
+[rule.alert_suppression]
+group_by = ["data_stream.namespace", "Esql.key_hash"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = [
+    "Esql.key_alias",
+    "Esql.current_requests",
+    "Esql.current_spend",
+    "Esql.baseline_max_requests",
+    "Esql.baseline_max_spend",
+    "Esql.current_models",
+]
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 6
+

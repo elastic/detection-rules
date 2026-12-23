@@ -4,7 +4,7 @@ integration = ["lite_llm"]
 maturity = "production"
 min_stack_comments = "ES|QL INLINE STATS requires Elastic Stack 9.3.0 or later."
 min_stack_version = "9.4.0"
-updated_date = "2026/12/18"
+updated_date = "2026/12/23"
 
 [rule]
 author = ["Elastic"]
@@ -14,7 +14,7 @@ capabilities or data handling paths outside the original grant. This rule flags 
 three denials and the first subsequent success for that key and alias in 20 minutes.
 """
 false_positives = ["Approved model rollout following application permission errors."]
-from = "now-25m"
+from = "now-20m"
 interval = "5m"
 language = "esql"
 license = "Elastic License v2"
@@ -58,9 +58,10 @@ setup = """## Setup
 Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` and `lite_llm.spend_tracking`
 in the same namespace for each gateway. Audit collection requires LiteLLM Enterprise with audit logging enabled.
 
-For API inputs, set the polling interval to one minute as a starting point and verify collection lag during peak
-traffic. The default is 24 hours. For exported logs, confirm that delivery and ingestion fit the 20-minute event
-window.
+The rule schedule selects events by `event.ingested`, so events that arrive late are still evaluated. Events
+that arrive in one batch are evaluated together, so a long polling interval or a delayed export can group activity
+that happened more than 20 minutes apart. For API inputs, set the polling interval to one minute as a starting
+point. The default is 24 hours.
 """
 severity = "medium"
 tags = [
@@ -77,8 +78,7 @@ type = "esql"
 
 query = '''
 from logs-lite_llm.audit-*, logs-lite_llm.spend_tracking-*
-| WHERE @timestamp >= NOW() - 20 minutes
-    AND event.dataset IN ("lite_llm.audit", "lite_llm.spend_tracking")
+| WHERE event.dataset IN ("lite_llm.audit", "lite_llm.spend_tracking")
 | EVAL Esql.key_id = COALESCE(lite_llm.audit.object_id, lite_llm.spend_tracking.api_key),
        audit_update = lite_llm.audit.table_name == "LiteLLM_VerificationToken" AND event.action == "updated"
          AND lite_llm.audit.before_value.models IS NOT NULL AND lite_llm.audit.updated_values.models IS NOT NULL
@@ -149,3 +149,4 @@ field_names = ["Esql.key_alias", "Esql.model", "Esql.actor", "Esql.grant_event_i
 [rule.alert_suppression.duration]
 unit = "h"
 value = 1
+
