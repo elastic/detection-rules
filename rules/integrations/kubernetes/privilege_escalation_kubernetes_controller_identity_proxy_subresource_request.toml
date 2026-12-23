@@ -1,0 +1,177 @@
+[metadata]
+creation_date = "2026/12/15"
+integration = ["kubernetes"]
+maturity = "production"
+updated_date = "2026/12/18"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects requests to the pods, services, or nodes proxy subresource, whether allowed or denied, made by the
+generic-garbage-collector service account or the kube-controller-manager identity. These identities do not normally
+proxy requests through the API server to workloads or kubelets. Unexpected proxy use may indicate credential misuse or
+an attempt to exploit CVE-2026-126533.
+"""
+language = "esql"
+license = "Elastic License v2"
+name = "Kubernetes Controller Identity Requested Proxy Subresource"
+note = """## Triage and analysis
+
+### Investigating Kubernetes Controller Identity Requested Proxy Subresource
+
+The `proxy` subresource of pods, services, and nodes forwards a request from the API server to a workload or kubelet.
+CVE-2026-126533 can cause the garbage collector to make an unexpected proxy request and expose its credential.
+The rule matches both allowed and denied requests. An allowed request is the exploitation path, because the garbage
+collector's role grants get on all resources, including `pods/proxy`. A denied request means the identity was used for
+something its role does not permit, which indicates an attempt with a stolen credential.
+
+### Possible investigation steps
+
+- Use `Esql.cluster_scope` to identify the cluster.
+- Review `kubernetes.audit.requestURI` and `kubernetes.audit.objectRef.namespace` / `kubernetes.audit.objectRef.name`
+  to identify the targeted pod, service, or node.
+- Check `kubernetes.audit.annotations.authorization_k8s_io/decision` to see whether the request was allowed or denied.
+- Identify who created the targeted object and review their recent Kubernetes activity.
+- Check `kubernetes.audit.responseStatus.code`. A redirect response warrants checking control plane egress and
+  subsequent requests for evidence of credential exposure. Use `kubernetes.audit.auditID` to find other audit stages
+  for the same request.
+- Search for subsequent requests by the same identity from a non-control-plane source IP or with a user agent other
+  than `kube-controller-manager/`.
+- Check the kube-controller-manager version against the fixed releases (1.37.4, 1.36.8, 1.35.12).
+
+### False positive analysis
+
+- No legitimate use is expected on supported Kubernetes versions. Very old clusters where the horizontal pod
+  autoscaler queried Heapster through the services proxy can match.
+
+### Response and remediation
+
+- Delete the targeted pod or service and the object carrying the malformed owner reference.
+- Rotate the controller's credentials by restarting kube-controller-manager, and delete any legacy token secrets for
+  the affected service account.
+- Assume every Secret readable by the identity is exposed and rotate high-value secrets.
+- Upgrade kube-controller-manager to a fixed release. Until then, deploy the advisory's ValidatingAdmissionPolicies that
+  reject owner reference names containing `/` or `%` and deny proxy subresource requests from controller identities.
+"""
+references = [
+    "https://research.jfrog.com/post/garbage-in-tokens-out/",
+    "https://kubernetes.io/docs/concepts/cluster-administration/proxies/",
+]
+risk_score = 73
+rule_id = "0d674ff6-69ea-48ab-8509-75beb8a997f1"
+setup = """## Setup
+
+Collect Kubernetes audit logs at the `Metadata` level or higher for proxy subresource requests, and do not list
+`ResponseStarted` under `omitStages` in the audit policy.
+
+The rule uses `orchestrator.cluster.id`, then `orchestrator.cluster.name`, to identify the cluster within a data stream
+namespace. Populate one of these fields consistently, or collect each cluster's audit logs under a separate Elastic
+Agent data stream namespace.
+"""
+severity = "high"
+tags = [
+    "Data Source: Kubernetes",
+    "Domain: Kubernetes",
+    "Use Case: Threat Detection",
+    "Use Case: Vulnerability",
+    "Tactic: Privilege Escalation",
+    "Tactic: Credential Access",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Platform: Kubernetes",
+    "Domain: Containers",
+    "Domain: Cloud",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+FROM logs-kubernetes.audit_logs-* METADATA _id, _index, _version
+| WHERE data_stream.dataset == "kubernetes.audit_logs"
+    AND kubernetes.audit.stage == "ResponseStarted"
+    AND kubernetes.audit.user.username IN (
+      "system:serviceaccount:kube-system:generic-garbage-collector",
+      "system:kube-controller-manager"
+    )
+    AND kubernetes.audit.objectRef.resource IN ("pods", "services", "nodes")
+    AND kubernetes.audit.objectRef.subresource == "proxy"
+| EVAL
+    Esql.cluster_scope = CONCAT(data_stream.namespace, "/", CASE(
+      orchestrator.cluster.id IS NOT NULL, CONCAT("id:", orchestrator.cluster.id),
+      orchestrator.cluster.name IS NOT NULL, CONCAT("name:", orchestrator.cluster.name),
+      "namespace"
+    )),
+    Esql.proxy_target = CONCAT(
+      kubernetes.audit.objectRef.resource, "/",
+      COALESCE(kubernetes.audit.objectRef.namespace, "_cluster"), "/",
+      kubernetes.audit.objectRef.name
+    )
+| KEEP
+    @timestamp,
+    Esql.cluster_scope,
+    Esql.proxy_target,
+    kubernetes.audit.auditID,
+    user.name,
+    kubernetes.audit.user.username,
+    source.ip,
+    user_agent.original,
+    kubernetes.audit.verb,
+    kubernetes.audit.objectRef.resource,
+    kubernetes.audit.objectRef.subresource,
+    kubernetes.audit.objectRef.namespace,
+    kubernetes.audit.objectRef.name,
+    kubernetes.audit.requestURI,
+    kubernetes.audit.responseStatus.code,
+    `kubernetes.audit.annotations.authorization_k8s_io/decision`,
+    data_stream.namespace,
+    _id,
+    _version,
+    _index
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1068"
+name = "Exploitation for Privilege Escalation"
+reference = "https://attack.mitre.org/techniques/T1068/"
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1528"
+name = "Steal Application Access Token"
+reference = "https://attack.mitre.org/techniques/T1528/"
+
+[rule.threat.tactic]
+id = "TA0006"
+name = "Credential Access"
+reference = "https://attack.mitre.org/tactics/TA0006/"
+
+[rule.investigation_fields]
+field_names = [
+    "Esql.cluster_scope",
+    "Esql.proxy_target",
+    "kubernetes.audit.auditID",
+    "kubernetes.audit.user.username",
+    "source.ip",
+    "user_agent.original",
+    "kubernetes.audit.verb",
+    "kubernetes.audit.objectRef.resource",
+    "kubernetes.audit.objectRef.namespace",
+    "kubernetes.audit.objectRef.name",
+    "kubernetes.audit.requestURI",
+    "kubernetes.audit.responseStatus.code",
+    "kubernetes.audit.annotations.authorization_k8s_io/decision",
+]
+
+[rule.alert_suppression]
+group_by = ["Esql.cluster_scope", "Esql.proxy_target"]
+duration = { value = 1, unit = "h" }
+missing_fields_strategy = "doNotSuppress"
