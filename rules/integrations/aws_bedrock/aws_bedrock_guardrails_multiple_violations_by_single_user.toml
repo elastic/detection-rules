@@ -2,14 +2,17 @@
 creation_date = "2024/05/02"
 integration = ["aws_bedrock"]
 maturity = "production"
-updated_date = "2026/09/25"
+updated_date = "2026/12/04"
 
 [rule]
 author = ["Elastic"]
 description = """
 Identifies multiple violations of AWS Bedrock guardrails by the same user in the same account over a session. Multiple
 violations implies that a user may be intentionally attempting to cirvumvent security controls, access sensitive
-information, or possibly exploit a vulnerability in the system.
+information, or possibly exploit a vulnerability in the system. In addition to gen_ai.compliance.violation_detected,
+this rule also matches on gen_ai.response.finish_reasons of content_filtered or guardrail_intervened, since the
+former field is observed to be unpopulated for the overwhelming majority of real guardrail-blocked invocations, while
+the latter reliably reflects a guardrail/content-filter block on the model response.
 """
 false_positives = ["Legitimate misunderstanding by users or overly strict policies"]
 from = "now-60m"
@@ -92,18 +95,23 @@ type = "esql"
 query = '''
 from logs-aws_bedrock.invocation-*
 
-// Filter for compliance violations detected
-| where gen_ai.compliance.violation_detected
+// Filter for compliance violations detected, or a guardrail/content-filter block on the response
+// (gen_ai.compliance.violation_detected is unpopulated for almost all real violations; finish_reasons is the
+// field that is actually populated by this integration's pipeline)
+| where COALESCE(gen_ai.compliance.violation_detected, false)
+    or gen_ai.response.finish_reasons in ("content_filtered", "guardrail_intervened")
 
 // keep relevant ECS + model fields
 | keep
   user.id,
   gen_ai.request.model.id,
-  cloud.account.id
+  cloud.account.id,
+  gen_ai.response.finish_reasons
 
 // count violations by user, model, and account
 | stats
-    Esql.ml_violations_count = count(*)
+    Esql.ml_violations_count = count(*),
+    Esql.finish_reason_values = values(gen_ai.response.finish_reasons)
   by
     user.id,
     gen_ai.request.model.id,
