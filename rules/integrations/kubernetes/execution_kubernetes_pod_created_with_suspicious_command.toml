@@ -1,0 +1,135 @@
+[metadata]
+creation_date = "2026/12/23"
+integration = ["kubernetes"]
+maturity = "production"
+updated_date = "2026/12/23"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects a pod created with a container command that opens a reverse shell, downloads and pipes a script into a shell,
+decodes a payload into a shell, queries the cloud instance metadata service, runs a cryptocurrency miner, or breaks
+out to the host with nsenter or chroot. Attackers who can create pods often run their payload directly as the
+container command instead of exec'ing into an existing pod, which the pod exec rules do not see.
+"""
+false_positives = [
+    """
+    Bootstrap or installer pods sometimes download a script and pipe it into a shell, and node maintenance pods may use
+    nsenter or chroot to reach the host. Validate the image, the creating identity, and the namespace, and add
+    exceptions for verified workloads.
+    """,
+]
+from = "now-6m"
+language = "esql"
+license = "Elastic License v2"
+name = "Kubernetes Pod Created with a Suspicious Container Command"
+note = """## Triage and analysis
+
+### Investigating Kubernetes Pod Created with a Suspicious Container Command
+
+The rule joins the container `command` arguments of a newly created pod into `Esql.container_command` and matches it
+against reverse shell, download-and-execute, encoded payload, metadata service, cryptominer, and host breakout
+patterns. Only the `command` field is inspected; arguments passed through `args` are not mapped by the integration.
+
+### Possible investigation steps
+
+- Read `Esql.container_command` to understand what the container runs, and decode any encoded payload.
+- Identify the pod in `kubernetes.audit.objectRef.namespace` and `kubernetes.audit.objectRef.name`, its image, service
+  account, and security context (privileged, host namespaces, hostPath volumes).
+- Identify the creator in `user.name`. If it is a controller such as `system:serviceaccount:kube-system:job-controller`
+  or `replicaset-controller`, find who created or changed the owning Job, CronJob, Deployment, or DaemonSet.
+- Review `source.ip` and `user_agent.original`, and look for other activity from the same identity: secret reads,
+  RBAC changes, or other pods created at the same time.
+- For reverse shells, check network telemetry for outbound connections from the node to the destination in the
+  command.
+
+### False positive analysis
+
+- Installer and bootstrap pods that run `curl ... | sh`, and node-level maintenance tools that use `nsenter` or
+  `chroot /host`, can match. Exclude verified images in their namespaces.
+
+### Response and remediation
+
+- Delete the pod and its owning workload, and block the image if it is malicious.
+- Isolate the node it ran on and investigate for host compromise if the command reached the host or opened a shell.
+- Revoke credentials of the creating identity and review its RBAC permissions.
+
+## Setup
+
+The Kubernetes Fleet integration with Audit Logs enabled or similarly structured data is required to be compatible with this rule.
+The audit policy must log pods at the `Request` or `RequestResponse` level so the pod specification is included."""
+references = [
+    "https://kubernetes.io/docs/tasks/inject-data-application/define-command-argument-container/",
+]
+risk_score = 73
+rule_id = "b6d22dcf-22b1-43d3-9362-bdd6fa64019d"
+severity = "high"
+tags = [
+    "Data Source: Kubernetes",
+    "Domain: Kubernetes",
+    "Use Case: Threat Detection",
+    "Tactic: Execution",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Platform: Kubernetes",
+    "Domain: Containers",
+    "Domain: Cloud",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+from logs-kubernetes.audit_logs-* metadata _id, _index, _version
+| where event.dataset == "kubernetes.audit_logs"
+    and kubernetes.audit.objectRef.resource == "pods"
+    and kubernetes.audit.verb == "create"
+    and `kubernetes.audit.annotations.authorization_k8s_io/decision` == "allow"
+    and kubernetes.audit.requestObject.spec.containers.command is not null
+| eval Esql.container_command = mv_concat(kubernetes.audit.requestObject.spec.containers.command, " ")
+| where
+    Esql.container_command rlike """.*(/dev/tcp/|/dev/udp/|mkfifo|0\>\&1|bash\s+-i\s+\>\&).*""" or
+    Esql.container_command rlike """.*(nc|ncat|netcat)\s+(.*\s)?-e\s.*""" or
+    Esql.container_command rlike """.*(curl|wget)\s.*\|\s*(sudo\s+)?(ba|da|z)?sh(\s.*)?""" or
+    Esql.container_command rlike """.*base64\s+(-d|--decode).*\|\s*(ba|da|z)?sh(\s.*)?""" or
+    Esql.container_command rlike """.*(169\.254\.169\.254|metadata\.google\.internal|xmrig|stratum\+tcp|stratum\+ssl).*""" or
+    Esql.container_command rlike """.*nsenter\s.*(-t\s*1|--target[= ]1)\s.*""" or
+    Esql.container_command rlike """.*chroot\s+/host.*"""
+| keep Esql.*, user.name, user_agent.original, source.ip, kubernetes.audit.*, orchestrator.cluster.name, _id, _version, _index, data_stream.namespace
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1610"
+name = "Deploy Container"
+reference = "https://attack.mitre.org/techniques/T1610/"
+
+[[rule.threat.technique]]
+id = "T1059"
+name = "Command and Scripting Interpreter"
+reference = "https://attack.mitre.org/techniques/T1059/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1059.004"
+name = "Unix Shell"
+reference = "https://attack.mitre.org/techniques/T1059/004/"
+
+[rule.threat.tactic]
+id = "TA0002"
+name = "Execution"
+reference = "https://attack.mitre.org/tactics/TA0002/"
+
+[rule.investigation_fields]
+field_names = [
+    "Esql.container_command",
+    "user.name",
+    "kubernetes.audit.user.groups",
+    "source.ip",
+    "user_agent.original",
+    "kubernetes.audit.objectRef.namespace",
+    "kubernetes.audit.objectRef.name",
+    "kubernetes.audit.requestObject.spec.containers.image",
+    "kubernetes.audit.requestObject.spec.serviceAccountName",
+    "orchestrator.cluster.name",
+]
