@@ -2,7 +2,7 @@
 creation_date = "2022/09/20"
 integration = ["kubernetes"]
 maturity = "production"
-updated_date = "2026/12/14"
+updated_date = "2026/12/23"
 
 [rule]
 author = ["Elastic"]
@@ -39,6 +39,10 @@ SYS_MODULE - Load and unload kernel modules.
 SYS_PTRACE - Trace arbitrary processes using ptrace(2).
 SYS_RAWIO - Perform I/O port operations (iopl(2) and ioperm(2)).
 SYSLOG - Perform privileged syslog(2) operations.
+ALL - Grants every capability.
+
+Container runtimes accept capability names in lowercase, and CRI-O also accepts the `CAP_` prefix, so the rule matches
+the uppercase, lowercase, and `CAP_`-prefixed spellings of each name.
 
 ### False positive analysis
 
@@ -77,7 +81,12 @@ type = "query"
 query = '''
 data_stream.dataset: kubernetes.audit_logs and kubernetes.audit.annotations.authorization_k8s_io/decision:"allow" and
 kubernetes.audit.verb: create and kubernetes.audit.objectRef.resource: pods and
-kubernetes.audit.requestObject.spec.containers.securityContext.capabilities.add: ("BPF" or "DAC_READ_SEARCH"  or "NET_ADMIN" or "SYS_ADMIN" or "SYS_BOOT" or "SYS_MODULE" or "SYS_PTRACE" or "SYS_RAWIO"  or "SYSLOG") and
+kubernetes.audit.requestObject.spec.containers.securityContext.capabilities.add: (
+  "ALL" or "all" or "All" or
+  *BPF or *bpf or *DAC_READ_SEARCH or *dac_read_search or *NET_ADMIN or *net_admin or *SYS_ADMIN or *sys_admin or
+  *SYS_BOOT or *sys_boot or *SYS_MODULE or *sys_module or *SYS_PTRACE or *sys_ptrace or *SYS_RAWIO or *sys_rawio or
+  *SYSLOG or *syslog
+) and
 not (
   kubernetes.audit.requestObject.spec.containers.image : (docker.elastic.co/beats/elastic-agent* or rancher/klipper-lb* or "") or
   kubernetes.audit.objectRef.namespace:"kube-system" or

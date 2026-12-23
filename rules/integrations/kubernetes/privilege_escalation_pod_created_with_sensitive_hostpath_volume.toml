@@ -2,7 +2,7 @@
 creation_date = "2022/07/11"
 integration = ["kubernetes"]
 maturity = "production"
-updated_date = "2026/12/14"
+updated_date = "2026/12/22"
 
 [rule]
 author = ["Elastic"]
@@ -94,11 +94,15 @@ query = '''
 data_stream.dataset : "kubernetes.audit_logs" and kubernetes.audit.annotations.authorization_k8s_io/decision:"allow" and
 kubernetes.audit.objectRef.resource:"pods" and kubernetes.audit.verb:("create" or "update" or "patch") and
 kubernetes.audit.requestObject.spec.volumes.hostPath.path: (
-  "/" or "/proc" or "/root" or "/var" or "/var/run" or "/var/run/docker.sock" or "/var/run/crio/crio.sock" or
-  "/var/run/cri-dockerd.sock" or "/var/lib/kubelet" or "/var/lib/kubelet/pki" or "/var/lib/docker/overlay2" or
-  "/etc" or "/etc/kubernetes" or "/etc/kubernetes/manifests" or "/etc/kubernetes/pki" or "/home/admin"
+  "/" or "/proc" or "/proc/" or "/root" or "/root/" or "/var" or "/var/" or "/var/run" or "/var/run/" or
+  "/var/run/docker.sock" or "/run/docker.sock" or "/var/run/cri-dockerd.sock" or "/run/cri-dockerd.sock" or
+  /var/run/containerd* or /run/containerd* or /run/k3s/containerd* or /var/run/crio* or /run/crio* or
+  "/var/lib/kubelet" or "/var/lib/kubelet/" or "/var/lib/kubelet/pki" or "/var/lib/kubelet/pki/" or
+  "/var/lib/docker/overlay2" or "/var/lib/docker/overlay2/" or /var/lib/etcd* or
+  "/etc" or "/etc/" or /etc/kubernetes* or "/home/admin"
 ) and
 not kubernetes.audit.requestObject.spec.containers.image: (
+  mcr.microsoft.com/containernetworking/* or mcr.microsoft.com/azurelinux/distroless/base* or gke.gcr.io/* or
   docker.elastic.co/beats/elastic-agent* or *elastic/elastic-agent* or docker.elastic.co/elastic-agent/elastic-agent* or
   *elastic-agent\:dev* or *cloudops-azure-devops-agent* or rancher/mirrored-longhornio-longhorn-instance-manager* or
   quay.io/calico* or ghcr.io/aquasecurity* or rancher/system-agent* or rancher/mirrored-longhornio-csi-node-driver-registrar* or

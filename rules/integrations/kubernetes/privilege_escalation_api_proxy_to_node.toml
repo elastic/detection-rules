@@ -2,7 +2,7 @@
 creation_date = "2026/05/05"
 integration = ["kubernetes"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/22"
 
 [rule]
 author = ["Elastic"]
@@ -94,7 +94,11 @@ type = "query"
 query = '''
 kubernetes.audit.objectRef.subresource:"proxy" and
 kubernetes.audit.objectRef.resource:"nodes" and
-not kubernetes.audit.requestURI:(*metrics* or *healthz* or *stats/summary* or *elastic-agent* or *configz*) and
+not kubernetes.audit.requestURI:(
+  /api/v1/nodes/*/proxy/metrics or /api/v1/nodes/*/proxy/metrics/cadvisor or /api/v1/nodes/*/proxy/metrics/resource or
+  /api/v1/nodes/*/proxy/metrics/probes or /api/v1/nodes/*/proxy/v1/metrics or /api/v1/nodes/*/proxy/healthz or
+  /api/v1/nodes/*/proxy/stats/summary or /api/v1/nodes/*/proxy/configz or  *elastic-agent* 
+) and
 not user.name:(
   system\:kube-controller-manager or
   system\:kube-scheduler or
