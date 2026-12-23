@@ -2,19 +2,20 @@
 creation_date = "2026/12/18"
 integration = ["lite_llm"]
 maturity = "production"
-min_stack_comments = "ES|QL INLINE STATS requires Elastic Stack 9.3.0 or later."
+min_stack_comments = "ES|QL SET unmapped_fields requires Elastic Stack 9.4.0 or later."
 min_stack_version = "9.4.0"
-updated_date = "2026/12/18"
+updated_date = "2026/12/22"
 
 [rule]
 author = ["Elastic"]
 description = """
 An actor with administrative access can unblock disabled LiteLLM keys to restore access for unauthorized workloads or
 previously contained credentials. This rule flags five or more previously blocked keys unblocked by one actor in 20
-minutes when at least three subsequently make successful requests and remain unblocked.
+minutes, through either the unblock endpoint or a key update that clears the blocked flag, when at least three
+subsequently make successful requests and remain unblocked.
 """
 false_positives = ["Approved incident recovery or phased restoration after preventive key blocking."]
-from = "now-25m"
+from = "now-20m"
 interval = "5m"
 language = "esql"
 license = "Elastic License v2"
@@ -30,8 +31,11 @@ isolated recovery.
 
 ### Possible investigation steps
 
-- Retrieve the unblock events using `Esql.audit_event_ids` and identify the keys, the actor in `user.email`, and the
-  time of each change.
+- Retrieve the unblock events using `Esql.audit_event_ids` and identify the keys, the acting key in `Esql.actor_key`
+  (`lite_llm.audit.changed_by_api_key`), and the time of each change. `user.email` holds the LiteLLM `changed_by`
+  value. A caller whose key metadata allows the `litellm-changed-by` header can set it, so several values for one
+  acting key indicate attribution tampering. `Esql.unblock_actions` shows whether `/key/unblock` or `/key/update` was
+  used.
 - Review the prior block reasons in audit and incident records. Verify who approved the recoveries and whether the
   previously blocked credentials should have been replaced.
 - Use the key fingerprints from the audit events to find later successful spend records. Identify the calling
@@ -62,9 +66,10 @@ Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_ll
 in the same namespace for each gateway. Audit collection requires LiteLLM Enterprise with audit logging enabled.
 Verify that audits of real unblocks include `lite_llm.audit.before_value.blocked`.
 
-For API inputs, set the polling interval to one minute as a starting point and verify collection lag during peak
-traffic. The default is 24 hours. For exported logs, confirm that delivery and ingestion fit the 20-minute event
-window.
+The rule schedule selects events by `event.ingested`, so events that arrive late are still evaluated. Events
+that arrive in one batch are evaluated together, so a long polling interval or a delayed export can group activity
+that happened more than 20 minutes apart. For API inputs, set the polling interval to one minute as a starting
+point. The default is 24 hours.
 """
 severity = "high"
 tags = [
@@ -80,14 +85,17 @@ timestamp_override = "event.ingested"
 type = "esql"
 
 query = '''
+SET unmapped_fields = "nullify";
 from logs-lite_llm.audit-*, logs-lite_llm.spend_tracking-*
-| WHERE @timestamp >= NOW() - 20 minutes
-    AND (event.dataset == "lite_llm.spend_tracking"
+| WHERE (event.dataset == "lite_llm.spend_tracking"
       OR (event.dataset == "lite_llm.audit" AND lite_llm.audit.table_name == "LiteLLM_VerificationToken"
-        AND (event.action IN ("blocked", "deleted")
-          OR (event.action == "unblocked" AND KQL("lite_llm.audit.before_value.blocked: true")))))
+        AND (event.action IN ("blocked", "unblocked", "deleted")
+          OR (event.action == "updated" AND lite_llm.audit.updated_values.blocked IS NOT NULL))))
+// /key/unblock writes action "unblocked"; /key/update {"blocked": false} writes action "updated".
 | EVAL Esql.key_id = COALESCE(lite_llm.audit.object_id, lite_llm.spend_tracking.api_key),
-       unblocked = event.dataset == "lite_llm.audit" AND event.action == "unblocked" AND user.email IS NOT NULL AND user.email != "",
+       Esql.actor_key = COALESCE(lite_llm.audit.changed_by_api_key, user.email),
+       unblocked = event.dataset == "lite_llm.audit" AND lite_llm.audit.before_value.blocked == true
+         AND (event.action == "unblocked" OR (event.action == "updated" AND lite_llm.audit.updated_values.blocked == false)),
        success = event.dataset == "lite_llm.spend_tracking" AND event.outcome == "success",
        lifecycle_change = event.dataset == "lite_llm.audit"
 | WHERE Esql.key_id RLIKE "[0-9a-f]{64}" AND (lifecycle_change OR success)
@@ -95,16 +103,19 @@ from logs-lite_llm.audit-*, logs-lite_llm.spend_tracking-*
                last_state_change = MAX(@timestamp) WHERE lifecycle_change,
                last_success = MAX(@timestamp) WHERE success
   BY data_stream.namespace, Esql.key_id
-| WHERE unblocked AND @timestamp == last_unblock
+| WHERE unblocked AND @timestamp == last_unblock AND Esql.actor_key IS NOT NULL AND Esql.actor_key != ""
+// Group by the acting key: the audit actor (user.email) can be set by the caller with the litellm-changed-by header.
 | STATS Esql.unblocked_keys = COUNT_DISTINCT(Esql.key_id),
         Esql.resumed_keys = COUNT_DISTINCT(Esql.key_id) WHERE last_state_change == last_unblock AND last_success > last_unblock,
         Esql.first_unblock = MIN(@timestamp),
         Esql.last_unblock = MAX(@timestamp),
-        Esql.audit_event_ids = VALUES(event.id)
-  BY data_stream.namespace, user.email
+        Esql.unblock_actions = VALUES(event.action),
+        Esql.audit_event_ids = VALUES(event.id),
+        user.email = VALUES(user.email)
+  BY data_stream.namespace, Esql.actor_key
 | WHERE Esql.unblocked_keys >= 5 AND Esql.resumed_keys >= 3
-| KEEP data_stream.namespace, user.email, Esql.unblocked_keys, Esql.resumed_keys,
-       Esql.first_unblock, Esql.last_unblock, Esql.audit_event_ids
+| KEEP data_stream.namespace, Esql.actor_key, user.email, Esql.unblocked_keys, Esql.resumed_keys,
+       Esql.unblock_actions, Esql.first_unblock, Esql.last_unblock, Esql.audit_event_ids
 '''
 
 
@@ -132,12 +143,13 @@ name = "Privilege Escalation"
 reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
 
 [rule.alert_suppression]
-group_by = ["data_stream.namespace", "user.email"]
+group_by = ["data_stream.namespace", "Esql.actor_key"]
 missing_fields_strategy = "doNotSuppress"
 
 [rule.investigation_fields]
-field_names = ["user.email", "Esql.unblocked_keys", "Esql.resumed_keys", "Esql.audit_event_ids"]
+field_names = ["user.email", "Esql.actor_key", "Esql.unblocked_keys", "Esql.resumed_keys", "Esql.audit_event_ids"]
 
 [rule.alert_suppression.duration]
 unit = "h"
 value = 1
+
