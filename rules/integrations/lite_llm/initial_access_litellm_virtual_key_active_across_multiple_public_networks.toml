@@ -2,7 +2,7 @@
 creation_date = "2026/12/18"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/18"
+updated_date = "2026/12/22"
 
 [rule]
 author = ["Elastic"]
@@ -17,7 +17,7 @@ false_positives = [
     credentials.
     """,
 ]
-from = "now-20m"
+from = "now-15m"
 interval = "5m"
 language = "esql"
 license = "Elastic License v2"
@@ -61,9 +61,15 @@ setup = """## Setup
 
 Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.spend_tracking`.
 
-For API inputs, set the polling interval to one minute as a starting point and verify collection lag during peak
-traffic. The default is 24 hours. For exported logs, confirm that delivery and ingestion fit the 15-minute event
-window.
+`client.ip` can be missing even behind trusted ingress. In LiteLLM 1.114.2, successful requests that pass through a
+`pre_call` guardrail have no `requester_ip_address` in the spend log. With `use_x_forwarded_for` enabled, LiteLLM stores
+the full `X-Forwarded-For` value, and integration version 0.3.0 drops `client.ip` when that value lists several
+addresses. Confirm that `client.ip` is populated for successful requests on guarded keys before relying on this rule.
+
+The rule schedule selects events by `event.ingested`, so events that arrive late are still evaluated. Events
+that arrive in one batch are evaluated together, so a long polling interval or a delayed export can group activity
+that happened more than 15 minutes apart. For API inputs, set the polling interval to one minute as a starting
+point. The default is 24 hours.
 
 Use a separate Elastic namespace per gateway to keep identities and activity from different gateways separate.
 
@@ -86,13 +92,13 @@ type = "esql"
 
 query = '''
 from logs-lite_llm.spend_tracking-*
-| WHERE @timestamp >= NOW() - 15 minutes
-    AND event.outcome == "success"
+| WHERE event.outcome == "success"
     AND event.id IS NOT NULL
     AND client.ip IS NOT NULL
 | EVAL Esql.key_hash = CASE(lite_llm.spend_tracking.user_api_key_hash RLIKE "[0-9a-f]{64}",
         lite_llm.spend_tracking.user_api_key_hash, lite_llm.spend_tracking.api_key)
-| WHERE Esql.key_hash RLIKE "[0-9a-f]{64}"
+// The master key is logged as the literal "litellm_proxy_master_key" instead of a fingerprint.
+| WHERE (Esql.key_hash RLIKE "[0-9a-f]{64}" OR Esql.key_hash == "litellm_proxy_master_key")
     AND CIDR_MATCH(client.ip, "0.0.0.0/0", "2000::/3")
     AND NOT CIDR_MATCH(client.ip, "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
         "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24", "192.168.0.0/16",
@@ -146,3 +152,4 @@ field_names = ["Esql.client_networks", "Esql.requests", "Esql.users", "data_stre
 [rule.alert_suppression.duration]
 unit = "h"
 value = 1
+
