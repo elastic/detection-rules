@@ -116,20 +116,16 @@ process where host.os.type == "windows" and event.type == "start" and
       "*--coin monero*", "*--algo=rx/0*", "*--algo rx/0*", "* -a rx/0*", "*--nicehash*"
     ) or
     (
-      process.command_line regex """.*\s(-(o|-url))[= ]\"?\S+:(3333|4444|5555|7777|9000|10300|10343|13333|14433|14444|15555|17777|19999|33333|45700)(\s.*|/.*|\".*)?""" and
+      process.command_line regex """.*\s(-(o|-url))(=|\s+)\"?\S+:(3333|4444|5555|7777|9000|10300|10343|13333|14433|14444|15555|17777|19999|33333|45700)(\s.*|/.*|\".*)?""" and
       process.command_line : ("* -u *", "* --user *", "* --user=*")
     ) or
-    (
-      process.name : "xmrig.exe" and
-      process.command_line : ("* -c *", "* --config*") and
-      process.command_line : "*.json*"
-    ) or
+    (process.name : "xmrig.exe" and process.command_line : ("* -c *", "* --config*")) or
     (
       process.executable : (
         "*\\AppData\\Local\\Temp\\*", "*\\AppData\\Roaming\\*", "*\\Windows\\Temp\\*", "*:\\Users\\Public\\*",
         "*:\\ProgramData\\*", "*:\\PerfLogs\\*"
       ) and
-      process.command_line regex """.*\s(-(o|-url))[= ]\"?(stratum\+(tcp|ssl)://)?[A-Za-z0-9][A-Za-z0-9\.\-]*:\d{2,5}(\s.*|/.*|\".*)?""" and
+      process.command_line regex """.*\s(-(o|-url))(=|\s+)\"?(stratum\+(tcp|ssl)://)?[A-Za-z0-9][A-Za-z0-9\.\-]*:\d{2,5}(\s.*|/.*|\".*)?""" and
       process.command_line : ("* -u *", "* --user *", "* --user=*")
     )
   )
