@@ -1,0 +1,143 @@
+[metadata]
+creation_date = "2026/12/23"
+integration = ["endpoint", "crowdstrike", "sentinel_one_cloud_funnel"]
+maturity = "production"
+updated_date = "2026/12/23"
+
+[rule]
+author = ["Elastic", "Damian Villarreal"]
+description = """
+Detects a Python interpreter started with a single hidden, extensionless script in a home directory as its only
+argument, for example "python3 /home/<user>/.npl", "python3 /home/<user>/.sysinfo" or "python3 /home/<user>/.n2/pay".
+The system python3 runs a hidden extensionless file such as ~/.npl, ~/.sysinfo or ~/.n2/pay, as the BeaverTail loader
+does on Linux when it starts InvisibleFerret, usually as a child of node.
+"""
+false_positives = [
+    "Dotfile or bootstrap managers that run an extensionless hidden script with Python (allow-list them by path)",
+    "A user running a startup file such as ~/.pythonrc directly with Python",
+    """
+    Personal scripts with a Python shebang kept one level deep in a hidden folder and run directly, such as
+    ~/.bin/<tool>, ~/.scripts/<tool> or a global git hook ~/.githooks/pre-commit (the kernel starts python3 with the
+    script path as its only argument)
+    """,
+]
+from = "now-9m"
+index = [
+    "logs-endpoint.events.process*",
+    "endgame-*",
+    "logs-crowdstrike.fdr*",
+    "logs-sentinel_one_cloud_funnel.*",
+]
+language = "eql"
+license = "Elastic License v2"
+name = "Python Running an Extensionless Hidden Script From a Home Directory"
+note = """## Triage and analysis
+
+### Investigating Python Running an Extensionless Hidden Script From a Home Directory
+
+The system python3 runs a hidden extensionless file such as ~/.npl, ~/.sysinfo or ~/.n2/pay, as the BeaverTail loader does on Linux when it starts InvisibleFerret, usually as a child of node.
+
+### Possible investigation steps
+
+- Read `process.command_line` and `process.executable` to see which part of the rule matched, and whether the program is where it is normally installed.
+- Follow `process.parent.executable` and the rest of the process tree to find what started it, such as a shell, a script, a scheduled task or service, a remote session or a web application.
+- Identify the account in `user.name` and decide whether it is expected to run this on this host.
+- Look for other alerts and for new files, network connections and persistence on the host around the time of the alert.
+- Search other hosts for the same command line, file hash or network destination.
+
+### False positive analysis
+
+- Dotfile or bootstrap managers that run an extensionless hidden script with Python (allow-list them by path).
+- A user running a startup file such as ~/.pythonrc directly with Python.
+- Personal scripts with a Python shebang kept one level deep in a hidden folder and run directly, such as ~/.bin/<tool>, ~/.scripts/<tool> or a global git hook ~/.githooks/pre-commit (the kernel starts python3 with the script path as its only argument).
+
+### Response and remediation
+
+- If the activity is not authorized, isolate the Linux host and end the process and what it started.
+- Keep the program and its configuration for analysis, then remove them and any persistence that starts them again.
+- Find how the attacker got in, close that path, and reset the credentials the host held.
+- Restore the host to a known good state, and add what you found (addresses, hashes, file names) to your blocklists.
+"""
+references = [
+    "https://esentire.com/blog/bored-beavertail-invisibleferret-yacht-club-a-lazarus-lure-pt-2",
+    "https://any.run/cybersecurity-blog/invisibleferret-malware-analysis/",
+    "https://unit42.paloaltonetworks.com/north-korean-threat-actors-lure-tech-job-seekers-as-fake-recruiters/",
+    "https://blog.talosintelligence.com/beavertail-and-ottercookie/",
+]
+risk_score = 47
+rule_id = "e1ba054b-b161-543e-8a09-092ae5557384"
+setup = """## Setup
+
+This rule requires data coming in from Elastic Defend.
+
+### Elastic Defend Integration Setup
+Elastic Defend is integrated into the Elastic Agent using Fleet. Upon configuration, the integration allows the Elastic Agent to monitor events on your host and send data to the Elastic Security app.
+
+#### Prerequisite Requirements:
+- Fleet is required for Elastic Defend.
+- To configure Fleet Server refer to the [documentation](https://www.elastic.co/guide/en/fleet/current/fleet-server.html).
+
+#### The following steps should be executed in order to add the Elastic Defend integration on a Linux System:
+- Go to the Kibana home page and click "Add integrations".
+- In the query bar, search for "Elastic Defend" and select the integration to see more details about it.
+- Click "Add Elastic Defend".
+- Configure the integration name and optionally add a description.
+- Select the type of environment you want to protect, either "Traditional Endpoints" or "Cloud Workloads".
+- Select a configuration preset. Each preset comes with different default settings for Elastic Agent, you can further customize these later by configuring the Elastic Defend integration policy. [Helper guide](https://www.elastic.co/guide/en/security/current/configure-endpoint-integration-policy.html).
+- We suggest selecting "Complete EDR (Endpoint Detection and Response)" as a configuration setting, that provides "All events; all preventions"
+- Enter a name for the agent policy in "New agent policy name". If other agent policies already exist, you can click the "Existing hosts" tab and select an existing policy instead.
+For more details on Elastic Agent configuration settings, refer to the [helper guide](https://www.elastic.co/guide/en/fleet/8.10/agent-policy.html).
+- Click "Save and Continue".
+- To complete the integration, select "Add Elastic Agent to your hosts" and continue to the next section to install the Elastic Agent on your hosts.
+For more details on Elastic Defend refer to the [helper guide](https://www.elastic.co/guide/en/security/current/install-endpoint.html).
+"""
+severity = "medium"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Tactic: Execution",
+    "Data Source: Elastic Defend",
+    "Data Source: Elastic Endgame",
+    "Data Source: Crowdstrike",
+    "Data Source: SentinelOne",
+    "Resources: Investigation Guide",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "linux" and event.type == "start" and
+  event.action in ("exec", "exec_event", "start", "ProcessRollup2") and
+  (
+    process.executable regex """.*/python[23]?(\.[0-9]+)?""" or
+    process.executable : "*/.pyp/*"
+  ) and
+  process.command_line regex """\S+\s+((-([WX]\s+[^\s/\-]\S*|[A-Za-z][^\s/]*))\s+)*\"?(/(home/[^/\s]+|root))/\.[A-Za-z0-9_\-]+(/[A-Za-z0-9_\-]+)?\"?\s*""" and
+  not (
+    process.command_line regex """.*(/(home/[^/\s]+|root))/\.(pyenv|local|venv|virtualenvs|cache|vscode-server|cursor-server|nvm|conda)/[A-Za-z0-9_\-]+\"?\s*""" or
+    process.command_line : ("* -m *", "* -c *")
+  )
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1059"
+name = "Command and Scripting Interpreter"
+reference = "https://attack.mitre.org/techniques/T1059/"
+[[rule.threat.technique.subtechnique]]
+id = "T1059.006"
+name = "Python"
+reference = "https://attack.mitre.org/techniques/T1059/006/"
+
+
+
+[rule.threat.tactic]
+id = "TA0002"
+name = "Execution"
+reference = "https://attack.mitre.org/tactics/TA0002/"
+
