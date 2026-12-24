@@ -114,7 +114,7 @@ type = "eql"
 
 query = '''
 process where host.os.type == "linux" and event.type == "start" and
-  event.action in ("exec", "exec_event", "start", "ProcessRollup2") and
+  event.action in ("exec", "exec_event", "start", "ProcessRollup2", "executed", "process_started") and
   (
     process.command_line : (
       "*stratum+tcp://*", "*stratum+ssl://*", "*--donate-level*", "*--randomx-1gb-pages*", "*--randomx-wrmsr*",
@@ -123,15 +123,14 @@ process where host.os.type == "linux" and event.type == "start" and
       "*modprobe msr allow_writes=on*"
     ) or
     (
-      process.command_line regex """.*\s(-(o|-url))[= ]\S+:(3333|4444|5555|7777|9000|10300|10343|13333|14433|14444|15555|17777|19999|33333|45700)(\s.*|/.*)?""" and
+      process.command_line regex """.*\s(-(o|-url))(=|\s+)\S+:(3333|4444|5555|7777|9000|10300|10343|13333|14433|14444|15555|17777|19999|33333|45700)(\s.*|/.*)?""" and
       process.command_line : ("* -u *", "* --user *", "* --user=*")
     ) or
+    (process.name : "xmrig" and process.command_line : ("* -c *", "* --config*")) or
     (
-      process.name : "xmrig" and
-      process.command_line : ("* -c *", "* --config*") and
-      process.command_line : "*.json*"
-    ) or
-    (process.command_line regex """.*\s-h ssh(\s.*)?""" and not process.executable : ("/usr/bin/ssh", "/bin/ssh"))
+      process.command_line regex """.*\s-h\s+ssh(\s.*)?""" and
+      not process.executable : ("/usr/bin/ssh", "/bin/ssh")
+    )
   )
 '''
 
