@@ -1,0 +1,167 @@
+[metadata]
+creation_date = "2026/12/23"
+integration = ["endpoint", "crowdstrike", "sentinel_one_cloud_funnel"]
+maturity = "production"
+updated_date = "2026/12/23"
+
+[rule]
+author = ["Elastic", "Damian Villarreal"]
+description = """
+Detects a process kill aimed at a rival cryptominer by name, the clean-up step that Linux cryptojacking droppers run
+before starting their own XMRig. A dropper on a compromised Linux server runs pkill or killall against kinsing,
+kdevtmpfsi, xmrig or similar rival miners, or stops c3pool_miner.service, before installing its own miner.
+"""
+false_positives = [
+    """
+    Incident response or clean-up scripts that remove miners (real miner activity, but authorized); allow-list them by
+    script path or parent process
+    """,
+    """
+    An administrator stopping a miner that was installed on purpose (hobby mining rigs, research hosts running XMRig or
+    cpuminer/minerd)
+    """,
+    """
+    Cloud security agents and hardening scripts that kill known cryptojacking names such as kdevtmpfsi or kinsing;
+    allow-list them by parent process or path
+    """,
+]
+from = "now-9m"
+index = [
+    "logs-endpoint.events.process*",
+    "endgame-*",
+    "logs-crowdstrike.fdr*",
+    "logs-sentinel_one_cloud_funnel.*",
+]
+language = "eql"
+license = "Elastic License v2"
+name = "Competing Cryptominer Purge on Linux"
+note = """## Triage and analysis
+
+### Investigating Competing Cryptominer Purge on Linux
+
+A dropper on a compromised Linux server runs pkill or killall against kinsing, kdevtmpfsi, xmrig or similar rival miners, or stops c3pool_miner.service, before installing its own miner.
+
+### Possible investigation steps
+
+- Read `process.command_line` and `process.executable` to see which part of the rule matched, and whether the program is where it is normally installed.
+- Follow `process.parent.executable` and the rest of the process tree to find what started it, such as a shell, a script, a scheduled task or service, a remote session or a web application.
+- Identify the account in `user.name` and decide whether it is expected to run this on this host.
+- Look for other alerts and for new files, network connections and persistence on the host around the time of the alert.
+- Search other hosts for the same command line, file hash or network destination.
+
+### False positive analysis
+
+- Incident response or clean-up scripts that remove miners (real miner activity, but authorized); allow-list them by script path or parent process.
+- An administrator stopping a miner that was installed on purpose (hobby mining rigs, research hosts running XMRig or cpuminer/minerd).
+- Cloud security agents and hardening scripts that kill known cryptojacking names such as kdevtmpfsi or kinsing; allow-list them by parent process or path.
+
+### Response and remediation
+
+- If the activity is not authorized, isolate the Linux host and end the process and what it started.
+- Keep the program and its configuration for analysis, then remove them and any persistence that starts them again.
+- Find how the attacker got in, close that path, and reset the credentials the host held.
+- Restore the host to a known good state, and add what you found (addresses, hashes, file names) to your blocklists.
+"""
+references = [
+    "https://www.trendmicro.com/en_us/research/26/f/from-langflow-to-monero-inside-cve-2026-33017-cryptominer.html",
+    "https://www.group-ib.com/blog/xmrig-covert-linux-pam-abuse/",
+    "https://github.com/SigmaHQ/sigma/blob/7e5653f48a85fd2e12f79f2ead7451776e49dce0/rules-threat-hunting/linux/process_creation/proc_creation_lnx_susp_process_termination_via_kill.yml",
+]
+risk_score = 73
+rule_id = "4036c6d1-0ff8-5fce-a39f-ad9f6f1dc216"
+setup = """## Setup
+
+This rule requires data coming in from Elastic Defend.
+
+### Elastic Defend Integration Setup
+Elastic Defend is integrated into the Elastic Agent using Fleet. Upon configuration, the integration allows the Elastic Agent to monitor events on your host and send data to the Elastic Security app.
+
+#### Prerequisite Requirements:
+- Fleet is required for Elastic Defend.
+- To configure Fleet Server refer to the [documentation](https://www.elastic.co/guide/en/fleet/current/fleet-server.html).
+
+#### The following steps should be executed in order to add the Elastic Defend integration on a Linux System:
+- Go to the Kibana home page and click "Add integrations".
+- In the query bar, search for "Elastic Defend" and select the integration to see more details about it.
+- Click "Add Elastic Defend".
+- Configure the integration name and optionally add a description.
+- Select the type of environment you want to protect, either "Traditional Endpoints" or "Cloud Workloads".
+- Select a configuration preset. Each preset comes with different default settings for Elastic Agent, you can further customize these later by configuring the Elastic Defend integration policy. [Helper guide](https://www.elastic.co/guide/en/security/current/configure-endpoint-integration-policy.html).
+- We suggest selecting "Complete EDR (Endpoint Detection and Response)" as a configuration setting, that provides "All events; all preventions"
+- Enter a name for the agent policy in "New agent policy name". If other agent policies already exist, you can click the "Existing hosts" tab and select an existing policy instead.
+For more details on Elastic Agent configuration settings, refer to the [helper guide](https://www.elastic.co/guide/en/fleet/8.10/agent-policy.html).
+- Click "Save and Continue".
+- To complete the integration, select "Add Elastic Agent to your hosts" and continue to the next section to install the Elastic Agent on your hosts.
+For more details on Elastic Defend refer to the [helper guide](https://www.elastic.co/guide/en/security/current/install-endpoint.html).
+"""
+severity = "high"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Tactic: Impact",
+    "Data Source: Elastic Defend",
+    "Data Source: Elastic Endgame",
+    "Data Source: Crowdstrike",
+    "Data Source: SentinelOne",
+    "Resources: Investigation Guide",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "linux" and event.type == "start" and
+  event.action in ("exec", "exec_event", "start", "ProcessRollup2", "executed", "process_started") and
+  (
+    (
+      (
+        process.name : ("pkill", "killall", "kill") or
+        (
+          process.name : ("pgrep", "busybox") and
+          process.command_line regex """(\S*/)?(busybox\s+)?(pkill|killall|kill)\s.*"""
+        ) or
+        (
+          process.name : ("sh", "bash", "dash") and
+          process.command_line regex """(\S+(\s+-\S+)*\s+-[a-z]*c|.*[;\&\|\(`\{]|.*\s(sudo|xargs|then|do|else|nohup|exec))(\s+-\S+)*\s*[\"']?\s*(/\S*/)?(pkill|killall|kill)\s.*"""
+        )
+      ) and
+      process.command_line : (
+        "*kdevtmpfsi*", "*kingsin*", "*kinsin*", "*kthreaddi*", "*dbused*", "*pdefenderd*", "*updatecheckerd*",
+        "*phpguard*", "*xmrig*", "*xmr-stak*", "*minerd*", "*c3pool*", "*supportxmr*", "*nanopool*", "*moneroocean*",
+        "*stratum*", "*meminitsrv*", "*hezb*", "*bashirc*", "*crypto-pool*"
+      )
+    ) or
+    (
+      process.name : "systemctl" and
+      process.command_line : "*c3pool*" and
+      process.command_line : ("* stop *", "* disable *", "* mask *", "* kill *")
+    )
+  )
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1489"
+name = "Service Stop"
+reference = "https://attack.mitre.org/techniques/T1489/"
+
+[[rule.threat.technique]]
+id = "T1496"
+name = "Resource Hijacking"
+reference = "https://attack.mitre.org/techniques/T1496/"
+[[rule.threat.technique.subtechnique]]
+id = "T1496.001"
+name = "Compute Hijacking"
+reference = "https://attack.mitre.org/techniques/T1496/001/"
+
+
+
+[rule.threat.tactic]
+id = "TA0040"
+name = "Impact"
+reference = "https://attack.mitre.org/tactics/TA0040/"
+
