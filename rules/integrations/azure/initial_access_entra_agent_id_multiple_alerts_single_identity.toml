@@ -1,0 +1,137 @@
+[metadata]
+creation_date = "2026/11/25"
+integration = ["azure"]
+maturity = "production"
+min_stack_comments = "ES|QL INLINE STATS is generally available in 9.3.0."
+min_stack_version = "9.3.0"
+updated_date = "2026/12/14"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies alerts from three or more distinct detection rules on sign-ins for the same Microsoft Entra agent or
+blueprint application in one tenant. Several rules can alert on the same sign-in during normal onboarding. Compare
+the number of source sign-ins with the rule count before investigating possible credential or consent abuse.
+"""
+false_positives = [
+    """
+    Onboarding of a new agent blueprint or agent identity can briefly raise several first-seen agentic alerts (new
+    blueprint principal, new credential, first secret use) for the same identity. Validate with the owning team and baseline
+    expected onboarding before excluding.
+    """,
+]
+from = "now-70m"
+interval = "1h"
+language = "esql"
+license = "Elastic License v2"
+name = "Entra Agent ID Multiple Alerts for a Single Identity"
+note = """## Triage and analysis
+
+### Investigating Entra Agent ID Multiple Alerts for a Single Identity
+
+This rule groups alerts by tenant and application ID across its 70-minute search window. Repeated alerts from a
+single detection rule count once toward the threshold. The original sign-in supplies the tenant, application and agent
+type. `Esql.signin_count` counts the underlying sign-ins, not the number of independent malicious actions.
+
+#### Possible investigation steps
+
+- Review `Esql.alert_count`, `Esql.rule_names`, and `Esql.agent_types` to see which detections converged on the identity.
+- Identify the agent or blueprint from `azure.signinlogs.properties.app_id`; for child agents, pivot on the blueprint via
+  the contributing sign-in alerts (`azure.signinlogs.properties.agent.parent_app_id`).
+- Determine whether the identity or its blueprint is owned by an external organization (service principal
+  `appOwnerOrganizationId` differs from the tenant), which would indicate a consented third-party blueprint.
+- Review the sources in `Esql.source_ips` and the timeline (`Esql.first_seen`, `Esql.last_seen`).
+- Review Entra audit logs for recent credential additions or agent identity creations tied to the blueprint.
+
+### False positive analysis
+
+- New blueprint or agent onboarding can raise several first-seen agentic alerts at once. Confirm with the owner and the
+  consent record before excluding.
+
+### Response and remediation
+
+- If the owner confirms unauthorized access, revoke the affected credentials or consent and review the blueprint's
+  children and their effective permissions.
+"""
+references = [
+    "https://www.proofpoint.com/us/blog/threat-insight/BluePhishing-Initial-Access-via-Third-Party-Agent-Blueprint-Consent",
+    "https://learn.microsoft.com/en-us/entra/agent-id/sign-in-audit-logs-agents",
+    "https://learn.microsoft.com/en-us/entra/agent-id/agent-autonomous-app-oauth-flow",
+    "https://securitylabs.datadoghq.com/articles/agent-id-inside-agent-compromise/",
+]
+risk_score = 73
+rule_id = "c9f4e8a2-1b73-4d6e-8c05-2a9f7e3b1d64"
+setup = """## Setup
+
+Enable sign-in detections and grant the rule read access to both the security alerts and the original Azure sign-in
+logs. Each contributing alert must reference a single source event by index and document ID. Both records must be
+available in the search window. Alerts without a matching raw event or with multiple ancestors are excluded.
+"""
+severity = "high"
+tags = [
+    "Domain: Cloud",
+    "Domain: Identity",
+    "Data Source: Azure",
+    "Data Source: Entra ID Sign-In Logs",
+    "Use Case: Identity and Access Audit",
+    "Use Case: Threat Detection",
+    "Tactic: Initial Access",
+    "Resources: Investigation Guide",
+    "Rule Type: Higher-Order Rule",
+    "Rule Type: ES|QL",
+    "Platform: Entra ID",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from .alerts-security.*, logs-azure.signinlogs-* metadata _id, _version, _index
+| eval is_alert = event.kind == "signal"
+| where (is_alert and kibana.alert.rule.rule_id is not null and kibana.alert.ancestors.type == "event"
+    and mv_count(kibana.alert.ancestors.id) == 1 and mv_count(kibana.alert.ancestors.index) == 1
+    and kibana.alert.ancestors.index like "*logs-azure.signinlogs-*")
+  or (event.kind == "event" and data_stream.dataset == "azure.signinlogs"
+    and azure.signinlogs.properties.agent.agent_type in ("agentIdentityBlueprintPrincipal", "agenticApp", "agenticAppInstance")
+    and azure.tenant_id is not null and azure.signinlogs.properties.app_id is not null)
+// Copied Azure fields can be unmapped on alerts. Resolve identity only from the exact source document.
+| eval src_index = case(is_alert, kibana.alert.ancestors.index, _index),
+       src_id = case(is_alert, kibana.alert.ancestors.id, _id)
+| inline stats tenant = values(azure.tenant_id) where not is_alert,
+    application = values(azure.signinlogs.properties.app_id) where not is_alert,
+    agent_type = values(azure.signinlogs.properties.agent.agent_type) where not is_alert,
+    ips = values(source.ip) where not is_alert
+  by src_index, src_id
+| where is_alert and mv_count(tenant) == 1 and mv_count(application) == 1
+| stats
+    Esql.alert_count = count(*),
+    Esql.signin_count = count_distinct(concat(src_index, ":", src_id)),
+    Esql.kibana_alert_rule_rule_id_count_distinct = count_distinct(kibana.alert.rule.rule_id),
+    Esql.rule_names = values(kibana.alert.rule.name),
+    Esql.agent_types = values(agent_type),
+    Esql.source_ips = values(ips),
+    Esql.first_seen = min(@timestamp),
+    Esql.last_seen = max(@timestamp)
+  by tenant, application
+| where Esql.kibana_alert_rule_rule_id_count_distinct >= 3
+| rename tenant as azure.tenant_id, application as azure.signinlogs.properties.app_id
+| keep azure.tenant_id, azure.signinlogs.properties.app_id, Esql.*
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1078"
+name = "Valid Accounts"
+reference = "https://attack.mitre.org/techniques/T1078/"
+[[rule.threat.technique.subtechnique]]
+id = "T1078.004"
+name = "Cloud Accounts"
+reference = "https://attack.mitre.org/techniques/T1078/004/"
+
+
+
+[rule.threat.tactic]
+id = "TA0001"
+name = "Initial Access"
+reference = "https://attack.mitre.org/tactics/TA0001/"
