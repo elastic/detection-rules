@@ -1,0 +1,140 @@
+[metadata]
+creation_date = "2026/12/14"
+integration = ["azure"]
+maturity = "production"
+min_stack_comments = "ES|QL INLINE STATS is generally available in 9.3.0."
+min_stack_version = "9.3.0"
+updated_date = "2026/12/14"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies a user sponsor removed from a Microsoft Entra agent identity or agent blueprint within 60 minutes of being
+added. Sponsors are accountable for the agent and can manage parts of its lifecycle. A short-lived sponsorship can
+indicate that an adversary temporarily granted a controlled account authority over an agent and then removed the
+evidence from the agent's current configuration.
+"""
+false_positives = [
+    "Administrators correcting a mistaken sponsor assignment, or automation that replaces sponsors, can trigger this rule.",
+]
+from = "now-125m"
+interval = "1h"
+language = "esql"
+license = "Elastic License v2"
+name = "Entra Agent ID Sponsor Added and Removed in Short Succession"
+note = """## Triage and analysis
+
+### Investigating Entra Agent ID Sponsor Added and Removed in Short Succession
+
+The alert is the removal event. `Esql.sponsor_added_at` is the most recent addition of the same sponsor to the same
+object before the removal and `Esql.minutes_sponsored` is the time between the two events. Current sponsor lists no longer show the
+user, so the audit trail is the primary evidence.
+
+#### Possible investigation steps
+
+- Prioritize `Esql.guest_sponsor` when true. The sponsor's user principal name contains `#EXT#`, which marks an
+  external guest account.
+- Identify the sponsor user and the initiating actors of both events. Determine whether the sponsor is a member of
+  the agent's owning team and whether the actors normally manage agents.
+- Review the activity of the sponsor user and the actors during the sponsorship window, including agent
+  disablement, credential, owner, permission and blueprint changes.
+- Check whether the same actor briefly sponsored other agents or blueprints.
+- Use the following query with the alert values to review all changes to the sponsored object during the window.
+
+```esql
+FROM logs-azure.auditlogs-*
+| WHERE azure.tenant_id == "<tenant>" AND (`azure.auditlogs.properties.target_resources.0.id` == "<object>" OR `azure.auditlogs.properties.target_resources.1.id` == "<object>")
+| KEEP @timestamp, azure.auditlogs.operation_name, event.outcome, azure.auditlogs.properties.initiated_by.user.userPrincipalName, azure.auditlogs.properties.initiated_by.app.servicePrincipalId
+| SORT @timestamp
+```
+
+### False positive analysis
+
+- Corrections usually involve the same administrator and no other changes to the agent during the window. Scope
+  exceptions to documented automation identities rather than to all sponsor removals.
+
+### Response and remediation
+
+- If the sponsorship was not authorized, review and reverse changes made during the window and investigate the
+  sponsor and initiating accounts for compromise.
+"""
+references = [
+    "https://learn.microsoft.com/en-us/entra/agent-id/sign-in-audit-logs-agents",
+    "https://learn.microsoft.com/en-us/entra/agent-id/agent-id-creation-channels",
+]
+risk_score = 47
+rule_id = "50a02b96-b8e6-4229-944f-79964d3c10b6"
+setup = """## Setup
+
+Collect Microsoft Entra audit logs through the Azure integration. Both the addition and the removal must be
+within the lookback. The rule covers sponsors on applications and service principals, which includes agent
+blueprints and agent identities, and does not cover sponsors of guest users.
+"""
+severity = "medium"
+tags = [
+    "Domain: Cloud",
+    "Domain: Identity",
+    "Data Source: Azure",
+    "Data Source: Entra ID Audit Logs",
+    "Use Case: Threat Detection",
+    "Tactic: Defense Evasion",
+    "Tactic: Persistence",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Platform: Entra ID",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+from logs-azure.auditlogs-* metadata _id, _index, _version
+| where data_stream.dataset == "azure.auditlogs"
+    and azure.auditlogs.operation_name in ("Add user sponsor", "Remove user sponsor")
+    and event.outcome in ("success", "Success")
+    and `azure.auditlogs.properties.target_resources.0.type` in ("Application", "ServicePrincipal")
+| eval Esql.sponsored_object_id = `azure.auditlogs.properties.target_resources.0.id`,
+       Esql.sponsor_id = `azure.auditlogs.properties.target_resources.1.id`,
+       added = case(azure.auditlogs.operation_name == "Add user sponsor", @timestamp)
+| where Esql.sponsored_object_id is not null and Esql.sponsor_id is not null
+| inline stats added_values = values(added) by azure.tenant_id, Esql.sponsored_object_id, Esql.sponsor_id
+| where azure.auditlogs.operation_name == "Remove user sponsor"
+| mv_expand added_values
+| where added_values <= @timestamp and date_diff("minute", added_values, @timestamp) <= 60
+| inline stats Esql.sponsor_added_at = max(added_values) by _id
+| where added_values == Esql.sponsor_added_at
+| eval Esql.minutes_sponsored = date_diff("minute", Esql.sponsor_added_at, @timestamp),
+       Esql.sponsored_object_type = `azure.auditlogs.properties.target_resources.0.type`,
+       Esql.sponsored_object_name = `azure.auditlogs.properties.target_resources.0.display_name`,
+       Esql.sponsor_user_principal_name = case(
+         `azure.auditlogs.properties.target_resources.0.modified_properties.1.display_name` == "User.UPN",
+         replace(`azure.auditlogs.properties.target_resources.0.modified_properties.1.old_value`, "\"", "")),
+       Esql.guest_sponsor = coalesce(Esql.sponsor_user_principal_name like "*#EXT#*", false)
+| keep @timestamp, _id, _index, _version, azure.tenant_id, azure.correlation_id, azure.auditlogs.operation_name,
+       azure.auditlogs.properties.initiated_by.user.id, azure.auditlogs.properties.initiated_by.user.userPrincipalName,
+       azure.auditlogs.properties.initiated_by.app.servicePrincipalId, source.ip, Esql.*
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1070"
+name = "Indicator Removal"
+reference = "https://attack.mitre.org/techniques/T1070/"
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1098"
+name = "Account Manipulation"
+reference = "https://attack.mitre.org/techniques/T1098/"
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
