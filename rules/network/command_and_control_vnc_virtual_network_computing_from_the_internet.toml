@@ -2,7 +2,7 @@
 creation_date = "2020/02/18"
 integration = ["network_traffic", "panw", "fortinet_fortigate", "pfsense"]
 maturity = "production"
-updated_date = "2026/10/19"
+updated_date = "2026/12/17"
 
 [rule]
 author = ["Elastic"]
@@ -53,7 +53,8 @@ query = '''
   network.transport:tcp and destination.port >= 5800 and destination.port <= 5810 and
   not event.type:denied and
   not event.action:(Reject or block or connection-denied or denied or deny or
-    flow_denied or flow_dropped or flow_terminated) and
+    flow_denied or flow_dropped) and
+  not (event.action:flow_terminated and not data_stream.dataset:panw.panos) and
   not (event.action:network_flow and not network.packets > 1) and
   not (
     data_stream.dataset:panw.panos and

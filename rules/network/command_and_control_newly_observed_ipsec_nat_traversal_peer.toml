@@ -1,10 +1,10 @@
 [metadata]
 creation_date = "2020/02/18"
-integration = ["network_traffic", "panw", "pfsense", "zeek"]
+integration = ["network_traffic", "panw", "fortinet_fortigate", "pfsense", "zeek"]
 maturity = "production"
 min_stack_comments = "MV_CONTAINS was added to ES|QL in 9.2.0 and is not available on 8.19; 9.3.0 is the lowest supported 9.x release."
 min_stack_version = "9.4.0"
-updated_date = "2026/11/03"
+updated_date = "2026/12/16"
 
 [rule]
 author = ["Elastic"]
@@ -34,6 +34,7 @@ tags = [
     "Tactic: Command and Control",
     "Domain: Endpoint",
     "Use Case: Threat Detection",
+    "Data Source: Fortinet",
     "Data Source: PAN-OS",
     "Data Source: Network Traffic",
     "Data Source: pfSense",
@@ -47,7 +48,7 @@ timestamp_override = "event.ingested"
 type = "esql"
 
 query = '''
-FROM packetbeat-*, auditbeat-*, filebeat-*, logs-network_traffic.flow-*, logs-panw.panos*, logs-pfsense.log-*, logs-zeek.connection-* METADATA _id
+FROM packetbeat-*, auditbeat-*, filebeat-*, logs-network_traffic.flow-*, logs-panw.panos*, logs-fortinet_fortigate.log-*, logs-pfsense.log-*, logs-zeek.connection-* METADATA _id
 | WHERE (
     data_stream.dataset IN ("network_traffic.flow", "zeek.connection")
     OR MV_CONTAINS(event.category, "network")
@@ -71,6 +72,12 @@ FROM packetbeat-*, auditbeat-*, filebeat-*, logs-network_traffic.flow-*, logs-pa
     OR data_stream.dataset != "panw.panos"
     OR event.action IS NULL
     OR event.action NOT IN ("flow_dropped", "flow_denied")
+  )
+  AND (
+    data_stream.dataset IS NULL
+    OR data_stream.dataset != "fortinet_fortigate.log"
+    OR event.action IS NULL
+    OR event.action != "deny"
   )
 | EVAL Esql.dataset = COALESCE(data_stream.dataset, event.dataset)
 | STATS
