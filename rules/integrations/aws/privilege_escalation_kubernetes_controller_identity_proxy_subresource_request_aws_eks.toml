@@ -1,0 +1,165 @@
+[metadata]
+creation_date = "2026/12/16"
+integration = ["aws"]
+maturity = "production"
+min_stack_comments = "The AWS integration adds the aws.eks_audit data stream in package 8.9.0, which requires Kibana 9.6.0 or later."
+min_stack_version = "9.6.0"
+updated_date = "2026/12/16"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects allowed requests to the pods, services, or nodes proxy subresource made by the generic-garbage-collector
+service account or the kube-controller-manager identity in AWS EKS audit logs. These identities never legitimately
+proxy requests through the API server to workloads or kubelets. A proxy request from one of them indicates a
+server-side request forgery against the garbage collector, such as CVE-2026-126533, where a crafted owner reference
+name makes the garbage collector request an attacker-controlled pod's proxy subresource. The attacker's pod can then
+redirect the garbage collector's client and capture its bearer token.
+"""
+from = "now-9m"
+language = "esql"
+license = "Elastic License v2"
+name = "AWS EKS Controller Identity Requested Proxy Subresource"
+note = """## Triage and analysis
+
+### Investigating AWS EKS Controller Identity Requested Proxy Subresource
+
+The `proxy` subresource of pods, services, and nodes forwards a request from the API server to the target workload or
+kubelet. Control plane controllers do not use it. In CVE-2026-126533, an attacker creates any object whose
+`ownerReferences[].name` contains a slash (for example `exfil/proxy`). When the garbage collector looks up the owner,
+the name is joined into the URL path, and the request lands on the attacker pod's proxy subresource. The pod answers
+with a redirect, and the garbage collector's HTTP client follows it directly to a second attacker endpoint with its
+bearer token attached. On EKS the control plane is managed by AWS, so exposure depends on the control plane version and
+on whether the managed control plane can reach the redirect target.
+
+### Possible investigation steps
+
+- Review `aws.eks.audit.requestURI`, `aws.eks.audit.objectRef.namespace`, and `aws.eks.audit.objectRef.name` to
+  identify the targeted pod, service, or node.
+- Identify who created the targeted pod or service, and what else that identity created recently. Look for objects
+  with owner reference names containing `/` or `%`.
+- Check `aws.eks.audit.responseStatus.code`. A 3xx response means the redirect was returned to the garbage collector
+  and the token likely leaked.
+- Search for subsequent requests by the same identity from an unexpected source IP or with a user agent other than
+  `kube-controller-manager/`.
+- Check the cluster's Kubernetes platform version against AWS's fix for CVE-2026-126533.
+
+### False positive analysis
+
+- No legitimate use is expected.
+
+### Response and remediation
+
+- Delete the targeted pod or service and the object carrying the malformed owner reference.
+- Assume every Secret in the cluster is exposed and rotate high-value secrets.
+- Review DaemonSets, Deployments, and RBAC objects modified by the garbage collector identity and revert unauthorized
+  changes.
+- Upgrade the cluster to a platform version that includes the fix, and engage AWS Support to rotate control plane
+  credentials if the token may have leaked.
+"""
+references = [
+    "https://research.jfrog.com/post/garbage-in-tokens-out/",
+    "https://kubernetes.io/docs/concepts/cluster-administration/proxies/",
+]
+risk_score = 73
+rule_id = "72ae5f08-2aa1-46a4-8e2d-5a81440fd090"
+setup = """## Setup
+
+This rule reads EKS control plane audit logs collected by the AWS integration into `logs-aws.eks_audit-*`. Enable the
+`audit` control plane log type on the EKS cluster, send its CloudWatch log group through the AWS integration, and
+confirm events carry `data_stream.dataset: aws.eks_audit` before enabling this rule.
+"""
+severity = "high"
+tags = [
+    "Domain: Cloud",
+    "Domain: Containers",
+    "Platform: AWS",
+    "Platform: Kubernetes",
+    "Data Source: AWS",
+    "Data Source: Amazon Web Services",
+    "Data Source: Kubernetes API Server Audit Logs",
+    "Service: AWS EKS",
+    "Use Case: Threat Detection",
+    "Use Case: Vulnerability",
+    "Tactic: Privilege Escalation",
+    "Tactic: Credential Access",
+    "Rule Type: ES|QL",
+    "Resources: Investigation Guide",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+FROM logs-aws.eks_audit-* METADATA _id, _index, _version
+| WHERE data_stream.dataset == "aws.eks_audit"
+    AND aws.eks.audit.stage == "ResponseStarted"
+    AND `aws.eks.audit.annotations.authorization_k8s_io/decision` == "allow"
+    AND aws.eks.audit.user.username IN (
+      "system:serviceaccount:kube-system:generic-garbage-collector",
+      "system:kube-controller-manager"
+    )
+    AND aws.eks.audit.objectRef.resource IN ("pods", "services", "nodes")
+    AND aws.eks.audit.objectRef.subresource == "proxy"
+| KEEP
+    @timestamp,
+    user.name,
+    aws.eks.audit.user.username,
+    source.ip,
+    user_agent.original,
+    aws.eks.audit.verb,
+    aws.eks.audit.objectRef.resource,
+    aws.eks.audit.objectRef.subresource,
+    aws.eks.audit.objectRef.namespace,
+    aws.eks.audit.objectRef.name,
+    aws.eks.audit.requestURI,
+    aws.eks.audit.responseStatus.code,
+    `aws.eks.audit.annotations.authorization_k8s_io/decision`,
+    data_stream.namespace,
+    _id,
+    _version,
+    _index
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1068"
+name = "Exploitation for Privilege Escalation"
+reference = "https://attack.mitre.org/techniques/T1068/"
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1528"
+name = "Steal Application Access Token"
+reference = "https://attack.mitre.org/techniques/T1528/"
+
+[rule.threat.tactic]
+id = "TA0006"
+name = "Credential Access"
+reference = "https://attack.mitre.org/tactics/TA0006/"
+
+[rule.investigation_fields]
+field_names = [
+    "user.name",
+    "aws.eks.audit.user.username",
+    "source.ip",
+    "user_agent.original",
+    "aws.eks.audit.verb",
+    "aws.eks.audit.objectRef.resource",
+    "aws.eks.audit.objectRef.namespace",
+    "aws.eks.audit.objectRef.name",
+    "aws.eks.audit.requestURI",
+    "aws.eks.audit.responseStatus.code",
+]
+
+[rule.alert_suppression]
+group_by = ["aws.eks.audit.user.username", "aws.eks.audit.objectRef.namespace", "aws.eks.audit.objectRef.name"]
+duration = { value = 1, unit = "h" }
+missing_fields_strategy = "doNotSuppress"
