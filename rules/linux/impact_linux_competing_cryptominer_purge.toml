@@ -113,13 +113,19 @@ type = "eql"
 
 query = '''
 process where host.os.type == "linux" and event.type == "start" and
-  event.action in ("exec", "exec_event", "start", "ProcessRollup2") and
+  event.action in ("exec", "exec_event", "start", "ProcessRollup2", "executed", "process_started") and
   (
     (
       (
         process.name : ("pkill", "killall", "kill") or
-        (process.name : ("pgrep", "busybox") and process.command_line : ("*kill *", "*killall *")) or
-        (process.name : ("sh", "bash", "dash") and process.command_line : ("*pkill *", "*killall *"))
+        (
+          process.name : ("pgrep", "busybox") and
+          process.command_line regex """(\S*/)?(busybox\s+)?(pkill|killall|kill)\s.*"""
+        ) or
+        (
+          process.name : ("sh", "bash", "dash") and
+          process.command_line regex """(\S+(\s+-\S+)*\s+-[a-z]*c|.*[;\&\|\(`\{]|.*\s(sudo|xargs|then|do|else|nohup|exec))(\s+-\S+)*\s*[\"']?\s*(/\S*/)?(pkill|killall|kill)\s.*"""
+        )
       ) and
       process.command_line : (
         "*kdevtmpfsi*", "*kingsin*", "*kinsin*", "*kthreaddi*", "*dbused*", "*pdefenderd*", "*updatecheckerd*",
