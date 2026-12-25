@@ -12,6 +12,8 @@ Detects the VMware ESXi version check 'vmware -v' (or -vl) on a Linux host. A pr
 """
 false_positives = [
     "Inventory or backup agents that probe a host for ESXi with 'vmware -v' through a shell",
+    "Linux desktops with VMware Workstation installed, where /usr/bin/vmware exists and someone runs 'vmware -v'",
+    "Shell commands that only mention it, such as searching scripts for 'vmware -v'",
     "Analysts running the command by hand while triaging an ESXi locker",
 ]
 from = "now-9m"
@@ -41,6 +43,8 @@ A process on a Linux host ran the ESXi 'vmware -v' version check through a shell
 ### False positive analysis
 
 - Inventory or backup agents that probe a host for ESXi with 'vmware -v' through a shell.
+- Linux desktops with VMware Workstation installed, where /usr/bin/vmware exists and someone runs 'vmware -v'.
+- Shell commands that only mention it, such as searching scripts for 'vmware -v'.
 - Analysts running the command by hand while triaging an ESXi locker.
 
 ### Response and remediation
@@ -50,7 +54,9 @@ A process on a Linux host ran the ESXi 'vmware -v' version check through a shell
 - Find how the attacker got in, close that path, and reset the credentials the host held.
 - Restore the host to a known good state, and add what you found (addresses, hashes, file names) to your blocklists.
 """
-references = ["https://visiutrgv.org/research/sandbox/"]
+references = [
+    "https://visiutrgv.org/research/sandbox/adef929e7c44596ed1cb4c1300826874fc48d6adc9edde45f0cfa45e9792ef42/",
+]
 risk_score = 47
 rule_id = "3d4f2eda-8af2-545e-85e7-7ba2479fa940"
 setup = """## Setup
@@ -101,9 +107,9 @@ process where host.os.type == "linux" and event.type == "start" and
   (
     (
       process.name : ("sh", "dash", "bash", "busybox") and
-      process.command_line regex """(.*[\s/;\&\|])?vmware -vl?(\s.*|;.*)?"""
+      process.command_line regex """(.*[\s/;\&\|\(\)\<\>`\"'])?vmware[\"']?\s+-vl?([\s;\&\|\(\)\<\>`\"'].*)?"""
     ) or
-    (process.name : "vmware" and process.command_line regex """.*\s-vl?(\s.*)?""")
+    (process.name : "vmware" and process.args in ("-v", "-vl"))
   )
 '''
 
