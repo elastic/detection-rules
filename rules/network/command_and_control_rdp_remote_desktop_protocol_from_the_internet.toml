@@ -2,7 +2,7 @@
 creation_date = "2020/02/18"
 integration = ["network_traffic", "panw", "pfsense", "zeek", "corelight"]
 maturity = "production"
-updated_date = "2026/11/24"
+updated_date = "2026/12/19"
 
 [rule]
 author = ["Elastic"]
@@ -93,12 +93,12 @@ query = '''
   ) and
   not (
     (data_stream.dataset:panw.panos) and (
-      event.action:("flow_dropped" or "flow_denied") or
+      event.action:("flow_dropped" or "flow_denied" or "flow_started" or "scan_detected" or "packet_attack") or
       network.application:("incomplete" or "insufficient-data" or "not-applicable" or "traceroute")
     )
   ) and
   not (
-    (data_stream.dataset:pfsense.log) and event.action:block
+    (data_stream.dataset:pfsense.log) and event.action:(block or rdr)
   )
 '''
 note = """## Triage and analysis
