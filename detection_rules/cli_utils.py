@@ -4,7 +4,7 @@
 # 2.0.
 
 import copy
-import datetime
+import datetime as dt
 import functools
 import os
 import re
@@ -268,7 +268,7 @@ def rule_prompt(  # noqa: PLR0912, PLR0913, PLR0915, PLR0917
     """Prompt loop to build a rule."""
 
     additional_required = additional_required or []
-    creation_date = datetime.date.today().strftime("%Y/%m/%d")  # noqa: DTZ011
+    creation_date = dt.date.today().strftime("%Y/%m/%d")  # noqa: DTZ011
     if verbose and path:
         click.echo(f"[+] Building rule for {path}")
 
