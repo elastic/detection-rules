@@ -2,7 +2,7 @@
 creation_date = "2023/02/28"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/21"
 [transform]
 [[transform.osquery]]
 label = "Osquery - Retrieve File Information"
@@ -101,6 +101,7 @@ references = [
     "https://pberba.github.io/security/2022/02/06/linux-threat-hunting-for-persistence-initialization-scripts-and-shell-configuration/#8-boot-or-logon-initialization-scripts-rc-scripts",
     "https://www.cyberciti.biz/faq/how-to-enable-rc-local-shell-script-on-systemd-while-booting-linux-system/",
     "https://www.elastic.co/security-labs/sequel-on-persistence-mechanisms",
+    "https://securelist.com/new-rekoobe-variant-linux-backdoor/122374/"
 ]
 risk_score = 73
 rule_id = "0f4d35e4-925e-4959-ab24-911be207ee6f"
@@ -147,7 +148,8 @@ timestamp_override = "event.ingested"
 type = "eql"
 query = '''
 file where host.os.type == "linux" and event.action == "creation" and
-file.path in ("/etc/rc.local", "/etc/rc.common") and not (
+file.path like ("/etc/rc.local", "/etc/rc.common", "/etc/rc.local.d/*", "/etc/rc.d/*") and
+not (
   process.executable in (
     "/bin/dpkg", "/usr/bin/dpkg", "/bin/dockerd", "/usr/bin/dockerd", "/usr/sbin/dockerd", "/bin/microdnf",
     "/usr/bin/microdnf", "/bin/rpm", "/usr/bin/rpm", "/bin/snapd", "/usr/bin/snapd", "/bin/yum", "/usr/bin/yum",
