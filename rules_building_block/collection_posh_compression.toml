@@ -3,7 +3,7 @@ bypass_bbr_timing = true
 creation_date = "2023/07/06"
 integration = ["windows"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/08"
 
 [rule]
 author = ["Elastic"]
@@ -25,7 +25,7 @@ note = """## Triage and analysis
 
 ### Investigating PowerShell Script with Archive Compression Capabilities
 
-This alert identifies PowerShell script block content that references archive compression functionality. Matches can be driven by the `Compress-Archive` cmdlet or by .NET compression classes (for example, `IO.Compression.ZipFile`, `IO.Compression.ZipArchive`, `GZipStream`, `DeflateStream`, `BrotliStream`, `ZLibStream`) paired with compression configuration terms (for example, `CompressionLevel`, `CompressionMode`, `ZipArchiveMode`). Compression is common in legitimate automation, but it can also be used to package collected data for staging and potential exfiltration.
+This alert identifies PowerShell script block content that references archive compression functionality. It matches the `Compress-Archive` cmdlet and the `ZipFile.CreateFromDirectory` method. Other matches pair .NET compression classes (for example, `IO.Compression.ZipArchive`, `GZipStream`, `DeflateStream`, `BrotliStream`, `ZLibStream`) with compression configuration terms (for example, `CompressionLevel`, `CompressionMode`, `ZipArchiveMode`). Compression is common in legitimate automation, but it can also be used to package collected data for staging and potential exfiltration.
 
 Prioritize understanding (1) who ran the script and where, (2) what data was targeted for compression, (3) where the resulting archive or compressed data was staged, and (4) whether there is follow-on activity consistent with collection or transfer.
 
@@ -150,21 +150,22 @@ type = "query"
 query = '''
 event.category:process and host.os.type:windows and
 (
-  powershell.file.script_block_text : (
-    "IO.Compression.ZipFile" or
-    "IO.Compression.ZipArchive" or
-    "ZipFile.CreateFromDirectory" or
-    "IO.Compression.BrotliStream" or
-    "IO.Compression.DeflateStream" or
-    "IO.Compression.GZipStream" or
-    "IO.Compression.ZLibStream"
-  ) and 
-  powershell.file.script_block_text : (
-    "CompressionLevel" or
-    "CompressionMode" or
-    "ZipArchiveMode"
+  (
+    powershell.file.script_block_text : (
+      "IO.Compression.ZipFile" or
+      "IO.Compression.ZipArchive" or
+      "IO.Compression.BrotliStream" or
+      "IO.Compression.DeflateStream" or
+      "IO.Compression.GZipStream" or
+      "IO.Compression.ZLibStream"
+    ) and
+    powershell.file.script_block_text : (
+      "CompressionLevel" or
+      "CompressionMode" or
+      "ZipArchiveMode"
+    )
   ) or
-  powershell.file.script_block_text : "Compress-Archive"
+  powershell.file.script_block_text : ("Compress-Archive" or "ZipFile.CreateFromDirectory")
 ) and
 not powershell.file.script_block_text : (
   "Compress-Archive -Path 'C:\ProgramData\Lenovo\Udc\diagnostics\latest" or
