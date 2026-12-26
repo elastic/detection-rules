@@ -1,0 +1,90 @@
+[metadata]
+creation_date = "2026/12/17"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/17"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects Zimbra's mailbox manager starting with both a Jetty privileged-start override and a JVM out-of-memory handler.
+The combination is consistent with the local privilege escalation described in CVE-2026-50056 and can alert before the
+configured handler runs.
+"""
+false_positives = [
+    """
+    Custom Zimbra service definitions or diagnostics that explicitly enable privileged Jetty startup and a JVM
+    out-of-memory handler.
+    """,
+]
+from = "now-9m"
+index = ["logs-endpoint.events.process-*"]
+language = "eql"
+license = "Elastic License v2"
+name = "Suspicious JVM Options Passed to Zimbra Mailbox Manager"
+note = """## Triage and analysis
+
+### Investigating Suspicious JVM Options Passed to Zimbra Mailbox Manager
+
+- Inspect the mailbox manager's arguments, parent process, and service-account activity. Check sudo or Auditd
+  records to identify the original caller.
+- Compare both options with approved mailbox service startup settings. Inspect the configured handler without
+  running it, and look for subsequent JVM, handler, or root child processes around the alert time.
+- Verify the mailbox server's patch level against the vendor advisory. If unauthorized privileged execution is
+  confirmed, isolate and investigate the mailbox server and peer Zimbra hosts.
+
+An alert does not establish that the JVM started or the handler executed. The rule does not see options supplied
+solely in an environment variable or configuration file unless they are also captured in the manager's arguments.
+"""
+references = [
+    "https://www.cve.org/CVERecord?id=CVE-2026-50056",
+    "https://wiki.zimbra.com/wiki/Zimbra_Security_Advisories",
+]
+risk_score = 73
+rule_id = "92a6008c-2a38-4e30-b7c2-e91a6139f70b"
+setup = """## Setup
+
+Collect Linux process starts using Elastic Defend on Zimbra hosts. Verify that process arguments are populated
+for the mailbox manager, including deployments that pass JVM options together in one argument.
+"""
+severity = "high"
+tags = [
+    "Domain: Endpoint",
+    "OS: Linux",
+    "Use Case: Threat Detection",
+    "Use Case: Vulnerability",
+    "Tactic: Privilege Escalation",
+    "Data Source: Elastic Defend",
+    "Resources: Investigation Guide",
+    "Threat: Vulnerability Exploit",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Linux",
+    "Vuln: CVE-2026-50056",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "linux" and event.type == "start" and event.action == "exec" and
+  (
+    process.name == "zmmailboxdmgr" or
+    process.executable == "/opt/zimbra/libexec/zmmailboxdmgr"
+  ) and
+  process.args like ("-Djetty.startServerAsPrivileged=true", "-Djetty.startServerAsPrivileged=true *",
+                     "* -Djetty.startServerAsPrivileged=true", "* -Djetty.startServerAsPrivileged=true *") and
+  process.args like ("-XX:OnOutOfMemoryError=*", "* -XX:OnOutOfMemoryError=*")
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1068"
+name = "Exploitation for Privilege Escalation"
+reference = "https://attack.mitre.org/techniques/T1068/"
+
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
