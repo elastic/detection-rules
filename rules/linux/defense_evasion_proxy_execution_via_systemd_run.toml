@@ -2,7 +2,7 @@
 creation_date = "2026/07/02"
 integration = ["endpoint", "auditd_manager", "sentinel_one_cloud_funnel", "crowdstrike"]
 maturity = "production"
-updated_date = "2026/10/09"
+updated_date = "2026/12/28"
 
 [rule]
 author = ["Elastic"]
@@ -43,12 +43,12 @@ This alert fires when a Linux process launches another command through systemd-r
 ### False positive analysis
 
 - A legitimate administrator or maintenance script may use `systemd-run` to launch a transient unit for package updates, cache rebuilds, or controlled service restarts, so verify the initiating user, the parent script or shell history, and nearby package-management or scheduled change activity.
-- A normal desktop or user session can invoke `systemd-run --user` or `--scope` to start an application, terminal, or session task in a transient scope, so confirm the parent process belongs to the logged-in user’s graphical session and that the spawned command matches expected interactive activity in systemd or journal logs.
+- A normal desktop or user session can invoke `systemd-run --user` or `--scope` to start an application, terminal, or session task in a transient scope, so confirm the parent process belongs to the logged-in user's graphical session and that the spawned command matches expected interactive activity in systemd or journal logs.
 
 ### Response and remediation
 
 - Isolate the affected Linux host from the network except for approved management channels, terminate the malicious `systemd-run` transient unit or scope, and kill any child shell, downloader, or script it launched.
-- Remove attacker persistence by deleting unauthorized unit files and drop-ins from `/etc/systemd/system/`, `/run/systemd/transient/`, `/var/lib/systemd/`, and affected users’ `~/.config/systemd/user/` directories, then run `systemctl daemon-reload` and disable any malicious timers or services.
+- Remove attacker persistence by deleting unauthorized unit files and drop-ins from `/etc/systemd/system/`, `/run/systemd/transient/`, `/var/lib/systemd/`, and affected users' `~/.config/systemd/user/` directories, then run `systemctl daemon-reload` and disable any malicious timers or services.
 - Preserve and quarantine the executed payload, related scripts, and any files created from writable locations such as `/tmp`, `/var/tmp`, `/dev/shm`, or a user home directory, and revoke exposed access by resetting compromised passwords, SSH keys, tokens, and sudo access tied to the initiating account.
 - Restore the system to a known-good state by reimaging or rebuilding the host from a trusted baseline if the command ran as `root`, modified security tooling, or executed an unknown binary, and validate that only approved packages, services, and startup entries remain before returning it to production.
 - Escalate to incident response immediately if the `systemd-run` activity spawned a reverse shell, downloader, credential access tool, or lateral movement utility, if similar transient units appear on multiple hosts, or if the affected account has privileged or production access.
@@ -117,7 +117,8 @@ not (
     "/usr/local/bin/salt-minion", "/var/vanta/launcher", "/opt/traps/bin/pmd", "/usr/sbin/gdm", "/usr/bin/salt-minion",
     "/opt/GC_Ext/GC/gc_linux_service", "/usr/lib/plesk-task-manager", "/opt/forticlient/epctrl", "/usr/lib/snapd/snap-exec",
     "/usr/bin/yay", "/usr/local/bin/hexnode_agent", "/opt/halcyon/halcyonar/agent", "/usr/local/bin/qsetup", "/usr/bin/pamac",
-    "/usr/bin/elephant", "/usr/bin/Hyprland"
+    "/usr/bin/elephant", "/usr/bin/Hyprland", "/usr/sbin/tailscaled",
+    "/usr/local/lib/vulnerability_scanning/vulnerability_scan.sh"
   ) or
   ?process.parent.executable like (
     "/opt/tableau/tableau_server/packages/scripts.*/after-install", "/opt/acronis/bin/acp-update-controller", "/snap/*",
@@ -127,7 +128,7 @@ not (
   process.parent.name in (
     "udevadm", "daemon.start", "snap", "systemd", "ptyxis-agent", "run-slack", "run-firefox", "dbus.service", "k3s-server",
     "systemd-udevd", "kubelet", "hyperkube", "kthreadd", "gnome-shell", "xdg-desktop-portal", "firefox", "picus_updater",
-    "rpm-ostree", "prompt-agent"
+    "rpm-ostree", "prompt-agent", "podman", "netavark", "herdr-core", "vulnerability_scan.sh", "tailscaled", "esensor"
   ) or
   ?process.command_line in (
     "/usr/bin/systemd-run /usr/bin/systemctl start man-db-cache-update", "systemd-run env",
@@ -136,16 +137,21 @@ not (
     "systemd-run --user --scope --unit=tmux-server -- tmux", "systemd-run bash -c sleep 60 && reboot"
   ) or
   ?process.command_line like~ (
-    "systemd-run --scope -p CPUQuota=10% rpm -qa*", "systemd-run --scope -p CPUQuota=10% dpkg -l*"
+    "systemd-run --scope -p CPUQuota=10% rpm -qa*", "systemd-run --scope -p CPUQuota=10% dpkg -l*",
+    "*imunify*", "*huntress-updater*", "*--slice=graceful_restart*"
   ) or
   ?process.parent.command_line in ("runc init", "/usr/local/bin/main") or
   ?process.parent.command_line like ("*/var/lib/waagent/*", "bash ./run.sh") or
   process.args in (
-    "--help", "list-timers", "/usr/lib/udev/kdump-udev-throttler", "kubectl", "--unit=ngt_guest_agent_upgrade", "i3-zoom", "google-chrome",
-    "thunar", "/usr/bin/google-chrome-stable", "snap.lxd.workaround", "--unit=firefox", "--unit=slack", "--slice=zoom.slice",
-    "autorandr-launcher", "--unit=restart-dbus", "--unit=autorandr-debounce"
+    "--help", "--version", "list-timers", "/usr/lib/udev/kdump-udev-throttler", "kubectl", "--unit=ngt_guest_agent_upgrade",
+    "i3-zoom", "google-chrome", "thunar", "/usr/bin/google-chrome-stable", "snap.lxd.workaround", "--unit=firefox",
+    "--unit=slack", "--slice=zoom.slice", "autorandr-launcher", "--unit=restart-dbus", "--unit=autorandr-debounce",
+    "/usr/bin/syft", "--description=Kubernetes systemd probe"
   ) or
-  process.args like ("--unit=app-Hyprland-wezterm-*.scope", "--unit=app-Hyprland-swaybg-*.scope", "--unit=rmf_sim_*") or
+  process.args like (
+    "--unit=app-Hyprland-wezterm-*.scope", "--unit=app-Hyprland-swaybg-*.scope", "--unit=rmf_sim_*",
+    "--slice=azure-walinuxagent*", "--slice=azure-vmextensions*", "*/aardvark-dns"
+  ) or
   ?process.working_directory == "/opt/Tychon/Endpoint/bin" or
   (process.args in ("rpm", "dpkg") and process.args like~ "CPUQuota=*") or
   (process.args == "--slice=app-graphical.slice" and process.args == "--description=xdg-terminal-exec")
