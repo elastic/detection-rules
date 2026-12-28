@@ -1,0 +1,147 @@
+[metadata]
+creation_date = "2026/12/28"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/28"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies execution of an unsigned or untrusted tunneling or port-forwarding utility on a macOS host, including frp,
+bore, rathole, gost, wstunnel, 3proxy, and ssf. Attackers run these tools on compromised hosts to proxy command and
+control, pivot into internal networks, or expose a local service through an outbound connection. ES|QL rules have
+limited fields available in their alert documents. Review the original process events to aid in the investigation.
+"""
+false_positives = [
+    """
+    Developers exposing a local web service or reaching a remote development environment with frp, bore, rathole, gost,
+    or wstunnel installed with `go install`, `cargo install`, or from a release archive.
+    """,
+]
+from = "now-9m"
+language = "esql"
+license = "Elastic License v2"
+name = "Unsigned Tunneling Utility Execution on macOS"
+note = """## Triage and analysis
+
+### Investigating Unsigned Tunneling Utility Execution on macOS
+
+Tunneling and port-forwarding utilities such as frp, bore, rathole, gost, wstunnel, 3proxy, and ssf forward traffic
+between a host and a remote server. Attackers use them to reach internal services from outside the network, to proxy
+command and control traffic, or to pivot to other hosts. Developers use the same tools to expose local services.
+
+The rule groups unsigned or untrusted executions of these utilities by `host.id` and `process.executable` within the
+rule window, so repeated runs of the same binary produce a single alert.
+
+Endpoint behavior protection separately covers offensive-only tunneling tools (chisel, ligolo, revsocks, iodine,
+dnscat) and renamed copies of these utilities.
+
+### Possible investigation steps
+
+- Review `process.executable` and `Esql.process_command_line_values` to identify the remote server, the forwarded
+  ports, and whether the binary runs from a temporary, Downloads, or other user-writable directory.
+- Review `Esql.process_parent_executable_values` to determine whether it was started from an interactive terminal, a
+  script, a LaunchAgent, or another unsigned binary.
+- Use `Esql.process_hash_sha256_values` to check the binary's reputation and whether it matches an official release.
+- Search the original process and network events for the host to find how the binary was written to disk and which
+  remote address it connected to.
+- Identify the user (`Esql.user_name_values`) and confirm whether they are expected to run tunneling tools.
+
+### False positive analysis
+
+- Developers exposing a local web service or reaching a remote development environment with frp, bore, rathole,
+  gost, or wstunnel.
+- Binaries installed with `go install` or `cargo install` are typically unsigned and run from the user's home
+  directory. Exclude the specific user and executable path rather than the process name.
+
+### Response and remediation
+
+- If the execution is not authorized, terminate the process and isolate the host.
+- Remove the binary and any LaunchAgent, LaunchDaemon, or shell profile entry that starts it.
+- Block the remote server address and review traffic to it from other hosts.
+- Investigate how the binary arrived on the host and look for other post-compromise activity.
+"""
+references = [
+    "https://github.com/fatedier/frp",
+    "https://github.com/ekzhang/bore",
+    "https://github.com/rapiz1/rathole",
+    "https://github.com/go-gost/gost",
+    "https://github.com/erebe/wstunnel",
+    "https://github.com/3proxy/3proxy",
+    "https://github.com/securesocketfunneling/ssf",
+]
+risk_score = 47
+rule_id = "97525136-a0a1-4323-9fb2-b80a4761ec5e"
+setup = """## Setup
+
+This rule requires process events from Elastic Defend on macOS hosts.
+"""
+severity = "medium"
+tags = [
+    "Domain: Endpoint",
+    "OS: macOS",
+    "Use Case: Threat Detection",
+    "Tactic: Command and Control",
+    "Data Source: Elastic Defend",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Platform: macOS",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-endpoint.events.process-*
+| WHERE host.os.type == "macos" AND event.type == "start" AND event.action == "exec"
+    AND process.name IN ("frpc", "frps", "bore", "rathole", "gost", "wstunnel", "3proxy", "ssf")
+    AND (process.code_signature.trusted == false OR process.code_signature.exists == false)
+    AND NOT (
+      process.executable LIKE "/opt/homebrew/Cellar/*"
+      OR process.executable LIKE "/usr/local/Cellar/*"
+      OR process.executable LIKE "/Users/*/homebrew/Cellar/*"
+    )
+| STATS
+    Esql.event_count = COUNT(*),
+    Esql.first_time_seen = MIN(@timestamp),
+    Esql.last_time_seen = MAX(@timestamp),
+    Esql.host_name_values = VALUES(host.name),
+    Esql.agent_id_values = VALUES(agent.id),
+    Esql.user_name_values = VALUES(user.name),
+    Esql.process_name_values = VALUES(process.name),
+    Esql.process_command_line_values = VALUES(process.command_line),
+    Esql.process_parent_executable_values = VALUES(process.parent.executable),
+    Esql.process_hash_sha256_values = VALUES(process.hash.sha256)
+  BY host.id, process.executable
+| EVAL host.name = MV_FIRST(Esql.host_name_values)
+| KEEP host.id, host.name, process.executable, Esql.*
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1090"
+name = "Proxy"
+reference = "https://attack.mitre.org/techniques/T1090/"
+
+[[rule.threat.technique]]
+id = "T1572"
+name = "Protocol Tunneling"
+reference = "https://attack.mitre.org/techniques/T1572/"
+
+[rule.threat.tactic]
+id = "TA0011"
+name = "Command and Control"
+reference = "https://attack.mitre.org/tactics/TA0011/"
+
+[rule.investigation_fields]
+field_names = [
+    "host.name",
+    "host.id",
+    "process.executable",
+    "Esql.user_name_values",
+    "Esql.process_command_line_values",
+    "Esql.process_parent_executable_values",
+    "Esql.process_hash_sha256_values",
+    "Esql.event_count",
+]
