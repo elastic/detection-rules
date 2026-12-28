@@ -2,7 +2,7 @@
 creation_date = "2026/03/20"
 integration = ["auditd_manager"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/28"
 
 [rule]
 author = ["Elastic"]
@@ -89,7 +89,12 @@ tags = [
 timestamp_override = "event.ingested"
 type = "eql"
 query = '''
-file where host.os.type == "linux" and event.type == "change" and event.action == "violated-apparmor-policy"
+file where host.os.type == "linux" and event.type == "change" and event.action == "violated-apparmor-policy" and not (
+  process.executable == "/runc" or
+  process.name == "apparmor_parser" or
+  process.executable like "/snap/canonical-livepatch/*" or
+  process.executable == "/usr/sbin/mysqld"
+)
 '''
 
 [[rule.threat]]
