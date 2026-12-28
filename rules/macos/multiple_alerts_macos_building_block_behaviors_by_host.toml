@@ -1,0 +1,136 @@
+[metadata]
+creation_date = "2026/12/28"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/28"
+
+[rule]
+author = ["Elastic"]
+description = """
+This rule uses alert data to identify a macOS host that, within one hour, triggers at least three distinct macOS-specific
+building block rules spanning at least three MITRE ATT&CK tactics, or at least four distinct macOS-specific building
+block rules regardless of tactic. Building block rules capture low-signal activity that is too common to alert on
+individually, such as system and security configuration discovery, changes to security controls, persistence
+mechanisms, quarantine attribute removal, execution from temporary directories or access to sensitive data. Several of
+these behaviors occurring on the same host in a short period can indicate malware execution or hands-on-keyboard
+activity moving through multiple stages of an intrusion, so this rule surfaces the host for triage.
+"""
+false_positives = [
+    """Administrators troubleshooting a host can query hardware and security settings and change system configuration in one session.""",
+    """Provisioning, hardening and inventory scripts that are not run by an excluded device management agent can trigger several building block rules at once.""",
+    """Red team exercises and Atomic Red Team test runs intentionally trigger multiple behaviors on one host.""",
+]
+from = "now-60m"
+interval = "30m"
+language = "esql"
+license = "Elastic License v2"
+name = "Multiple macOS Building Block Behaviors on a Single Host"
+note = """## Triage and analysis
+
+### Investigating Multiple macOS Building Block Behaviors on a Single Host
+
+macOS building block rules record low-signal activity, such as host and security configuration discovery, security
+control changes, persistence, execution from unusual locations or access to sensitive data. They do not create alerts on
+their own. This rule counts the distinct building block rules that fired on each macOS host over the last hour and
+alerts when at least three rules spanning at least three tactics, or at least four rules, are present. Building block
+rules that are also tagged for Linux or Windows, such as generic process, network connection or AI agent activity, are
+not counted because they are common on developer hosts.
+Malware and intrusion activity often combine several of these behaviors within minutes; information stealers, for
+example, check the environment and security settings, search for credentials and stage collected data.
+
+### Possible investigation steps
+
+- Review `Esql.kibana_alert_rule_name_values` and `Esql.kibana_alert_rule_threat_tactic_name_values` to understand
+  which behaviors were observed, and use `Esql.timestamp_min` and `Esql.timestamp_max` to see how tightly they cluster.
+- Open the Alerts page, filter on `host.id`, and enable "Additional filters > Include building block alerts" to review
+  each contributing alert and its process tree.
+- Check `Esql.process_parent_executable_values` and `Esql.process_command_line_values`. A single script, interpreter or
+  unsigned binary driving several built-in tools is more suspicious than unrelated commands typed in a terminal.
+- Identify the accounts in `Esql.user_name_values` and confirm whether an administrator was expected to work on this
+  host at that time.
+- Look for related activity on the host such as `osascript` password prompts, archive creation in temporary
+  directories, outbound connections from scripting interpreters, or new launch agents and login items.
+
+### False positive analysis
+
+- Administrators and support staff troubleshooting a host can trigger discovery and configuration building blocks
+  together. Confirm with the user and correlate with support tickets.
+- Provisioning, hardening and inventory scripts can run many built-in tools in one pass. If a known script repeatedly
+  triggers this rule, add an exception for its parent in the underlying building block rules rather than excluding the
+  host here.
+- Atomic Red Team and other attack simulation runs intentionally trigger many building block rules.
+
+### Response and remediation
+
+- If the activity is not explained, isolate the host and preserve the process tree and any files written by the parent
+  process identified above.
+- Revert configuration changes recorded by the building block alerts, such as security settings, boot arguments,
+  LaunchServices registrations, Safari remote automation or Background Task Management entries.
+- Rotate credentials, browser sessions, SSH keys and cloud access keys that may have been read from the host, and
+  review other hosts for the same parent process or command lines.
+"""
+risk_score = 47
+rule_id = "b132a163-532f-457b-b7b3-b5bb66c142e7"
+severity = "medium"
+tags = [
+    "Domain: Endpoint",
+    "OS: macOS",
+    "Use Case: Threat Detection",
+    "Rule Type: Higher-Order Rule",
+    "Rule Type: ES|QL",
+    "Resources: Investigation Guide",
+    "Data Source: Elastic Defend",
+    "Platform: macOS",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+from .alerts-security.*
+| where host.os.type == "macos" and
+  kibana.alert.building_block_type == "default" and
+  host.id is not null and
+  // Building blocks shared with Linux or Windows describe generic activity such as ps, netstat or AI agent tooling
+  KQL("""kibana.alert.rule.tags : "OS: macOS" and not kibana.alert.rule.tags : ("OS: Linux" or "OS: Windows" or "Rule Type: Higher-Order Rule") """)
+
+| stats
+    Esql.kibana_alert_rule_name_count_distinct = count_distinct(kibana.alert.rule.name),
+    Esql.kibana_alert_rule_threat_tactic_name_count_distinct = count_distinct(kibana.alert.rule.threat.tactic.name),
+    Esql.alert_count = count(*),
+    Esql.kibana_alert_rule_name_values = values(kibana.alert.rule.name),
+    Esql.kibana_alert_rule_threat_tactic_name_values = values(kibana.alert.rule.threat.tactic.name),
+    Esql.process_parent_executable_values = values(process.parent.executable),
+    Esql.process_command_line_values = values(process.command_line),
+    Esql.user_name_values = values(user.name),
+    Esql.timestamp_min = min(@timestamp),
+    Esql.timestamp_max = max(@timestamp)
+  by host.id, host.name
+
+// Several building blocks map to two tactics, so three rules must span three tactics unless a fourth rule is present
+| where (Esql.kibana_alert_rule_name_count_distinct >= 3 and Esql.kibana_alert_rule_threat_tactic_name_count_distinct >= 3) or
+        Esql.kibana_alert_rule_name_count_distinct >= 4
+| keep host.id, host.name, Esql.*
+'''
+
+[rule.investigation_fields]
+field_names = [
+    "host.id",
+    "host.name",
+    "Esql.kibana_alert_rule_name_count_distinct",
+    "Esql.kibana_alert_rule_threat_tactic_name_count_distinct",
+    "Esql.alert_count",
+    "Esql.kibana_alert_rule_name_values",
+    "Esql.kibana_alert_rule_threat_tactic_name_values",
+    "Esql.process_parent_executable_values",
+    "Esql.user_name_values",
+    "Esql.timestamp_min",
+    "Esql.timestamp_max",
+]
+
+[rule.alert_suppression]
+group_by = ["host.id"]
+missing_fields_strategy = "suppress"
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1
