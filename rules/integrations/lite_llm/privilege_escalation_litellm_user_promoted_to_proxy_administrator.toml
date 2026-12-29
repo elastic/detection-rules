@@ -2,7 +2,7 @@
 creation_date = "2026/12/18"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/23"
+updated_date = "2026/12/29"
 
 [rule]
 author = ["Elastic"]
@@ -54,7 +54,7 @@ risk_score = 47
 rule_id = "ead2fe6c-2e4b-4694-a93f-48b1cf245162"
 setup = """## Setup
 
-Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
+Install the Elastic LiteLLM integration version 0.4.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
 gateway with audit logging enabled.
 
 For timely alerts, reduce the API polling interval from the default of 24 hours. The rule looks back from ingestion
@@ -82,7 +82,7 @@ from logs-lite_llm.audit-* METADATA _id, _version, _index
     AND COALESCE(lite_llm.audit.before_value.user_role, "") != "proxy_admin"
     AND lite_llm.audit.updated_values.user_role == "proxy_admin"
 | KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action,
-       user.email, lite_llm.audit.changed_by_api_key, lite_llm.audit.object_id, lite_llm.audit.before_value.user_role, lite_llm.audit.updated_values.user_role
+       user.id, lite_llm.audit.changed_by_api_key, lite_llm.audit.object_id, lite_llm.audit.before_value.user_role, lite_llm.audit.updated_values.user_role
 '''
 
 
@@ -123,7 +123,7 @@ reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
 
 [rule.investigation_fields]
 field_names = [
-    "user.email",
+    "user.id",
     "lite_llm.audit.changed_by_api_key",
     "lite_llm.audit.object_id",
     "lite_llm.audit.before_value.user_role",
