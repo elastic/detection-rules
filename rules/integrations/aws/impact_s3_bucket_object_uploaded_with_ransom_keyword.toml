@@ -2,7 +2,7 @@
 creation_date = "2024/04/17"
 integration = ["aws"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/29"
 
 [rule]
 author = ["Elastic"]
@@ -50,7 +50,7 @@ This rule detects a successful `PutObject` to S3 where the object key matches co
 
 ### False positive analysis
 - Planned tests or red-team exercises
-- Benign automation naming. Some data-migration or backup tools may use “readme”/“recovery”-style filenames; validate by `user.agent`, principal, and target environment (dev vs prod). 
+- Benign automation naming. Some data-migration or backup tools may use "readme"/"recovery"-style filenames; validate by `user.agent`, principal, and target environment (dev vs prod). 
 
 
 ### Response and remediation
@@ -127,9 +127,10 @@ file where
   event.provider == "s3.amazonaws.com" and
   event.action == "PutObject" and
   event.outcome == "success" and
-  /* Apply regex to match patterns only after the bucket name */
-  /* common ransom note file name keywords */
-  aws.cloudtrail.resources.arn regex~ "arn:aws:s3:::[^/]+/.*?(how|decrypt|restor|help|instruct|read|get|recov|save|encrypt|delet|info|ransom).*"
+  /* Tightened regex: replaced bare short keywords (how, get, read, info, save, help) with
+     ransom-note-specific compound patterns to reduce FP from data pipelines, random object keys,
+     and legitimate business files */
+  aws.cloudtrail.resources.arn regex~ "arn:aws:s3:::[^/]+/.*?(how[-_.]?to|readme|decrypt|ransom|instruct|recov(er|ery)|encrypt|restor(e[-_.]|ation)|delet(ed|e[-_.]|ion)|help[-_.]?(me|decrypt|file|restor|recov)).*"
   and not aws.cloudtrail.resources.arn regex~ ".*(AWSLogs|CloudTrail|access-logs).*"
   and not aws.cloudtrail.user_identity.type == "AWSService"
 '''
