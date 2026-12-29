@@ -2,7 +2,7 @@
 creation_date = "2025/04/25"
 integration = ["endpoint", "crowdstrike", "sentinel_one_cloud_funnel", "auditd_manager"]
 maturity = "production"
-updated_date = "2026/12/08"
+updated_date = "2026/12/24"
 
 [rule]
 author = ["Elastic"]
@@ -110,6 +110,22 @@ process.name in ("cat", "grep", "tail", "less", "more", "egrep", "fgrep", "awk")
 (
   process.args like ("/etc/fstab", "/etc/exports", "/etc/exports.d/*.exports") or
   process.command_line like ("*/etc/fstab*", "*/etc/exports*")
+) and not (
+  (
+    ?process.parent.executable like (
+      "/etc/zabbix/*", "/opt/rapid7/*", "/usr/sbin/new-kernel-pkg",
+      "/var/lib/zabbix/ro_count.sh", "/var/lib/zabbix/unmounted_count.sh",
+      "/home/zabbix/ro_count.sh", "/home/zabbix/unmounted_count.sh"
+    ) and ?process.parent.executable != null
+  ) or
+  (
+    ?process.working_directory like (
+      "/opt/Tanium/TaniumClient",
+      "/opt/appdynamics/machine-agent/monitors/LinuxMountStatus",
+      "/usr/lib/check_mk_agent/plugins",
+      "/opt/rapid7/ir_agent/*"
+    ) and ?process.working_directory != null
+  )
 )
 '''
 
