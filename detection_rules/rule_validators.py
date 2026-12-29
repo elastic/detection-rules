@@ -67,6 +67,7 @@ from .integrations import (
     load_integrations_schemas,
     parse_datasets,
 )
+from .lucene_regexp import validate_lucene_regexps
 from .rule import (
     EQLRuleData,
     QueryRuleData,
@@ -443,6 +444,17 @@ class EQLValidator(QueryValidator):
     def unique_fields(self) -> list[str]:  # type: ignore[reportIncompatibleMethodOverride]
         return list({str(f) for f in self.ast if isinstance(f, eql.ast.Field)})  # type: ignore[reportUnknownVariableType]
 
+    @cached_property
+    def regex_patterns(self) -> list[str]:
+        """Return the string patterns of `regex` / `regex~` comparisons."""
+        return [
+            arg.value
+            for node in self.ast  # type: ignore[reportUnknownVariableType]
+            if isinstance(node, eql.ast.FunctionCall) and node.name in ("match", "matchLite")  # type: ignore[reportUnknownMemberType]
+            for arg in node.arguments[1:]  # type: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            if isinstance(arg, eql.ast.String)
+        ]
+
     def auto_add_field(
         self, validation_checks_error: eql.EqlParseError, index_or_dataview: str, field: str | None = None
     ) -> None:
@@ -664,6 +676,8 @@ class EQLValidator(QueryValidator):
         """Validate an EQL query using a unified plan of schema combinations."""
         # base field declaration
         field = None
+        if meta.maturity != "deprecated":
+            validate_lucene_regexps(self.regex_patterns)
         if meta.query_schema_validation is False or meta.maturity == "deprecated":
             return
 
@@ -987,6 +1001,17 @@ class ESQLValidator(QueryValidator):
         names = set(esql.get_unique_fields(self.ast))
         names.update(self.nested_query_field_names(self.ast))
         return sorted(names)
+
+    @cached_property
+    def regex_patterns(self) -> list[str]:
+        """Return the literal patterns of `RLIKE` / `NOT RLIKE` / `MV_RLIKE`."""
+        return [
+            arg.value
+            for node in self.ast
+            if isinstance(node, esql.ast.FunctionCall) and node.name in ("rlike", "not_rlike", "mv_rlike")
+            for arg in node.args[1:]
+            if isinstance(arg, esql.ast.Literal) and isinstance(arg.value, str)
+        ]
 
     @staticmethod
     def _flat_schema_dict(schema: Any) -> dict[str, Any]:
@@ -1356,6 +1381,8 @@ class ESQLValidator(QueryValidator):
         max_attempts: int = 10,
     ) -> None:
         """Validate an ES|QL query with detection-rules-esql-py."""
+        if rule_meta.maturity != "deprecated":
+            validate_lucene_regexps(self.regex_patterns)
         if rule_meta.query_schema_validation is False or rule_meta.maturity == "deprecated":
             return
 
