@@ -111,18 +111,21 @@ process.name in ("cat", "grep", "tail", "less", "more", "egrep", "fgrep", "awk")
   process.args like ("/etc/fstab", "/etc/exports", "/etc/exports.d/*.exports") or
   process.command_line like ("*/etc/fstab*", "*/etc/exports*")
 ) and not (
-  ?process.parent.executable like (
-    "/etc/zabbix/*", "/opt/rapid7/*",
-    "/var/lib/zabbix/ro_count.sh", "/var/lib/zabbix/unmounted_count.sh",
-    "/home/zabbix/ro_count.sh", "/home/zabbix/unmounted_count.sh"
+  (
+    ?process.parent.executable like (
+      "/etc/zabbix/*", "/opt/rapid7/*", "/usr/sbin/new-kernel-pkg",
+      "/var/lib/zabbix/ro_count.sh", "/var/lib/zabbix/unmounted_count.sh",
+      "/home/zabbix/ro_count.sh", "/home/zabbix/unmounted_count.sh"
+    ) and ?process.parent.executable != null
   ) or
-  ?process.parent.executable == "/usr/sbin/new-kernel-pkg" or
-  ?process.working_directory in (
-    "/opt/Tanium/TaniumClient",
-    "/opt/appdynamics/machine-agent/monitors/LinuxMountStatus",
-    "/usr/lib/check_mk_agent/plugins"
-  ) or
-  ?process.working_directory like "/opt/rapid7/ir_agent/*"
+  (
+    ?process.working_directory like (
+      "/opt/Tanium/TaniumClient",
+      "/opt/appdynamics/machine-agent/monitors/LinuxMountStatus",
+      "/usr/lib/check_mk_agent/plugins",
+      "/opt/rapid7/ir_agent/*"
+    ) and ?process.working_directory != null
+  )
 )
 '''
 
