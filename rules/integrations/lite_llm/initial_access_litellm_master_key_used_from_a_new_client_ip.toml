@@ -2,7 +2,7 @@
 creation_date = "2026/12/23"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/23"
+updated_date = "2026/12/29"
 
 [rule]
 author = ["Elastic"]
@@ -56,13 +56,13 @@ risk_score = 47
 rule_id = "98de1e5f-c2c9-4e22-9259-1a272947bd28"
 setup = """## Setup
 
-Install the Elastic LiteLLM integration version 0.3.0 or later and collect `lite_llm.spend_tracking`. The rule needs
+Install the Elastic LiteLLM integration version 0.4.0 or later and collect `lite_llm.spend_tracking`. The rule needs
 seven days of spend records before every address it sees is a true first occurrence.
 
 `client.ip` must hold the original caller. Behind a load balancer or ingress, enable `use_x_forwarded_for` in LiteLLM
 only when the forwarding proxies are trusted. In LiteLLM 1.114.2, successful requests that pass through a `pre_call`
-guardrail have no `requester_ip_address`, and integration version 0.3.0 drops `client.ip` when `X-Forwarded-For` lists
-several addresses. Requests without `client.ip` are not evaluated.
+guardrail have no `requester_ip_address`. With `use_x_forwarded_for` enabled, `client.ip` is the first address of the
+`X-Forwarded-For` value. Requests without `client.ip` are not evaluated.
 
 The rule schedule selects events by `event.ingested`, and an address is new when its first request arrived in the last
 ten minutes. For API inputs, set the polling interval to one minute as a starting point. The default is 24 hours.
