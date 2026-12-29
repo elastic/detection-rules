@@ -2,7 +2,7 @@
 creation_date = "2026/12/18"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/22"
+updated_date = "2026/12/29"
 
 [rule]
 author = ["Elastic"]
@@ -29,7 +29,7 @@ active and whether service was disrupted.
 
 - Use `Esql.actor_key` (`lite_llm.audit.changed_by_api_key`), `data_stream.namespace`, and the first and last event
   times to retrieve the underlying deletion audits. Collect the affected key IDs and map them to applications and teams.
-- `user.email` holds the LiteLLM `changed_by` value, which a caller with an opted-in key can set through the
+- `user.id` holds the LiteLLM `changed_by` value, which a caller with an opted-in key can set through the
   `litellm-changed-by` header. Several values for one acting key indicate attribution tampering.
 - `Esql.owners_deleted` lists teams or users deleted in the same window. Their keys are deleted with them and count
   toward the threshold.
@@ -57,7 +57,7 @@ risk_score = 47
 rule_id = "a261464d-9c25-4f83-a21d-bba3ebb4ba63"
 setup = """## Setup
 
-Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
+Install the Elastic LiteLLM integration version 0.4.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
 gateway with audit logging enabled.
 
 The rule schedule selects events by `event.ingested`, so events that arrive late are still evaluated. Events
@@ -85,8 +85,8 @@ from logs-lite_llm.audit-*
 | WHERE event.action == "deleted"
     AND lite_llm.audit.table_name IN ("LiteLLM_VerificationToken", "LiteLLM_TeamTable", "LiteLLM_UserTable")
     AND lite_llm.audit.object_id IS NOT NULL
-// Group by the acting key: the audit actor (user.email) can be set by the caller with the litellm-changed-by header.
-| EVAL Esql.actor_key = COALESCE(lite_llm.audit.changed_by_api_key, user.email),
+// Group by the acting key: the audit actor (user.id) can be set by the caller with the litellm-changed-by header.
+| EVAL Esql.actor_key = COALESCE(lite_llm.audit.changed_by_api_key, user.id),
        key_deleted = lite_llm.audit.table_name == "LiteLLM_VerificationToken"
 | WHERE Esql.actor_key IS NOT NULL AND Esql.actor_key != ""
 | STATS Esql.keys_deleted = COUNT_DISTINCT(lite_llm.audit.object_id) WHERE key_deleted,
@@ -94,10 +94,10 @@ from logs-lite_llm.audit-*
         Esql.owners_deleted = VALUES(lite_llm.audit.object_id) WHERE NOT key_deleted,
         Esql.first_seen = MIN(@timestamp),
         Esql.last_seen = MAX(@timestamp),
-        user.email = VALUES(user.email)
+        user.id = VALUES(user.id)
   BY data_stream.namespace, Esql.actor_key
 | WHERE Esql.keys_deleted >= 10
-| KEEP data_stream.namespace, Esql.actor_key, user.email, Esql.keys_deleted, Esql.owner_tables_deleted,
+| KEEP data_stream.namespace, Esql.actor_key, user.id, Esql.keys_deleted, Esql.owner_tables_deleted,
        Esql.owners_deleted, Esql.first_seen, Esql.last_seen
 '''
 
@@ -131,7 +131,7 @@ missing_fields_strategy = "doNotSuppress"
 
 [rule.investigation_fields]
 field_names = [
-    "user.email",
+    "user.id",
     "Esql.actor_key",
     "Esql.keys_deleted",
     "Esql.owners_deleted",
