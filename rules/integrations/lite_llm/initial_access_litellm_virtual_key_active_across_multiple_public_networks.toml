@@ -2,7 +2,7 @@
 creation_date = "2026/12/18"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/23"
+updated_date = "2026/12/29"
 
 [rule]
 author = ["Elastic"]
@@ -59,12 +59,11 @@ risk_score = 47
 rule_id = "4ad17cc8-8bd1-4bdd-b50b-c83a400028b3"
 setup = """## Setup
 
-Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.spend_tracking`.
+Install the Elastic LiteLLM integration version 0.4.0 or later. Collect `lite_llm.spend_tracking`.
 
 `client.ip` can be missing even behind trusted ingress. In LiteLLM 1.114.2, successful requests that pass through a
 `pre_call` guardrail have no `requester_ip_address` in the spend log. With `use_x_forwarded_for` enabled, LiteLLM stores
-the full `X-Forwarded-For` value, and integration version 0.3.0 drops `client.ip` when that value lists several
-addresses. Confirm that `client.ip` is populated for successful requests on guarded keys before relying on this rule.
+the full `X-Forwarded-For` value, and `client.ip` is its first address. Confirm that `client.ip` is populated for successful requests on guarded keys before relying on this rule.
 
 The rule schedule selects events by `event.ingested`, so events that arrive late are still evaluated. Events
 that arrive in one batch are evaluated together, so a long polling interval or a delayed export can group activity
