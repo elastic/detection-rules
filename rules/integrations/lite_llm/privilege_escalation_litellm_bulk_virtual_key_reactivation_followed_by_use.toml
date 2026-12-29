@@ -4,7 +4,7 @@ integration = ["lite_llm"]
 maturity = "production"
 min_stack_comments = "ES|QL SET unmapped_fields requires Elastic Stack 9.4.0 or later."
 min_stack_version = "9.4.0"
-updated_date = "2026/12/23"
+updated_date = "2026/12/29"
 
 [rule]
 author = ["Elastic"]
@@ -33,7 +33,7 @@ three resumed keys distinguish broad restoration from an isolated recovery.
 ### Possible investigation steps
 
 - Retrieve the unblock events using `Esql.audit_event_ids` and identify the keys, the acting key in `Esql.actor_key`
-  (`lite_llm.audit.changed_by_api_key`), and the time of each change. `user.email` holds the LiteLLM `changed_by`
+  (`lite_llm.audit.changed_by_api_key`), and the time of each change. `user.id` holds the LiteLLM `changed_by`
   value. A caller whose key metadata allows the `litellm-changed-by` header can set it, so several values for one
   acting key indicate attribution tampering. `Esql.unblock_actions` shows whether `/key/unblock` or `/key/update` was
   used.
@@ -63,7 +63,7 @@ risk_score = 73
 rule_id = "7c8b8064-8271-4cc1-8ce3-1924763a72a7"
 setup = """## Setup
 
-Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` and `lite_llm.spend_tracking`
+Install the Elastic LiteLLM integration version 0.4.0 or later. Collect `lite_llm.audit` and `lite_llm.spend_tracking`
 in the same namespace for each gateway. Audit collection requires LiteLLM Enterprise with audit logging enabled.
 Verify that audits of real unblocks include `lite_llm.audit.before_value.blocked`.
 
@@ -95,7 +95,7 @@ from logs-lite_llm.audit-*, logs-lite_llm.spend_tracking-*
           OR (event.action == "updated" AND lite_llm.audit.updated_values.blocked IS NOT NULL))))
 // /key/unblock writes action "unblocked"; /key/update {"blocked": false} writes action "updated".
 | EVAL Esql.key_id = COALESCE(lite_llm.audit.object_id, lite_llm.spend_tracking.api_key),
-       Esql.actor_key = COALESCE(lite_llm.audit.changed_by_api_key, user.email),
+       Esql.actor_key = COALESCE(lite_llm.audit.changed_by_api_key, user.id),
        unblocked = event.dataset == "lite_llm.audit" AND lite_llm.audit.before_value.blocked == true
          AND (event.action == "unblocked" OR (event.action == "updated" AND lite_llm.audit.updated_values.blocked == false)),
        success = event.dataset == "lite_llm.spend_tracking" AND event.outcome == "success",
@@ -109,17 +109,17 @@ from logs-lite_llm.audit-*, logs-lite_llm.spend_tracking-*
                last_success = MAX(@timestamp) WHERE success
   BY data_stream.namespace, Esql.key_id
 | WHERE unblocked AND @timestamp == last_unblock AND Esql.actor_key IS NOT NULL AND Esql.actor_key != ""
-// Group by the acting key: the audit actor (user.email) can be set by the caller with the litellm-changed-by header.
+// Group by the acting key: the audit actor (user.id) can be set by the caller with the litellm-changed-by header.
 | STATS Esql.unblocked_keys = COUNT_DISTINCT(Esql.key_id),
         Esql.resumed_keys = COUNT_DISTINCT(Esql.key_id) WHERE last_state_change == last_unblock AND last_success > last_unblock,
         Esql.first_unblock = MIN(@timestamp),
         Esql.last_unblock = MAX(@timestamp),
         Esql.unblock_actions = VALUES(event.action),
         Esql.audit_event_ids = VALUES(event.id),
-        user.email = VALUES(user.email)
+        user.id = VALUES(user.id)
   BY data_stream.namespace, Esql.actor_key
 | WHERE Esql.unblocked_keys >= 5 AND Esql.resumed_keys >= 3
-| KEEP data_stream.namespace, Esql.actor_key, user.email, Esql.unblocked_keys, Esql.resumed_keys,
+| KEEP data_stream.namespace, Esql.actor_key, user.id, Esql.unblocked_keys, Esql.resumed_keys,
        Esql.unblock_actions, Esql.first_unblock, Esql.last_unblock, Esql.audit_event_ids
 '''
 
@@ -164,7 +164,7 @@ group_by = ["data_stream.namespace", "Esql.actor_key"]
 missing_fields_strategy = "doNotSuppress"
 
 [rule.investigation_fields]
-field_names = ["user.email", "Esql.actor_key", "Esql.unblocked_keys", "Esql.resumed_keys", "Esql.audit_event_ids"]
+field_names = ["user.id", "Esql.actor_key", "Esql.unblocked_keys", "Esql.resumed_keys", "Esql.audit_event_ids"]
 
 [rule.alert_suppression.duration]
 unit = "h"
