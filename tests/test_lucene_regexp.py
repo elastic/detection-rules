@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from detection_rules import rule_validators
 from detection_rules.lucene_regexp import LuceneRegexError, check_lucene_regexp
 from detection_rules.rule_loader import RuleCollection
 from detection_rules.rule_validators import ESQLValidator
@@ -134,6 +135,9 @@ def test_deeply_nested_groups_do_not_overflow_the_stack() -> None:
         check_lucene_regexp("(" * 5000 + "a" + ")" * 5000)
 
 
+NESTED_EQL_STACK_VERSION = "9.7.0"
+
+
 @pytest.mark.parametrize(
     "nested",
     [
@@ -144,7 +148,9 @@ def test_deeply_nested_groups_do_not_overflow_the_stack() -> None:
         'process where "abc" regex "[a-]"',
     ],
 )
-def test_regex_in_nested_eql_is_checked(nested: str) -> None:
+def test_regex_in_nested_eql_is_checked(nested: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The EQL source command only parses from 9.7, and the release branches package an older stack.
+    monkeypatch.setattr(rule_validators, "load_current_package_version", lambda: NESTED_EQL_STACK_VERSION)
     query = f'EQL logs-endpoint.events.process-* """{nested} """ | KEEP host.name'
     assert set(ESQLValidator(query).regex_patterns) == {"[a-]"}
 
