@@ -4,7 +4,7 @@ integration = ["lite_llm"]
 maturity = "production"
 min_stack_comments = "ES|QL SET unmapped_fields requires Elastic Stack 9.4.0 or later."
 min_stack_version = "9.4.0"
-updated_date = "2026/12/22"
+updated_date = "2026/12/29"
 
 [rule]
 author = ["Elastic"]
@@ -55,7 +55,7 @@ risk_score = 47
 rule_id = "128490e9-a611-4af2-8e72-2a8b89d79b30"
 setup = """## Setup
 
-Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
+Install the Elastic LiteLLM integration version 0.4.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
 gateway with audit logging enabled. Verify that key updates retain both the prior and updated direct server lists in
 `lite_llm.audit.before_value.object_permission.mcp_servers` and `lite_llm.audit.updated_values.object_permission.mcp_servers`.
 
@@ -86,7 +86,7 @@ from logs-lite_llm.audit-* METADATA _id, _version, _index
     AND (lite_llm.audit.before_value.object_permission.mcp_servers IS NULL
       OR NOT MV_CONTAINS(lite_llm.audit.before_value.object_permission.mcp_servers,
         lite_llm.audit.updated_values.object_permission.mcp_servers))
-| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email, lite_llm.audit.changed_by_api_key,
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.id, lite_llm.audit.changed_by_api_key,
        lite_llm.audit.object_id, lite_llm.audit.before_value.object_permission.mcp_servers,
        lite_llm.audit.updated_values.object_permission.mcp_servers
 '''
@@ -117,7 +117,7 @@ reference = "https://atlas.mitre.org/tactics/AML.TA0012/"
 
 [rule.investigation_fields]
 field_names = [
-    "user.email",
+    "user.id",
     "lite_llm.audit.changed_by_api_key",
     "lite_llm.audit.object_id",
     "lite_llm.audit.before_value.object_permission.mcp_servers",
