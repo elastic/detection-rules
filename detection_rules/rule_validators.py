@@ -67,6 +67,7 @@ from .integrations import (
     load_integrations_schemas,
     parse_datasets,
 )
+from .lucene_regexp import validate_lucene_regexps
 from .rule import (
     EQLRuleData,
     QueryRuleData,
@@ -443,6 +444,22 @@ class EQLValidator(QueryValidator):
     def unique_fields(self) -> list[str]:  # type: ignore[reportIncompatibleMethodOverride]
         return list({str(f) for f in self.ast if isinstance(f, eql.ast.Field)})  # type: ignore[reportUnknownVariableType]
 
+    @staticmethod
+    def regex_patterns_in(tree: Any) -> list[str]:
+        """Return the string patterns of `regex` / `regex~` comparisons in a parsed EQL tree."""
+        return [
+            arg.value
+            for node in tree
+            if isinstance(node, eql.ast.FunctionCall) and node.name in ("match", "matchLite")  # type: ignore[reportUnknownMemberType]
+            for arg in node.arguments[1:]  # type: ignore[reportUnknownMemberType, reportUnknownVariableType]
+            if isinstance(arg, eql.ast.String)
+        ]
+
+    @cached_property
+    def regex_patterns(self) -> list[str]:
+        """Return the string patterns of `regex` / `regex~` comparisons."""
+        return self.regex_patterns_in(self.ast)
+
     def auto_add_field(
         self, validation_checks_error: eql.EqlParseError, index_or_dataview: str, field: str | None = None
     ) -> None:
@@ -666,6 +683,8 @@ class EQLValidator(QueryValidator):
         field = None
         if meta.query_schema_validation is False or meta.maturity == "deprecated":
             return
+
+        validate_lucene_regexps(self.regex_patterns)
 
         if data.language == "lucene":
             return
@@ -987,6 +1006,38 @@ class ESQLValidator(QueryValidator):
         names = set(esql.get_unique_fields(self.ast))
         names.update(self.nested_query_field_names(self.ast))
         return sorted(names)
+
+    @cached_property
+    def regex_patterns(self) -> list[str]:
+        """Return the literal patterns of `RLIKE` / `NOT RLIKE` / `MV_RLIKE` and of `regex` in nested EQL()."""
+        patterns = [
+            arg.value
+            for node in self.ast
+            if isinstance(node, esql.ast.FunctionCall) and node.name in ("rlike", "not_rlike", "mv_rlike")
+            for arg in node.args[1:]
+            if isinstance(arg, esql.ast.Literal) and isinstance(arg.value, str)
+        ]
+        # Same EQL settings as EQLValidator.ast: stack features such as `with runs`, and no optimizations,
+        # which would fold constant comparisons and drop their regex nodes.
+        cfg = set_eql_config(load_current_package_version())
+        for nested in esql.find_nested_queries(self.ast):
+            if nested.kind != "eql" or not nested.text:
+                continue
+            with (
+                eql.parser.elasticsearch_syntax,
+                eql.parser.ignore_missing_functions,
+                eql.parser.skip_optimizations,
+                cfg,
+            ):
+                try:
+                    try:
+                        parsed = eql.parse_query(nested.text)  # type: ignore[reportUnknownMemberType]
+                    except eql.EqlParseError:
+                        parsed = eql.parse_expression(nested.text)  # type: ignore[reportUnknownMemberType]
+                except eql.EqlParseError:
+                    continue  # nested syntax errors are reported by the schema validation
+            patterns.extend(EQLValidator.regex_patterns_in(parsed))
+        return patterns
 
     @staticmethod
     def _flat_schema_dict(schema: Any) -> dict[str, Any]:
@@ -1358,6 +1409,8 @@ class ESQLValidator(QueryValidator):
         """Validate an ES|QL query with detection-rules-esql-py."""
         if rule_meta.query_schema_validation is False or rule_meta.maturity == "deprecated":
             return
+
+        validate_lucene_regexps(self.regex_patterns)
 
         _warm_esql_offline_caches()
 
