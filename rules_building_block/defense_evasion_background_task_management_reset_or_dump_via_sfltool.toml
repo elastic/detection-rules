@@ -1,0 +1,106 @@
+[metadata]
+bypass_bbr_timing = true
+creation_date = "2026/12/28"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/29"
+
+[rule]
+author = ["Elastic"]
+building_block_type = "default"
+description = """
+Identifies sfltool resetbtm or dumpbtm on macOS. The Background Task Management database records every login item,
+launch agent and launch daemon and drives the notifications shown to the user when a new one is added. Adversaries dump
+the database to enumerate persistence on a host and reset it to remove the record of the items they added. Users and
+administrators run the same commands to troubleshoot login items, so each match produces a building block signal for
+correlation.
+"""
+from = "now-9m"
+language = "esql"
+license = "Elastic License v2"
+name = "Background Task Management Database Reset or Dump via Sfltool"
+references = [
+    "https://loobins.io/binaries/sfltool/",
+    "https://support.apple.com/guide/deployment/manage-login-items-background-tasks-mac-depdca572563/web",
+]
+risk_score = 21
+rule_id = "d3cd1c0f-170e-44c0-93ce-f465fcfa2557"
+severity = "low"
+tags = [
+    "Domain: Endpoint",
+    "OS: macOS",
+    "Use Case: Threat Detection",
+    "Tactic: Defense Evasion",
+    "Tactic: Discovery",
+    "Data Source: Elastic Defend",
+    "Rule Type: BBR",
+    "Rule Type: ES|QL",
+    "Platform: macOS",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-endpoint.events.process-* METADATA _id, _index, _version
+| WHERE host.os.type == "macos"
+    AND event.type == "start"
+    AND event.action == "exec"
+    AND process.name == "sfltool"
+    AND KQL("""process.args : ("resetbtm" or "dumpbtm")""")
+| WHERE process.Ext.effective_parent.executable IS NULL OR NOT process.Ext.effective_parent.executable IN (
+    "/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfDaemon.app/Contents/MacOS/JamfDaemon",
+    "/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfManagementService.app/Contents/MacOS/JamfManagementService",
+    "/usr/local/jamf/bin/jamf",
+    "/opt/jc/bin/jumpcloud-agent",
+    "/Library/Addigy/go-agent",
+    "/Library/Intune/Microsoft Intune Agent.app/Contents/MacOS/IntuneMdmDaemon",
+    "/Library/Application Support/Mosyle/MosyleMDM.app/Contents/MacOS/MosyleMDM",
+    "/Library/Kandji/Kandji Agent.app/Contents/Helpers/Kandji Library Manager.app/Contents/MacOS/kandji-library-manager",
+    "/usr/local/sbin/FileWave.app/Contents/MacOS/fwcld"
+  )
+| KEEP _id, _version, _index,
+    @timestamp,
+    data_stream.namespace,
+    host.name,
+    host.id,
+    host.os.type,
+    user.id,
+    user.name,
+    process.entity_id,
+    process.pid,
+    process.name,
+    process.executable,
+    process.args,
+    process.command_line,
+    process.parent.name,
+    process.parent.executable,
+    process.parent.command_line,
+    process.Ext.effective_parent.executable
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1070"
+name = "Indicator Removal"
+reference = "https://attack.mitre.org/techniques/T1070/"
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1007"
+name = "System Service Discovery"
+reference = "https://attack.mitre.org/techniques/T1007/"
+
+[rule.threat.tactic]
+id = "TA0007"
+name = "Discovery"
+reference = "https://attack.mitre.org/tactics/TA0007/"
