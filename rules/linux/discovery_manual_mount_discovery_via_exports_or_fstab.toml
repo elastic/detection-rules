@@ -111,11 +111,18 @@ process.name in ("cat", "grep", "tail", "less", "more", "egrep", "fgrep", "awk")
   process.args like ("/etc/fstab", "/etc/exports", "/etc/exports.d/*.exports") or
   process.command_line like ("*/etc/fstab*", "*/etc/exports*")
 ) and not (
-  process.parent.executable like ("/etc/zabbix/*", "/var/lib/zabbix/*", "/home/zabbix/*", "/opt/rapid7/*") or
-  process.parent.executable == "/usr/sbin/new-kernel-pkg" or
-  process.working_directory like (
-    "/opt/Tanium/*", "/opt/appdynamics/*", "/usr/lib/check_mk_agent/*", "/opt/rapid7/*"
-  )
+  ?process.parent.executable like (
+    "/etc/zabbix/*", "/opt/rapid7/*",
+    "/var/lib/zabbix/ro_count.sh", "/var/lib/zabbix/unmounted_count.sh",
+    "/home/zabbix/ro_count.sh", "/home/zabbix/unmounted_count.sh"
+  ) or
+  ?process.parent.executable == "/usr/sbin/new-kernel-pkg" or
+  ?process.working_directory in (
+    "/opt/Tanium/TaniumClient",
+    "/opt/appdynamics/machine-agent/monitors/LinuxMountStatus",
+    "/usr/lib/check_mk_agent/plugins"
+  ) or
+  ?process.working_directory like "/opt/rapid7/ir_agent/*"
 )
 '''
 
