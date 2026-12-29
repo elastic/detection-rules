@@ -3,7 +3,7 @@ bypass_bbr_timing = true
 creation_date = "2026/12/28"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/12/28"
+updated_date = "2026/12/29"
 
 [rule]
 author = ["Elastic"]
@@ -16,8 +16,7 @@ visited. Installers and update scripts can also register bundles from staging lo
 building block signal for correlation.
 """
 from = "now-9m"
-index = ["logs-endpoint.events.process-*"]
-language = "eql"
+language = "esql"
 license = "Elastic License v2"
 name = "LaunchServices Registration from Unusual Location"
 references = [
@@ -33,27 +32,49 @@ tags = [
     "Tactic: Persistence",
     "Data Source: Elastic Defend",
     "Rule Type: BBR",
-    "Rule Type: Event Correlation (EQL)",
+    "Rule Type: ES|QL",
     "Platform: macOS",
 ]
 timestamp_override = "event.ingested"
-type = "eql"
+type = "esql"
 
 query = '''
-process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
-  process.name == "lsregister" and
-  process.args like ("/tmp/*", "/private/tmp/*", "/var/tmp/*", "/private/var/tmp/*", "/Users/Shared/*",
-                     "/var/folders/*", "/private/var/folders/*", "/Users/*/.*") and
-  not process.args == "-u" and
-  not process.Ext.effective_parent.executable like ("/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfDaemon.app/Contents/MacOS/JamfDaemon",
-                                                    "/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfManagementService.app/Contents/MacOS/JamfManagementService",
-                                                    "/usr/local/jamf/bin/jamf",
-                                                    "/opt/jc/bin/jumpcloud-agent",
-                                                    "/Library/Addigy/go-agent",
-                                                    "/Library/Intune/Microsoft Intune Agent.app/Contents/MacOS/IntuneMdmDaemon",
-                                                    "/Library/Application Support/Mosyle/MosyleMDM.app/Contents/MacOS/MosyleMDM",
-                                                    "/Library/Kandji/Kandji Agent.app/Contents/Helpers/Kandji Library Manager.app/Contents/MacOS/kandji-library-manager",
-                                                    "/usr/local/sbin/FileWave.app/Contents/MacOS/fwcld")
+FROM logs-endpoint.events.process-* METADATA _id, _index, _version
+| WHERE host.os.type == "macos"
+    AND event.type == "start"
+    AND event.action == "exec"
+    AND process.name == "lsregister"
+    AND KQL("""process.args : (/tmp/* or /private/tmp/* or /var/tmp/* or /private/var/tmp/* or /Users/Shared/* or /var/folders/* or /private/var/folders/* or /Users/*/.*)""")
+    AND NOT KQL("""process.args : "-u" """)
+| WHERE process.Ext.effective_parent.executable IS NULL OR NOT process.Ext.effective_parent.executable IN (
+    "/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfDaemon.app/Contents/MacOS/JamfDaemon",
+    "/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfManagementService.app/Contents/MacOS/JamfManagementService",
+    "/usr/local/jamf/bin/jamf",
+    "/opt/jc/bin/jumpcloud-agent",
+    "/Library/Addigy/go-agent",
+    "/Library/Intune/Microsoft Intune Agent.app/Contents/MacOS/IntuneMdmDaemon",
+    "/Library/Application Support/Mosyle/MosyleMDM.app/Contents/MacOS/MosyleMDM",
+    "/Library/Kandji/Kandji Agent.app/Contents/Helpers/Kandji Library Manager.app/Contents/MacOS/kandji-library-manager",
+    "/usr/local/sbin/FileWave.app/Contents/MacOS/fwcld"
+  )
+| KEEP _id, _version, _index,
+    @timestamp,
+    data_stream.namespace,
+    host.name,
+    host.id,
+    host.os.type,
+    user.id,
+    user.name,
+    process.entity_id,
+    process.pid,
+    process.name,
+    process.executable,
+    process.args,
+    process.command_line,
+    process.parent.name,
+    process.parent.executable,
+    process.parent.command_line,
+    process.Ext.effective_parent.executable
 '''
 
 
