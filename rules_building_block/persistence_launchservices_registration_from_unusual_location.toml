@@ -41,9 +41,10 @@ type = "eql"
 
 query = '''
 process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
-  process.name == "lsregister" and process.args in ("-f", "-R", "-r") and
+  process.name == "lsregister" and
   process.args like ("/tmp/*", "/private/tmp/*", "/var/tmp/*", "/private/var/tmp/*", "/Users/Shared/*",
                      "/var/folders/*", "/private/var/folders/*", "/Users/*/.*") and
+  not process.args == "-u" and
   not process.Ext.effective_parent.executable like ("/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfDaemon.app/Contents/MacOS/JamfDaemon",
                                                     "/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfManagementService.app/Contents/MacOS/JamfManagementService",
                                                     "/usr/local/jamf/bin/jamf",
