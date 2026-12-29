@@ -2,7 +2,7 @@
 creation_date = "2026/12/18"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/22"
+updated_date = "2026/12/29"
 
 [rule]
 author = ["Elastic"]
@@ -29,7 +29,7 @@ continued enforcing the same policy.
 ### Possible investigation steps
 
 - Retrieve the audit event by `event.id`. Identify the acting key in `lite_llm.audit.changed_by_api_key` and the
-  recorded actor in `user.email` (a caller with an opted-in key can set it through the `litellm-changed-by` header).
+  recorded actor in `user.id` (a caller with an opted-in key can set it through the `litellm-changed-by` header).
   Compare `mode` and `default_on` in `lite_llm.audit.before_value.litellm_params` and
   `lite_llm.audit.updated_values.litellm_params`.
 - Resolve the guardrail ID in the gateway and review policy attachments and default settings. Check whether the
@@ -57,14 +57,9 @@ risk_score = 47
 rule_id = "6088bed3-4cc7-4f56-8508-918c3dda8b72"
 setup = """## Setup
 
-Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
+Install the Elastic LiteLLM integration version 0.4.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
 gateway with audit logging enabled. Verify that guardrail updates record the old and new mode in
 `lite_llm.audit.before_value.litellm_params.mode` and `lite_llm.audit.updated_values.litellm_params.mode`.
-
-Integration version 0.3.0 does not map `litellm_params.mode`. The first guardrail audit event in a backing index sets
-its type. If an object-form mode (`{"tags": ..., "default": ...}`) arrives first, later string-mode events are
-rejected, and the reverse also happens. Check `logs-lite_llm.audit-*::failures` for `document_parsing_exception` on
-this field.
 
 For timely alerts, reduce the API polling interval from the default of 24 hours. The rule looks back from ingestion
 time.
@@ -92,7 +87,7 @@ from logs-lite_llm.audit-* METADATA _id, _version, _index
       // A guardrail that applied to every request no longer applies by default.
       OR (KQL("lite_llm.audit.before_value.litellm_params.default_on: true")
         AND KQL("lite_llm.audit.updated_values.litellm_params.default_on: false")))
-| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email,
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.id,
        lite_llm.audit.changed_by_api_key, lite_llm.audit.object_id
 '''
 
@@ -126,5 +121,5 @@ name = "Defense Evasion"
 reference = "https://atlas.mitre.org/tactics/AML.TA0007/"
 
 [rule.investigation_fields]
-field_names = ["event.id", "user.email", "lite_llm.audit.changed_by_api_key", "lite_llm.audit.object_id"]
+field_names = ["event.id", "user.id", "lite_llm.audit.changed_by_api_key", "lite_llm.audit.object_id"]
 
