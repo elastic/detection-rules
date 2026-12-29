@@ -87,13 +87,13 @@ type = "esql"
 
 query = '''
 from .alerts-security.*
-| where host.os.type == "macos" and
-  kibana.alert.building_block_type == "default" and
+| where kibana.alert.building_block_type == "default" and
   host.id is not null and
   // Building blocks shared with Linux or Windows describe generic activity such as ps, netstat or AI agent tooling
   KQL("""kibana.alert.rule.tags : "OS: macOS" and not kibana.alert.rule.tags : ("OS: Linux" or "OS: Windows" or "Rule Type: Higher-Order Rule") """)
 
 | stats
+    host.name = values(host.name),
     Esql.kibana_alert_rule_name_count_distinct = count_distinct(kibana.alert.rule.name),
     Esql.kibana_alert_rule_threat_tactic_name_count_distinct = count_distinct(kibana.alert.rule.threat.tactic.name),
     Esql.alert_count = count(*),
@@ -104,7 +104,7 @@ from .alerts-security.*
     Esql.user_name_values = values(user.name),
     Esql.timestamp_min = min(@timestamp),
     Esql.timestamp_max = max(@timestamp)
-  by host.id, host.name
+  by host.id
 
 // Several building blocks map to two tactics, so three rules must span three tactics unless a fourth rule is present
 | where (Esql.kibana_alert_rule_name_count_distinct >= 3 and Esql.kibana_alert_rule_threat_tactic_name_count_distinct >= 3) or
