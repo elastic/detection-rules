@@ -1,0 +1,86 @@
+[metadata]
+bypass_bbr_timing = true
+creation_date = "2026/12/02"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/02"
+
+[rule]
+author = ["Elastic"]
+building_block_type = "default"
+description = """
+Identifies launchctl loading or bootstrapping a property list stored in /tmp, /var/tmp or /Users/Shared on macOS. Launch
+agents and daemons are normally loaded from the LaunchAgents and LaunchDaemons folders. Adversaries load a plist staged
+in a temporary or shared directory to start a payload through launchd while avoiding the persistence folders monitored
+by security tools. Installers occasionally stage plists the same way, so each match produces a building block signal
+for correlation.
+"""
+from = "now-9m"
+index = ["logs-endpoint.events.process-*"]
+language = "eql"
+license = "Elastic License v2"
+name = "Launchctl Load of Property List from Temporary Directory"
+risk_score = 21
+rule_id = "321c3209-bb73-40aa-83f3-d97cd27704bd"
+severity = "low"
+tags = [
+    "Domain: Endpoint",
+    "OS: macOS",
+    "Use Case: Threat Detection",
+    "Tactic: Persistence",
+    "Tactic: Execution",
+    "Data Source: Elastic Defend",
+    "Rule Type: BBR",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: macOS",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+process where host.os.type == "macos" and event.type == "start" and event.action == "exec" and
+  process.name == "launchctl" and process.args in ("load", "bootstrap") and
+  process.args like ("/tmp/*", "/private/tmp/*", "/var/tmp/*", "/private/var/tmp/*", "/Users/Shared/*")
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1543"
+name = "Create or Modify System Process"
+reference = "https://attack.mitre.org/techniques/T1543/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1543.001"
+name = "Launch Agent"
+reference = "https://attack.mitre.org/techniques/T1543/001/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1543.004"
+name = "Launch Daemon"
+reference = "https://attack.mitre.org/techniques/T1543/004/"
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1569"
+name = "System Services"
+reference = "https://attack.mitre.org/techniques/T1569/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1569.001"
+name = "Launchctl"
+reference = "https://attack.mitre.org/techniques/T1569/001/"
+
+[rule.threat.tactic]
+id = "TA0002"
+name = "Execution"
+reference = "https://attack.mitre.org/tactics/TA0002/"

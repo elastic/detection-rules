@@ -1,0 +1,153 @@
+[metadata]
+creation_date = "2026/12/11"
+integration = ["endpoint", "windows", "m365_defender", "sentinel_one_cloud_funnel", "crowdstrike"]
+maturity = "production"
+updated_date = "2026/12/11"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies csrss.exe writing a RunOnce value named Application Restart #. Windows creates this value during
+shutdown when a process has called RegisterApplicationRestart. Phantom persistence abuses that path so the payload
+never writes the registry key itself: a user-mode process registers for restart, blocks shutdown, and calls
+ExitWindowsEx with EWX_RESTARTAPPS. Late in shutdown, csrss.exe impersonates the user and writes
+HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce\\Application Restart.
+"""
+from = "now-9m"
+index = [
+    "logs-endpoint.events.registry-*",
+    "winlogbeat-*",
+    "logs-windows.sysmon_operational-*",
+    "endgame-*",
+    "logs-m365_defender.event-*",
+    "logs-sentinel_one_cloud_funnel.*",
+    "logs-crowdstrike.fdr*",
+]
+language = "eql"
+license = "Elastic License v2"
+name = "Persistence via Application Restart RunOnce Value"
+references = [
+    "https://github.com/Teach2Breach/phantom_persist_rs",
+    "https://blog.phantomsec.tools/phantom-persistence",
+    "https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-registerapplicationrestart",
+]
+risk_score = 47
+rule_id = "504ecc7e-18f4-406f-87a8-c5c644969d01"
+severity = "medium"
+tags = [
+    "Domain: Endpoint",
+    "OS: Windows",
+    "Use Case: Threat Detection",
+    "Tactic: Persistence",
+    "Tactic: Defense Evasion",
+    "Data Source: Elastic Endgame",
+    "Data Source: Elastic Defend",
+    "Data Source: Sysmon",
+    "Data Source: Microsoft Defender XDR",
+    "Data Source: SentinelOne",
+    "Data Source: Crowdstrike",
+    "Resources: Investigation Guide",
+    "Rule Type: Event Correlation (EQL)",
+    "Platform: Windows",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+registry where host.os.type == "windows" and event.type == "change" and
+  process.name : "csrss.exe"  and
+  (
+    /*
+      Value name is stable across Elastic Defend, Sysmon, Microsoft Defender XDR,
+      CrowdStrike, and SentinelOne. Some pipelines keep it only inside registry.path.
+      HKCU path variants include:
+        HKEY_USERS\\<SID>\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce\\Application Restart #<n>
+        HKU\\<SID>\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce\\Application Restart #<n>
+        \\REGISTRY\\USER\\<SID>\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce\\Application Restart #<n>
+    */
+    registry.value : "Application Restart #*" or
+    registry.path : "*\\CurrentVersion\\RunOnce\\Application Restart #*"
+  )
+'''
+
+note = """## Triage and analysis
+
+### Investigating Persistence via Application Restart RunOnce Value
+
+Windows writes `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce\\Application Restart #<n>` when a process has called `RegisterApplicationRestart` and the session is ending. The writer is `csrss.exe`, not the payload. Phantom persistence forces that path from a user-mode process that has no installer ancestry: it registers for restart, blocks shutdown, enables `SeShutdownPrivilege`, and calls `ExitWindowsEx` with `EWX_RESTARTAPPS`. The RunOnce command then runs at the next logon.
+
+Do not terminate `csrss.exe`. Containment is removal of the RunOnce value and the program named in `registry.data.strings`.
+
+### Possible investigation steps
+
+- Confirm the value and the command it would run.
+  - Focus: `registry.path`, `registry.value`, `registry.data.strings`, `registry.data.type`, `user.id`, and `host.id`.
+  - The value name matches `Application Restart #` followed by a number. The data string is the command line executed at the next logon.
+- Confirm the writer is the real `csrss.exe`.
+  - Focus: `process.name`, `process.executable`, `process.code_signature.subject_name`, and `process.code_signature.trusted`.
+  - A trusted `csrss.exe` under `Windows\\System32` is expected for this technique. A `csrss.exe` running from another path is a different problem and should be investigated as masquerading.
+- Identify the program that registered for restart.
+  - The registry event will not show that process. Search process and API telemetry on the same `host.id` before the registry write for `RegisterApplicationRestart`, `SetProcessShutdownParameters`, `ShutdownBlockReasonCreate`, `AbortSystemShutdown`, or `ExitWindowsEx`.
+  - Compare that process ancestry with the path in `registry.data.strings`. Installers (`msiexec.exe`, a trusted setup executable) and known updaters are the usual legitimate source. A newly created unsigned binary under a user-writable directory, with no installer parent, matches the phantom persistence chain.
+- Check whether the command then executed.
+  - After the next logon for `user.id`, look for a process start whose `process.executable` or `process.command_line` matches `registry.data.strings`.
+
+### False positive analysis
+
+- Legitimate software uses `RegisterApplicationRestart`. Browsers, Microsoft Office, and application updaters can cause `csrss.exe` to write this same value during shutdown or reboot. The value name alone does not separate those calls from phantom persistence.
+- Close the alert when `registry.data.strings` points at a signed, expected application and a trusted installer or updater was active for that user before shutdown. Keep it open when the command points at a user-writable path such as `Users\\Public`, `AppData`, `Temp`, `Downloads`, or `Desktop`, or when no installer or updater accounts for the registration.
+
+### Response and remediation
+
+- Do not kill `csrss.exe`. It is a critical Windows process.
+- Preserve the registry event, `registry.data.strings`, and the file that path names before deleting anything.
+- Delete the `Application Restart #` value under the affected user's RunOnce key and quarantine the referenced executable if it is not a known application.
+- Review the same user's other Run and RunOnce values for additional persistence.
+"""
+
+setup = """## Setup
+
+This rule is designed for data generated by [Elastic Defend](https://www.elastic.co/security/endpoint-security), which provides native endpoint detection and response, along with event enrichments designed to work with our detection rules.
+
+Setup instructions: https://ela.st/install-elastic-defend
+
+### Additional data sources
+
+This rule also supports the following third-party data sources. For setup instructions, refer to the links below:
+
+- [CrowdStrike](https://ela.st/crowdstrike-integration)
+- [Microsoft Defender XDR](https://ela.st/m365-defender)
+- [SentinelOne Cloud Funnel](https://ela.st/sentinel-one-cloud-funnel)
+- [Sysmon Registry Events](https://ela.st/sysmon-event-reg-setup)
+"""
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1547"
+name = "Boot or Logon Autostart Execution"
+reference = "https://attack.mitre.org/techniques/T1547/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1547.001"
+name = "Registry Run Keys / Startup Folder"
+reference = "https://attack.mitre.org/techniques/T1547/001/"
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1112"
+name = "Modify Registry"
+reference = "https://attack.mitre.org/techniques/T1112/"
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"

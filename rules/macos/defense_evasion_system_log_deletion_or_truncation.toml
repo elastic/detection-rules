@@ -1,0 +1,201 @@
+[metadata]
+creation_date = "2026/11/10"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/14"
+
+[rule]
+author = ["Elastic"]
+description = """
+Identifies when a user on a macOS host deletes, securely erases or truncates system, audit or unified log
+data with the log, rm, srm, shred, unlink, truncate or dd utilities. Adversaries clear these logs to remove evidence
+of their activity and hinder forensic investigation. Built-in rotation by newsyslog, logd and auditd does not launch these
+utilities, so it does not match. Activity whose effective parent is a common MDM agent, Elastic Agent or Elastic Defend
+is excluded, including cleanup scripts those agents run through a shell. Alerts are suppressed per user and host for one
+hour, so a burst of deletions produces a single alert while a later, separate wipe still alerts.
+"""
+false_positives = [
+    "Administrators and support staff occasionally clear logs while troubleshooting disk usage. Repeated activity by the same user on the same host within one hour is grouped into a single alert.",
+    "Third-party log shippers or cleanup utilities that prune /var/log with rm, truncate, or shred. Exclude a verified utility by its full process.parent.executable path.",
+    "Cleanup scripts run by MDM agents. Jamf, Kandji, Iru, Mosyle, Intune, Addigy and FileWave agents are excluded by process.Ext.effective_parent.executable. Exclude other management agents by their full effective parent executable path after confirmation.",
+]
+from = "now-9m"
+language = "esql"
+license = "Elastic License v2"
+name = "macOS System Log Deletion or Truncation"
+note = """## Triage and analysis
+
+> **Disclaimer**:
+> This investigation guide was created using generative AI technology and has been reviewed to improve its accuracy and relevance. While every effort has been made to ensure its quality, we recommend validating the content and adapting it to suit your specific environment and operational needs.
+
+### Investigating macOS System Log Deletion or Truncation
+
+macOS records system activity in the unified log (`/private/var/db/diagnostics`, `/private/var/db/uuidtext`), in legacy text logs under `/private/var/log` and in BSM audit trails under `/private/var/audit`. Apple daemons rotate and prune these locations automatically, so a user-space process erasing them with `log erase`, `rm`, `srm`, `shred`, `unlink`, `truncate` or `dd` is rarely legitimate and is a common anti-forensics step after an intrusion. `log erase --ttl`, which only drops expired entries, is excluded. Path matching is case-insensitive because APFS volumes are case-insensitive by default, so `/VAR/LOG` resolves to the same files as `/var/log`.
+
+Alerts are suppressed per `host.id` and `user.name` for one hour, so a script or loop that deletes many files produces one alert with a suppressed-alert count rather than one alert per process. A separate wipe on the same host after the suppression window alerts again.
+
+### Possible investigation steps
+
+- Review `process.command_line` to identify which log store was targeted and whether the whole directory or a single file was removed.
+- Inspect `process.parent.executable` and the process tree to determine whether the action came from an interactive shell, a script, `osascript ... with administrator privileges` or a remote session. `process.Ext.effective_parent.executable` shows the application or agent that started the chain when the direct parent is a shell.
+- Identify the time window the cleared logs would have covered and pivot on other telemetry (Elastic Defend process, file and network events) for that window, since the local logs can no longer be relied on.
+- Look for preceding privilege escalation and for other defense evasion on the same host, such as shell history tampering, security software unloads or quarantine attribute removal.
+
+### False positive analysis
+
+- Administrators and support staff occasionally clear logs while troubleshooting disk usage. Confirm with the user or a change ticket and close as benign rather than excluding the shell.
+- Third-party log shippers or cleanup utilities that prune `/var/log` with `rm`, `truncate`, or `shred` can match. Exclude them by full `process.parent.executable` path once verified.
+- Jamf, Kandji, Iru, Mosyle, Intune, Addigy and FileWave agents, Elastic Agent and Elastic Defend are excluded when they are the effective parent, which also covers cleanup scripts they run through a shell. As a result, a wipe pushed through a compromised MDM console is not detected by this rule; review MDM audit logs separately.
+
+### Response and remediation
+
+- Treat the host as potentially compromised: isolate it if the activity is unexplained.
+- Preserve remaining evidence (Elastic Defend telemetry, memory, any surviving log archives) before further remediation.
+- Investigate the activity that preceded the log clearing and scope the environment for the same command line or parent process.
+- Reset credentials for the account involved and review how administrative privileges were obtained.
+"""
+references = [
+    "https://www.loobins.io/binaries/log/",
+]
+risk_score = 47
+rule_id = "59513573-0578-4e47-829b-78d77453145c"
+setup = """## Setup
+
+This rule requires data coming in from Elastic Defend.
+
+### Elastic Defend Integration Setup
+Elastic Defend is integrated into the Elastic Agent using Fleet. Upon configuration, the integration allows the Elastic Agent to monitor events on your host and send data to the Elastic Security app.
+
+#### Prerequisite Requirements:
+- Fleet is required for Elastic Defend.
+- To configure Fleet Server refer to the [documentation](https://www.elastic.co/guide/en/fleet/current/fleet-server.html).
+
+#### The following steps should be executed in order to add the Elastic Defend integration on a macOS System:
+- Go to the Kibana home page and click "Add integrations".
+- In the query bar, search for "Elastic Defend" and select the integration to see more details about it.
+- Click "Add Elastic Defend".
+- Configure the integration name and optionally add a description.
+- Select the type of environment you want to protect, for MacOS it is recommended to select "Traditional Endpoints".
+- Select a configuration preset. Each preset comes with different default settings for Elastic Agent, you can further customize these later by configuring the Elastic Defend integration policy. [Helper guide](https://www.elastic.co/guide/en/security/current/configure-endpoint-integration-policy.html).
+- We suggest selecting "Complete EDR (Endpoint Detection and Response)" as a configuration setting, that provides "All events; all preventions"
+- Enter a name for the agent policy in "New agent policy name". If other agent policies already exist, you can click the "Existing hosts" tab and select an existing policy instead.
+For more details on Elastic Agent configuration settings, refer to the [helper guide](https://www.elastic.co/guide/en/fleet/current/agent-policy.html).
+- Click "Save and Continue".
+- To complete the integration, select "Add Elastic Agent to your hosts" and continue to the next section to install the Elastic Agent on your hosts.
+For more details on Elastic Defend refer to the [helper guide](https://www.elastic.co/guide/en/security/current/install-endpoint.html).
+"""
+severity = "medium"
+tags = [
+    "Domain: Endpoint",
+    "OS: macOS",
+    "Use Case: Threat Detection",
+    "Tactic: Defense Evasion",
+    "Data Source: Elastic Defend",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Platform: macOS",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-endpoint.events.process-* METADATA _id, _index, _version
+| WHERE host.os.type == "macos"
+    AND event.type == "start"
+    AND event.action == "exec"
+    AND process.name IN ("log", "rm", "srm", "shred", "gshred", "unlink", "truncate", "gtruncate", "dd", "gdd", "find")
+// lowercase because APFS is case-insensitive by default; collapse "//" and "/./" so path tricks still match
+| EVAL Esql.command_line_normalized = REPLACE(TO_LOWER(process.command_line), "/+([.]/+)*", "/")
+| WHERE (
+      process.name == "log" AND
+      Esql.command_line_normalized RLIKE "[^ ]+ erase( .*)?" AND
+      NOT Esql.command_line_normalized RLIKE ".* (--ttl|-h|--help)( .*)?"
+    ) OR (
+      process.name IN ("rm", "srm", "shred", "gshred", "unlink", "truncate", "gtruncate") AND
+      Esql.command_line_normalized RLIKE ".* (/private)?/var/(log|audit|db/diagnostics|db/uuidtext)([/ ].*)?"
+    ) OR (
+      process.name IN ("dd", "gdd") AND
+      Esql.command_line_normalized RLIKE ".* of=(/private)?/var/(log|audit|db/diagnostics|db/uuidtext)/.*"
+    ) OR (
+      process.name == "find" AND
+      Esql.command_line_normalized RLIKE ".* (/private)?/var/(log|audit|db/diagnostics|db/uuidtext)([/ ].*)?" AND
+      Esql.command_line_normalized RLIKE ".* -delete( .*)?"
+    )
+| WHERE process.Ext.effective_parent.executable IS NULL OR NOT (
+      process.Ext.effective_parent.executable IN (
+        "/usr/local/jamf/bin/jamf",
+        "/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfDaemon.app/Contents/MacOS/JamfDaemon",
+        "/Library/Application Support/JAMF/Jamf.app/Contents/MacOS/JamfManagementService.app/Contents/MacOS/JamfManagementService",
+        "/Library/Kandji/Kandji Agent.app/Contents/Helpers/Kandji Library Manager.app/Contents/MacOS/kandji-library-manager",
+        "/Library/Iru/Iru Agent.app/Contents/Helpers/Iru Library Manager.app/Contents/MacOS/kandji-library-manager",
+        "/Library/Application Support/Mosyle/MosyleMDM.app/Contents/MacOS/MosyleMDM",
+        "/Library/Intune/Microsoft Intune Agent.app/Contents/MacOS/IntuneMdmDaemon",
+        "/Library/Addigy/go-agent",
+        "/Library/Addigy/auditor",
+        "/usr/local/sbin/FileWave.app/Contents/MacOS/fwcld",
+        "/Library/Elastic/Endpoint/elastic-endpoint.app/Contents/MacOS/elastic-endpoint"
+      ) OR
+      process.Ext.effective_parent.executable LIKE "/Library/Elastic/Agent/data/elastic-agent-*/elastic-agent.app/Contents/MacOS/elastic-agent"
+    )
+| KEEP _id, _version, _index,
+    @timestamp,
+    data_stream.namespace,
+    host.name,
+    host.id,
+    user.id,
+    user.name,
+    process.entity_id,
+    process.pid,
+    process.name,
+    process.executable,
+    process.args,
+    process.command_line,
+    process.parent.name,
+    process.parent.executable,
+    process.parent.command_line,
+    process.Ext.effective_parent.executable
+'''
+
+[rule.alert_suppression]
+group_by = ["host.id", "user.name"]
+missing_fields_strategy = "suppress"
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1
+
+[rule.investigation_fields]
+field_names = [
+    "@timestamp",
+    "host.name",
+    "host.id",
+    "user.name",
+    "process.executable",
+    "process.command_line",
+    "process.parent.executable",
+    "process.parent.command_line",
+    "process.Ext.effective_parent.executable",
+]
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1070"
+name = "Indicator Removal"
+reference = "https://attack.mitre.org/techniques/T1070/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1070.002"
+name = "Clear Linux or Mac System Logs"
+reference = "https://attack.mitre.org/techniques/T1070/002/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1070.004"
+name = "File Deletion"
+reference = "https://attack.mitre.org/techniques/T1070/004/"
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"

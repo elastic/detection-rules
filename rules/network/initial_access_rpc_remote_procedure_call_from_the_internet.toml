@@ -2,7 +2,7 @@
 creation_date = "2020/02/18"
 integration = ["network_traffic", "panw", "fortinet_fortigate", "pfsense", "zeek", "corelight"]
 maturity = "production"
-updated_date = "2026/09/21"
+updated_date = "2026/11/30"
 
 [rule]
 author = ["Elastic"]
@@ -81,7 +81,7 @@ query = '''
   ) and
   not (
     data_stream.dataset:panw.panos and
-    network.application:("incomplete" or "insufficient-data" or "not-applicable")
+    network.application:("incomplete" or "insufficient-data" or "not-applicable" or "traceroute")
   )
 '''
 note = """## Triage and analysis
@@ -92,6 +92,8 @@ note = """## Triage and analysis
 ### Investigating RPC (Remote Procedure Call) from the Internet
 
 RPC enables remote management and resource sharing, crucial for system administration. However, when exposed to the Internet, it becomes a target for attackers seeking initial access or backdoor entry. The detection rule identifies suspicious RPC traffic by monitoring TCP port 135 and filtering out internal IP addresses, flagging potential threats from external sources.
+
+Repeated observations of the same source IP, destination IP, and destination port are suppressed for one hour, including observations from different network data sources. A different source, destination, or destination port can generate a separate alert. Events missing a suppression field are not suppressed.
 
 ### Possible investigation steps
 
@@ -137,3 +139,11 @@ reference = "https://attack.mitre.org/techniques/T1190/"
 id = "TA0001"
 name = "Initial Access"
 reference = "https://attack.mitre.org/tactics/TA0001/"
+
+[rule.alert_suppression]
+group_by = ["source.ip", "destination.ip", "destination.port"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1

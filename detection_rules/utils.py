@@ -445,7 +445,11 @@ def load_json_from_branch(repo: Repository, file_path: str, branch: str) -> dict
         raise ValueError("Receive a list instead of a single value")  # noqa: TRY004
 
     content_file = content_files
-    content = content_file.decoded_content
+    if content_file.encoding == "base64":
+        content = content_file.decoded_content
+    else:
+        # the contents API returns no content (encoding "none") for files over 1 MB; the blob API serves up to 100 MB
+        content = base64.b64decode(repo.get_git_blob(content_file.sha).content)
     data = content.decode("utf-8")
     return json.loads(data)
 

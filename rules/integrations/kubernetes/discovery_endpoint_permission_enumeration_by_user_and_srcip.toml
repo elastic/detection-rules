@@ -2,7 +2,7 @@
 creation_date = "2026/02/02"
 integration = ["kubernetes"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/17"
 
 [rule]
 author = ["Elastic"]
@@ -86,13 +86,13 @@ from logs-kubernetes.audit_logs-* metadata _id, _index, _version
   Esql.user_agent_original_values = values(user_agent.original),
   Esql.data_stream_namespace_values = values(data_stream.namespace)
   
-  by kubernetes.audit.user.username, kubernetes.audit.sourceIPs
+  by user.name, kubernetes.audit.user.username, kubernetes.audit.sourceIPs, orchestrator.cluster.name
 | where
   Esql.kubernetes_audit_annotations_authorization_k8s_io_decision_count_distinct == 2 and
   Esql.kubernetes_audit_requestURI_count_distinct > 5 and
   Esql.kubernetes_audit_objectRef_resource_count_distinct > 3 and
   Esql.document_count < 75
-| keep Esql.*, kubernetes.audit.user.username, kubernetes.audit.sourceIPs
+| keep Esql.*, user.name, kubernetes.audit.user.username, kubernetes.audit.sourceIPs, orchestrator.cluster.name
 '''
 
 [[rule.threat]]

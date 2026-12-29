@@ -2,7 +2,7 @@
 creation_date = "2023/08/23"
 integration = ["endpoint", "crowdstrike", "sentinel_one_cloud_funnel", "auditd_manager"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/08"
 [transform]
 [[transform.osquery]]
 label = "Osquery - Retrieve Listening Ports"
@@ -187,7 +187,7 @@ process where host.os.type == "linux" and event.type == "start" and event.action
     // sshuttle
     (process.name == "sshuttle" and process.args in ("-r", "--remote", "-l", "--listen") and process.args_count >= 4) or
     // socat
-    (process.name == "socat" and process.args : ("TCP4-LISTEN:*", "SOCKS*") and process.args_count >= 3) or
+    (process.name in ("socat", "socat2") and process.args : ("TCP4-LISTEN:*", "SOCKS*") and process.args_count >= 3) or
     // chisel
     (process.name : "chisel*" and process.args in ("client", "server")) or
     // iodine(d), dnscat, hans, ptunnel-ng, ssf, 3proxy & ngrok 

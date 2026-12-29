@@ -1,0 +1,89 @@
+[metadata]
+creation_date = "2026/12/07"
+integration = ["endpoint"]
+maturity = "production"
+updated_date = "2026/12/14"
+
+[rule]
+author = ["Elastic"]
+building_block_type = "default"
+description = """
+Identifies the first time a Python interpreter spawns osascript to run a JavaScript for Automation (JXA) payload on a
+macOS host. Adversaries and Python-based implants use JXA to interact with applications, the Objective-C bridge and the
+shell while blending in with native scripting. Developer tooling and AI coding agents also drive applications through
+JXA from Python, so each new parent interpreter per host produces a building block signal for correlation.
+"""
+from = "now-7d"
+interval = "60m"
+language = "esql"
+license = "Elastic License v2"
+name = "JavaScript for Automation Execution via Python"
+references = [
+    "https://github.com/MythicAgents/medusa",
+    "https://developer.apple.com/library/archive/releasenotes/InterapplicationCommunication/RN-JavaScriptForAutomation/Articles/Introduction.html",
+]
+risk_score = 21
+rule_id = "547c5d8e-bb4a-40a5-80a2-1bc0e3facf36"
+severity = "low"
+tags = [
+    "Domain: Endpoint",
+    "OS: macOS",
+    "Use Case: Threat Detection",
+    "Tactic: Execution",
+    "Rule Type: BBR",
+    "Data Source: Elastic Defend",
+    "Rule Type: ES|QL",
+    "Platform: macOS",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-endpoint.events.process-*
+| WHERE host.os.type == "macos"
+    AND process.name == "osascript"
+    AND TO_LOWER(process.parent.name) LIKE "python*"
+    AND host.id IS NOT NULL
+    AND process.parent.executable IS NOT NULL
+    AND KQL("""event.category:process and event.type:start and event.action:exec and process.args:("-l" and ("JavaScript" or "javascript"))""")
+| STATS
+    Esql.first_time_seen = MIN(@timestamp),
+    Esql.event_count = COUNT(*),
+    Esql.process_command_line_values = VALUES(process.command_line),
+    Esql.process_parent_name_values = VALUES(process.parent.name),
+    Esql.process_parent_command_line_values = VALUES(process.parent.command_line),
+    Esql.user_name_values = VALUES(user.name),
+    Esql.host_name_values = VALUES(host.name),
+    Esql.data_stream_namespace_values = VALUES(data_stream.namespace)
+  BY host.id, process.parent.executable
+// New terms emulation: alert when this host and parent interpreter were first
+// seen inside the current 119-minute window and were absent from the rest of the 7-day history.
+| EVAL Esql.recent_minutes = DATE_DIFF("minute", Esql.first_time_seen, NOW())
+| WHERE Esql.recent_minutes <= 119
+| KEEP host.id, process.parent.executable, Esql.*
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1059"
+name = "Command and Scripting Interpreter"
+reference = "https://attack.mitre.org/techniques/T1059/"
+[[rule.threat.technique.subtechnique]]
+id = "T1059.006"
+name = "Python"
+reference = "https://attack.mitre.org/techniques/T1059/006/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1059.007"
+name = "JavaScript"
+reference = "https://attack.mitre.org/techniques/T1059/007/"
+
+
+
+[rule.threat.tactic]
+id = "TA0002"
+name = "Execution"
+reference = "https://attack.mitre.org/tactics/TA0002/"
+

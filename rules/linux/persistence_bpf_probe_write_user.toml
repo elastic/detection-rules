@@ -2,14 +2,15 @@
 creation_date = "2025/01/28"
 integration = ["system"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/09"
 
 [rule]
 author = ["Elastic"]
 description = """
 This rule monitors the syslog log file for messages related to instances of a program using the "bpf_probe_write_user" helper.
 The "bpf_probe_write_user" helper is used to write data to user space from a BPF program. Unauthorized use of this helper can
-be indicative of an eBPF rootkit or other malicious activity.
+be indicative of an eBPF rootkit or other malicious activity. Linux 6.14 removed the warning logged when such a program is
+installed; on those kernels the rule can only match other kernel messages that contain the helper name, such as stack traces.
 """
 from = "now-9m"
 index = ["logs-system.syslog-*"]
@@ -52,6 +53,7 @@ The `bpf_probe_write_user` helper is a function within the eBPF (extended Berkel
 - Escalate the incident to the security operations team for further analysis and to determine if additional systems are affected.
 - Update detection mechanisms to include additional indicators of compromise related to eBPF rootkits and similar threats, enhancing future threat detection capabilities.
 """
+references = ["https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=b28573ebfabeca24757e121566bd143a68097030"]
 risk_score = 73
 rule_id = "c37ffc64-da75-447e-ad1c-cbc64727b3b8"
 setup = """## Setup
@@ -74,6 +76,7 @@ Filebeat is a lightweight shipper for forwarding and centralizing log data. Inst
 - This rule requires the Filebeat System Module to be enabled.
 - The system module collects and parses logs created by the system logging service of common Unix/Linux based distributions.
 - To run the system module of Filebeat on Linux follow the setup instructions in the [helper guide](https://www.elastic.co/guide/en/beats/filebeat/current/filebeat-module-system.html).
+- Linux 6.14 removed the warning logged when a program using `bpf_probe_write_user` is installed (commit b28573ebfabe, "bpf: Remove bpf_probe_write_user() warning message"). On 6.14 and later, the rule can still match other kernel messages that contain the helper name, such as stack traces.
 """
 severity = "high"
 tags = [

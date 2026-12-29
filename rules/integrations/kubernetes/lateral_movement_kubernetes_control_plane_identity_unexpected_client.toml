@@ -1,0 +1,223 @@
+[metadata]
+creation_date = "2026/12/15"
+integration = ["kubernetes"]
+maturity = "production"
+updated_date = "2026/12/16"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects Kubernetes API requests authenticated as kube-controller-manager, kube-scheduler, or one of the built-in
+controller service accounts that kube-controller-manager uses, where the user agent is not the corresponding control
+plane component or identifies a different controller service account. A mismatch or missing user agent may indicate
+credential replay, such as misuse of a generic-garbage-collector token exposed through CVE-2026-126533.
+"""
+false_positives = [
+    """
+    Administrators troubleshooting the control plane with kubectl and the controller-manager or scheduler kubeconfig
+    (for example /etc/kubernetes/controller-manager.conf) will match. This is discouraged practice and should be
+    verified with the operator.
+    """,
+]
+language = "esql"
+license = "Elastic License v2"
+name = "Kubernetes Control Plane Identity Used by Unexpected Client"
+note = """## Triage and analysis
+
+### Investigating Kubernetes Control Plane Identity Used by Unexpected Client
+
+kube-controller-manager and kube-scheduler authenticate to the API server with their own identities. When
+kube-controller-manager runs with `--use-service-account-credentials=true` (the kubeadm default), each controller
+uses a dedicated service account in `kube-system` such as `generic-garbage-collector`. Upstream Kubernetes requests
+use a component-specific prefix, either `kube-controller-manager/` or `kube-scheduler/`. For a controller service
+account, the controller manager client also appends the full service account username. Controller service accounts
+are checked by that suffix alone, so the rule also works on distributions that run the control plane inside a single
+binary. For the kube-controller-manager and kube-scheduler identities, the `k3s/`, `kubelite/`, and `hyperkube/`
+prefixes used by those distributions are also accepted. An unexpected or missing user agent warrants investigation but
+does not by itself establish credential theft.
+
+### Possible investigation steps
+
+- Use `Esql.cluster_scope` to identify the cluster.
+- Review `user.name`, `user_agent.original`, and `source.ip`. Confirm whether the source IP belongs to a control plane
+  node. A pod IP or an address outside the cluster strongly indicates token theft.
+- Review `Esql.kubernetes_audit_verb_values`, `Esql.kubernetes_audit_objectref_resource_values`, and
+  `Esql.kubernetes_audit_requesturi_values` for the activity performed. Prioritize Secret reads, workload patches
+  (DaemonSets, Deployments), RBAC changes, and deletes.
+- If the identity is `generic-garbage-collector` or `system:kube-controller-manager`, search for earlier proxy
+  subresource requests by the same identity.
+- Check the kube-controller-manager version. Versions before 1.37.4, 1.36.8, and 1.35.12 are vulnerable to
+  CVE-2026-126533.
+- Review access to control plane kubeconfigs (`/etc/kubernetes/controller-manager.conf`,
+  `/etc/kubernetes/scheduler.conf`) on control plane nodes.
+
+### False positive analysis
+
+- Operators may run kubectl with a control plane kubeconfig during break-glass troubleshooting. Confirm with the
+  operator and correlate with change records.
+- Custom builds and intermediaries that change or strip the user agent may trigger this rule.
+
+### Response and remediation
+
+- Rotate the affected credential. For controller service accounts, delete any legacy token secrets and restart
+  kube-controller-manager so new bound tokens are issued. For kubeconfig-based identities, reissue the client
+  certificate.
+- Assume every Secret readable by the identity is exposed and rotate high-value secrets.
+- Review DaemonSets, Deployments, and RBAC objects modified by the identity during the suspicious window and revert
+  unauthorized changes.
+- Upgrade kube-controller-manager to a fixed release if the version is affected by CVE-2026-126533.
+"""
+references = [
+    "https://research.jfrog.com/post/garbage-in-tokens-out/",
+    "https://kubernetes.io/docs/reference/access-authn-authz/rbac/#controller-roles",
+    "https://kubernetes.io/docs/reference/command-line-tools-reference/kube-controller-manager/",
+]
+risk_score = 73
+rule_id = "2aa42148-2c94-4aff-b879-47aae12cbccc"
+setup = """## Setup
+
+The rule uses `orchestrator.cluster.id`, then `orchestrator.cluster.name`, to identify the cluster within a data stream
+namespace. Populate one of these fields consistently, or collect each cluster's audit logs under a separate Elastic
+Agent data stream namespace.
+"""
+severity = "high"
+tags = [
+    "Data Source: Kubernetes",
+    "Domain: Kubernetes",
+    "Use Case: Threat Detection",
+    "Tactic: Lateral Movement",
+    "Tactic: Credential Access",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Platform: Kubernetes",
+    "Domain: Containers",
+    "Domain: Cloud",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+query = '''
+FROM logs-kubernetes.audit_logs-*
+| WHERE data_stream.dataset == "kubernetes.audit_logs"
+    AND kubernetes.audit.stage == "ResponseComplete"
+    AND user.name IN (
+      "system:kube-controller-manager",
+      "system:kube-scheduler",
+      "system:serviceaccount:kube-system:attachdetach-controller",
+      "system:serviceaccount:kube-system:bootstrap-signer",
+      "system:serviceaccount:kube-system:certificate-controller",
+      "system:serviceaccount:kube-system:clusterrole-aggregation-controller",
+      "system:serviceaccount:kube-system:cronjob-controller",
+      "system:serviceaccount:kube-system:daemon-set-controller",
+      "system:serviceaccount:kube-system:deployment-controller",
+      "system:serviceaccount:kube-system:disruption-controller",
+      "system:serviceaccount:kube-system:endpoint-controller",
+      "system:serviceaccount:kube-system:endpointslice-controller",
+      "system:serviceaccount:kube-system:endpointslicemirroring-controller",
+      "system:serviceaccount:kube-system:ephemeral-volume-controller",
+      "system:serviceaccount:kube-system:expand-controller",
+      "system:serviceaccount:kube-system:generic-garbage-collector",
+      "system:serviceaccount:kube-system:horizontal-pod-autoscaler",
+      "system:serviceaccount:kube-system:job-controller",
+      "system:serviceaccount:kube-system:legacy-service-account-token-cleaner",
+      "system:serviceaccount:kube-system:namespace-controller",
+      "system:serviceaccount:kube-system:node-controller",
+      "system:serviceaccount:kube-system:persistent-volume-binder",
+      "system:serviceaccount:kube-system:pod-garbage-collector",
+      "system:serviceaccount:kube-system:pv-protection-controller",
+      "system:serviceaccount:kube-system:pvc-protection-controller",
+      "system:serviceaccount:kube-system:replicaset-controller",
+      "system:serviceaccount:kube-system:replication-controller",
+      "system:serviceaccount:kube-system:resourcequota-controller",
+      "system:serviceaccount:kube-system:root-ca-cert-publisher",
+      "system:serviceaccount:kube-system:service-account-controller",
+      "system:serviceaccount:kube-system:statefulset-controller",
+      "system:serviceaccount:kube-system:token-cleaner",
+      "system:serviceaccount:kube-system:ttl-after-finished-controller",
+      "system:serviceaccount:kube-system:ttl-controller",
+      "system:serviceaccount:kube-system:validatingadmissionpolicy-status-controller"
+    )
+    AND (
+      user_agent.original IS NULL OR
+      (
+        user.name LIKE "system:serviceaccount:kube-system:*" AND
+        NOT ENDS_WITH(user_agent.original, CONCAT("/", user.name))
+      ) OR
+      (
+        user.name == "system:kube-controller-manager" AND
+        NOT user_agent.original LIKE ("kube-controller-manager/*", "k3s/*", "kubelite/*", "hyperkube/*")
+      ) OR
+      (
+        user.name == "system:kube-scheduler" AND
+        NOT user_agent.original LIKE ("kube-scheduler/*", "k3s/*", "kubelite/*", "hyperkube/*")
+      )
+    )
+| EVAL Esql.cluster_scope = CONCAT(data_stream.namespace, "/", CASE(
+    orchestrator.cluster.id IS NOT NULL, CONCAT("id:", orchestrator.cluster.id),
+    orchestrator.cluster.name IS NOT NULL, CONCAT("name:", orchestrator.cluster.name),
+    "namespace"
+  ))
+| STATS
+    Esql.distinct_audit_id_count = COUNT_DISTINCT(kubernetes.audit.auditID),
+    Esql.timestamp_first_seen = MIN(@timestamp),
+    Esql.timestamp_last_seen = MAX(@timestamp),
+    Esql.kubernetes_audit_verb_values = VALUES(kubernetes.audit.verb),
+    Esql.kubernetes_audit_objectref_resource_values = VALUES(kubernetes.audit.objectRef.resource),
+    Esql.kubernetes_audit_objectref_namespace_values = VALUES(kubernetes.audit.objectRef.namespace),
+    Esql.kubernetes_audit_requesturi_values = VALUES(kubernetes.audit.requestURI),
+    Esql.kubernetes_audit_decision_values = VALUES(`kubernetes.audit.annotations.authorization_k8s_io/decision`)
+  BY Esql.cluster_scope, user.name, source.ip, user_agent.original
+| EVAL Esql.identity_client = CONCAT(user.name, " via ", COALESCE(user_agent.original, "(no user agent)"))
+| KEEP Esql.cluster_scope, user.name, source.ip, user_agent.original, Esql.*
+'''
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1550"
+name = "Use Alternate Authentication Material"
+reference = "https://attack.mitre.org/techniques/T1550/"
+
+[[rule.threat.technique.subtechnique]]
+id = "T1550.001"
+name = "Application Access Token"
+reference = "https://attack.mitre.org/techniques/T1550/001/"
+
+[rule.threat.tactic]
+id = "TA0008"
+name = "Lateral Movement"
+reference = "https://attack.mitre.org/tactics/TA0008/"
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+
+[[rule.threat.technique]]
+id = "T1528"
+name = "Steal Application Access Token"
+reference = "https://attack.mitre.org/techniques/T1528/"
+
+[rule.threat.tactic]
+id = "TA0006"
+name = "Credential Access"
+reference = "https://attack.mitre.org/tactics/TA0006/"
+
+[rule.investigation_fields]
+field_names = [
+    "Esql.cluster_scope",
+    "user.name",
+    "source.ip",
+    "user_agent.original",
+    "Esql.distinct_audit_id_count",
+    "Esql.kubernetes_audit_verb_values",
+    "Esql.kubernetes_audit_objectref_resource_values",
+    "Esql.kubernetes_audit_objectref_namespace_values",
+    "Esql.kubernetes_audit_requesturi_values",
+    "Esql.kubernetes_audit_decision_values",
+    "Esql.timestamp_first_seen",
+    "Esql.timestamp_last_seen",
+]
+
+[rule.alert_suppression]
+group_by = ["Esql.cluster_scope", "source.ip", "Esql.identity_client"]
+duration = { value = 1, unit = "h" }
+missing_fields_strategy = "suppress"

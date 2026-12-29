@@ -23,6 +23,7 @@ from marshmallow.exceptions import ValidationError
 
 from . import utils
 from .config import parse_rules_config
+from .esql_errors import ESQL_EXCEPTION_TYPES
 from .ghwrap import GithubClient
 from .rule import DeprecatedRule, DeprecatedRuleContents, DictRule, TOMLRule, TOMLRuleContents
 from .utils import cached, get_path
@@ -422,6 +423,8 @@ class RuleCollection(BaseCollection[TOMLRule]):
         self.rules: list[TOMLRule] = []
         self.deprecated: DeprecatedCollection = DeprecatedCollection()
         self.errors: dict[Path, Exception] = {}
+        # production rules from a git tag that were skipped because their query failed to parse
+        self.unparsed_rule_ids: dict[str, Path] = {}
         self.frozen = False
 
         self._toml_load_cache: dict[Path, dict[str, Any]] = {}
@@ -551,7 +554,13 @@ class RuleCollection(BaseCollection[TOMLRule]):
             print(f"Error loading rule in {path}")
             raise
 
-    def load_git_tag(self, branch: str, remote: str, skip_query_validation: bool = False) -> None:
+    def load_git_tag(
+        self,
+        branch: str,
+        remote: str,
+        skip_query_validation: bool = False,
+        ignore_parse_errors: bool = False,
+    ) -> None:
         """Load rules from a Git branch."""
         from .version_lock import VersionLock, add_rule_types_to_lock
 
@@ -596,6 +605,13 @@ class RuleCollection(BaseCollection[TOMLRule]):
                 _ = self.load_dict(toml_dict, path)
             except ValidationError as e:
                 self.errors[path] = e
+                continue
+            except ESQL_EXCEPTION_TYPES as e:
+                if not ignore_parse_errors:
+                    raise
+                self.errors[path] = e
+                if toml_dict["metadata"].get("maturity") == "production":
+                    self.unparsed_rule_ids[toml_dict["rule"]["rule_id"]] = path
                 continue
 
     def load_files(self, paths: Iterable[Path]) -> None:
@@ -679,7 +695,12 @@ class RuleCollection(BaseCollection[TOMLRule]):
             if rule.contents.metadata.maturity != "production":
                 continue
 
-            if rule.id not in self.id_map:
+            if rule.id in self.unparsed_rule_ids:
+                # The rule existed in self but its query failed to parse, so there is no hash to compare.
+                # Both collections are loaded by the same parser, so an identical query would have failed
+                # in other too: the rule loading there means it changed.
+                changed_rules[rule.id] = rule
+            elif rule.id not in self.id_map:
                 new_rules[rule.id] = rule
             else:
                 pre_rule = self.id_map[rule.id]

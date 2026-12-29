@@ -2,7 +2,7 @@
 creation_date = "2023/07/04"
 integration = ["auditd_manager"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/08"
 
 [rule]
 author = ["Elastic"]
@@ -115,17 +115,17 @@ query = '''
 sample by host.id, process.pid, process.parent.pid
   [process where host.os.type == "linux" and event.type == "start" and event.action == "executed" and process.name : (
     "bash", "dash", "sh", "tcsh", "csh", "zsh", "ksh", "fish", "perl", "python*", "nc", "ncat", "netcat", "php*",
-    "ruby", "openssl", "awk", "telnet", "lua*", "socat"
+    "ruby", "openssl", "awk", "telnet", "lua*", "socat", "socat2"
     ) and
     not process.args in ("/var/www/MISP/app/Console/cake", "/var/www/MISP/app", "/usr/local/bin/wp")]
   [process where host.os.type == "linux" and auditd.data.syscall == "socket" and process.name : (
     "bash", "dash", "sh", "tcsh", "csh", "zsh", "ksh", "fish", "perl", "python*", "nc", "ncat", "netcat", "php*",
-    "ruby", "openssl", "awk", "telnet", "lua*", "socat"
+    "ruby", "openssl", "awk", "telnet", "lua*", "socat", "socat2"
     ) and auditd.data.a1 == "2"]
   [network where host.os.type == "linux" and event.type == "start" and event.action == "connected-to" and
    process.name : (
     "bash", "dash", "sh", "tcsh", "csh", "zsh", "ksh", "fish", "perl", "python*", "nc", "ncat", "netcat", "php*",
-    "ruby", "openssl", "awk", "telnet", "lua*", "socat"
+    "ruby", "openssl", "awk", "telnet", "lua*", "socat", "socat2"
     ) and network.direction == "egress" and destination.ip != null and
    not cidrmatch(destination.ip, "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "::1")]
 '''
