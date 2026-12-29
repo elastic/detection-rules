@@ -90,10 +90,15 @@ timestamp_override = "event.ingested"
 type = "eql"
 query = '''
 file where host.os.type == "linux" and event.type == "change" and event.action == "violated-apparmor-policy" and not (
-  process.executable == "/runc" or
-  process.name == "apparmor_parser" or
-  process.executable like "/snap/canonical-livepatch/*" or
-  process.executable == "/usr/sbin/mysqld"
+  (
+    event.outcome == "success" and (
+      (process.executable == "/runc" and process.name like "runc:*") or
+      process.executable in ("/usr/sbin/apparmor_parser", "/sbin/apparmor_parser") or
+      process.executable like "/snap/snapd/*/usr/lib/snapd/apparmor_parser" or
+      process.executable == "/usr/sbin/mysqld"
+    )
+  ) or
+  process.executable like "/snap/canonical-livepatch/*"
 )
 '''
 
