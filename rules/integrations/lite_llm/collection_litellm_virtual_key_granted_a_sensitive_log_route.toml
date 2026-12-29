@@ -4,7 +4,7 @@ integration = ["lite_llm"]
 maturity = "production"
 min_stack_comments = "ES|QL MV_CONTAINS requires Elastic Stack 9.2.0 or later."
 min_stack_version = "9.2.0"
-updated_date = "2026/12/23"
+updated_date = "2026/12/29"
 
 [rule]
 author = ["Elastic"]
@@ -40,7 +40,7 @@ can also reflect an omitted audit value.
 
 - Use `event.id` to retrieve the original audit event within the alert namespace. Compare `Esql.previous_routes`,
   `Esql.new_routes`, and `Esql.granted_routes`, and identify the virtual key using `lite_llm.audit.object_id`.
-- Verify the actor and the approval for the route. `user.email` holds the LiteLLM `changed_by` value, which a caller
+- Verify the actor and the approval for the route. `user.id` holds the LiteLLM `changed_by` value, which a caller
   with an opted-in key can set through the `litellm-changed-by` header. `lite_llm.audit.changed_by_api_key` identifies
   the key that made the change.
 - Check the role of `Esql.key_owner`. Prioritize keys owned by `proxy_admin` or `proxy_admin_viewer` users.
@@ -67,7 +67,7 @@ risk_score = 47
 rule_id = "88606e92-0124-4bdf-9915-96065a84989c"
 setup = """## Setup
 
-Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
+Install the Elastic LiteLLM integration version 0.4.0 or later. Collect `lite_llm.audit` from a LiteLLM Enterprise
 gateway with audit logging enabled.
 
 For timely alerts, reduce the API polling interval from the default of 24 hours. The rule looks back from ingestion
@@ -102,9 +102,9 @@ from logs-lite_llm.audit-* METADATA _id, _version, _index
         Esql.previous_routes = VALUES(lite_llm.audit.before_value.allowed_routes),
         Esql.new_routes = VALUES(lite_llm.audit.updated_values.allowed_routes),
         Esql.key_owner = VALUES(COALESCE(lite_llm.audit.updated_values.user_id, lite_llm.audit.before_value.user_id))
-  BY _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email,
+  BY _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.id,
      lite_llm.audit.object_id, lite_llm.audit.changed_by_api_key
-| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email,
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.id,
        lite_llm.audit.changed_by_api_key, lite_llm.audit.object_id, Esql.key_owner, Esql.granted_routes,
        Esql.previous_routes, Esql.new_routes
 '''
@@ -140,7 +140,7 @@ reference = "https://atlas.mitre.org/tactics/AML.TA0009/"
 
 [rule.investigation_fields]
 field_names = [
-    "user.email",
+    "user.id",
     "lite_llm.audit.changed_by_api_key",
     "lite_llm.audit.object_id",
     "Esql.key_owner",
