@@ -4,7 +4,7 @@ integration = ["lite_llm"]
 maturity = "production"
 min_stack_comments = "ES|QL INLINE STATS requires Elastic Stack 9.3.0 or later."
 min_stack_version = "9.4.0"
-updated_date = "2026/12/23"
+updated_date = "2026/12/29"
 
 [rule]
 author = ["Elastic"]
@@ -55,7 +55,7 @@ risk_score = 47
 rule_id = "5d2735c2-d8e2-484b-9eb3-500fca2d643f"
 setup = """## Setup
 
-Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` and `lite_llm.spend_tracking`
+Install the Elastic LiteLLM integration version 0.4.0 or later. Collect `lite_llm.audit` and `lite_llm.spend_tracking`
 in the same namespace for each gateway. Audit collection requires LiteLLM Enterprise with audit logging enabled.
 
 The rule schedule selects events by `event.ingested`, so events that arrive late are still evaluated. Events
@@ -107,7 +107,7 @@ from logs-lite_llm.audit-*, logs-lite_llm.spend_tracking-*
 | STATS Esql.denied_requests = COUNT_DISTINCT(event.id) WHERE denied AND @timestamp < Esql.grant_time,
         Esql.first_success = MIN(@timestamp) WHERE success AND @timestamp > Esql.grant_time,
         Esql.key_alias = VALUES(lite_llm.spend_tracking.metadata.user_api_key_alias),
-        Esql.actor = VALUES(user.email) WHERE granted AND @timestamp == Esql.grant_time,
+        Esql.actor = VALUES(user.id) WHERE granted AND @timestamp == Esql.grant_time,
         Esql.grant_event_id = VALUES(event.id) WHERE granted AND @timestamp == Esql.grant_time
   BY data_stream.namespace, Esql.key_id, Esql.model, Esql.grant_time
 | WHERE Esql.denied_requests >= 3 AND Esql.first_success IS NOT NULL
