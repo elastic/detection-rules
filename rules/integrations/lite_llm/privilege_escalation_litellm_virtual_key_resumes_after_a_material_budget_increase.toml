@@ -4,7 +4,7 @@ integration = ["lite_llm"]
 maturity = "production"
 min_stack_comments = "ES|QL INLINE STATS requires Elastic Stack 9.3.0 or later."
 min_stack_version = "9.4.0"
-updated_date = "2026/12/23"
+updated_date = "2026/12/29"
 
 [rule]
 author = ["Elastic"]
@@ -55,16 +55,13 @@ risk_score = 47
 rule_id = "09914f7b-f056-484c-b612-e10424e85878"
 setup = """## Setup
 
-Install the Elastic LiteLLM integration version 0.3.0 or later. Collect `lite_llm.audit` and `lite_llm.spend_tracking`
+Install the Elastic LiteLLM integration version 0.4.0 or later. Collect `lite_llm.audit` and `lite_llm.spend_tracking`
 in the same namespace for each gateway. Audit collection requires LiteLLM Enterprise with audit logging enabled.
 
 The rule schedule selects events by `event.ingested`, so events that arrive late are still evaluated. Events
 that arrive in one batch are evaluated together, so a long polling interval or a delayed export can group activity
 that happened more than 20 minutes apart. For API inputs, set the polling interval to one minute as a starting
 point. The default is 24 hours.
-
-Verify that both the prior and updated budget values are indexed. Integration version 0.3.0 can omit fractional
-budgets.
 """
 severity = "medium"
 tags = [
@@ -83,7 +80,7 @@ query = '''
 from logs-lite_llm.audit-*, logs-lite_llm.spend_tracking-*
 | WHERE event.dataset IN ("lite_llm.audit", "lite_llm.spend_tracking")
 | EVAL Esql.key_id = COALESCE(lite_llm.audit.object_id, lite_llm.spend_tracking.api_key),
-       // max_budget is long in integration 0.3.0 and double in later versions; convert once to avoid union-type errors.
+       // max_budget is long in backing indices created by integration 0.3.0 and double since 0.4.0; convert once to avoid union-type errors.
        previous_budget = TO_DOUBLE(lite_llm.audit.before_value.max_budget),
        new_budget = TO_DOUBLE(lite_llm.audit.updated_values.max_budget),
        budget_update = event.dataset == "lite_llm.audit" AND lite_llm.audit.table_name == "LiteLLM_VerificationToken"
@@ -102,7 +99,7 @@ from logs-lite_llm.audit-*, logs-lite_llm.spend_tracking-*
 | EVAL Esql.budget_change_time = TO_DATETIME(TO_LONG(change_time))
 | STATS Esql.previous_budget = MAX(previous_budget) WHERE change_order == selected_change,
         Esql.new_budget = MAX(new_budget) WHERE change_order == selected_change,
-        Esql.actor = VALUES(user.email) WHERE change_order == selected_change,
+        Esql.actor = VALUES(user.id) WHERE change_order == selected_change,
         Esql.budget_event_id = VALUES(event.id) WHERE change_order == selected_change,
         Esql.last_budget_denial = MAX(@timestamp) WHERE denied AND @timestamp < Esql.budget_change_time,
         Esql.first_success = MIN(@timestamp) WHERE success AND @timestamp > Esql.budget_change_time,
