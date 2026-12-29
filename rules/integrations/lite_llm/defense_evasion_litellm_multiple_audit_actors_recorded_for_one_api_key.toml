@@ -2,7 +2,7 @@
 creation_date = "2026/12/23"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/23"
+updated_date = "2026/12/29"
 
 [rule]
 author = ["Elastic"]
@@ -29,7 +29,7 @@ note = """## Triage and analysis
 
 Without the `litellm-changed-by` header, every change made with one key records the same actor. Several actors for one
 `lite_llm.audit.changed_by_api_key` mean the caller set the actor per request.
-`Esql.actors` holds the recorded actors: `user.email` in integration 0.3.0, `user.id` in later versions.
+`Esql.actors` holds the recorded actors, taken from `user.id`.
 
 ### Possible investigation steps
 
@@ -42,9 +42,6 @@ Without the `litellm-changed-by` header, every change made with one key records 
 
 - Approved services that act on behalf of users record those users as actors. Confirm the service and add an
   exception for its key.
-- With integration 0.3.0, an audit record with an empty `changed_by` has no `user.email`, and the rule falls back to
-  `user.id`, which in 0.3.0 is the changed user. A key without a user ID that changes several users' objects can then
-  show several actors. LiteLLM leaves `changed_by` empty only for such keys when no proxy admin name is set.
 
 ### Response and remediation
 
@@ -59,7 +56,7 @@ risk_score = 73
 rule_id = "7620e702-ab06-4cee-9ab2-ed2c3d7eb82e"
 setup = """## Setup
 
-Install the Elastic LiteLLM integration version 0.3.0 or later and collect `lite_llm.audit`. Audit collection requires
+Install the Elastic LiteLLM integration version 0.4.0 or later and collect `lite_llm.audit`. Audit collection requires
 LiteLLM Enterprise with audit logging enabled. The rule schedule selects events by `event.ingested`. Events that arrive
 in one batch are evaluated together, so a long polling interval can group changes made more than 15 minutes apart. For
 API inputs, set the polling interval to one minute as a starting point. The default is 24 hours.
@@ -79,9 +76,8 @@ type = "esql"
 
 query = '''
 from logs-lite_llm.audit-*
-// The recorded actor (LiteLLM changed_by) is user.email in integration 0.3.0. Later versions store it in user.id and
-// set user.email only when the value is an email address.
-| EVAL Esql.actor = CASE(user.email IS NOT NULL AND user.email != "", user.email, user.id)
+// user.id holds the recorded actor (LiteLLM changed_by).
+| EVAL Esql.actor = user.id
 | WHERE lite_llm.audit.changed_by_api_key IS NOT NULL AND lite_llm.audit.changed_by_api_key != ""
     AND Esql.actor IS NOT NULL AND Esql.actor != ""
 | STATS Esql.actor_count = COUNT_DISTINCT(Esql.actor),
