@@ -5,7 +5,8 @@
 
 """Tests for the offline Lucene RegExp syntax check."""
 
-from copy import deepcopy
+from collections.abc import Callable
+from typing import Any
 
 import pytest
 
@@ -35,18 +36,24 @@ STACK_VERIFIED = {
     r"a\\b": True,
     r"\d+": True,
     r"[\d]": True,
+    # A backslash before any letter other than d, D, s, S, w, W is an error, unlike Python `re`.
+    r"a\tb": False,
+    r"\bfoo\b": False,
+    r"[\n\r]+": False,
     "[]": False,
     "]": True,
     "a{1,3}": True,
     "a{3,1}": False,
     "a{}": False,
     "a{2": False,
+    "a{99999999999}": False,
     "*abc": True,
     "(ab": False,
     "ab)": False,
     "()a": True,
     "|a": True,
     "a|": False,
+    "(a|)": False,
     "x\\": False,
     # Lucene operators (syntax flags ALL).
     "#": True,
@@ -75,28 +82,52 @@ def test_error_message_matches_elasticsearch() -> None:
         check_lucene_regexp("[.-]")
 
 
-def test_eql_rule_with_invalid_regex_fails_validation() -> None:
-    path = get_path(["rules", "linux", "defense_evasion_linux_log_file_overwrite_via_shell.toml"])
-    rule = load_rule_contents(path)[0]
-    _ = RuleCollection().load_dict(deepcopy(rule))
-
-    rule["rule"]["query"] = rule["rule"]["query"].replace(r"0-9_.\-]", "0-9_.-]")
-    with pytest.raises(LuceneRegexError, match="position 74"):
-        _ = RuleCollection().load_dict(rule)
+def test_invalid_escape_message_matches_elasticsearch() -> None:
+    with pytest.raises(LuceneRegexError, match=r"invalid character class \\116"):
+        check_lucene_regexp(r"a\tb")
 
 
-def test_esql_rule_with_invalid_rlike_fails_validation() -> None:
-    path = get_path(["tests", "data", "command_control_dummy_production_rule.toml"])
-    rule = load_rule_contents(path)[0]
+def test_escaped_range_start_follows_oldest_supported_lucene() -> None:
+    # Lucene 10.2+ (stack 9.1+) accepts this pattern; Lucene 9.12 and 10.1 (stacks 8.19 and 9.0) read
+    # '\.-]' as a range and reject it. The check stays strict so a passing pattern parses on every stack.
+    with pytest.raises(LuceneRegexError, match=r"expected '\]' at position 5"):
+        check_lucene_regexp(r"[\.-]")
+
+
+EQL_QUERY = 'process where host.os.type == "windows" and process.command_line regex """.*[a-z_.{}]+.*"""'
+ESQL_QUERY = """
+from logs-aws.cloudtrail* metadata _id, _version, _index
+| where event.dataset == "aws.cloudtrail" and user_agent.original rlike \"\"\".*[a-z_.{}]+.*\"\"\"
+| keep user_agent.original, _id, _version, _index
+"""
+
+
+def _eql_rule(dash: str) -> dict[str, Any]:
+    rule = load_rule_contents(get_path(["tests", "data", "command_control_dummy_production_rule.toml"]))[0]
+    rule["rule"].update(
+        type="eql", language="eql", index=["logs-endpoint.events.process-*"], query=EQL_QUERY.format(dash)
+    )
+    return rule
+
+
+def _esql_rule(dash: str) -> dict[str, Any]:
+    rule = load_rule_contents(get_path(["tests", "data", "command_control_dummy_production_rule.toml"]))[0]
     rule["metadata"]["integration"] = ["aws"]
-    query = """
-    from logs-aws.cloudtrail* metadata _id, _version, _index
-    | where event.dataset == "aws.cloudtrail" and user_agent.original rlike \"\"\".*[a-z_.{}]+.*\"\"\"
-    | keep user_agent.original, _id, _version, _index
-    """
-    rule["rule"]["query"] = query.format(r"\-")
-    _ = RuleCollection().load_dict(deepcopy(rule))
+    rule["rule"]["query"] = ESQL_QUERY.format(dash)
+    return rule
 
-    rule["rule"]["query"] = query.format("-")
+
+@pytest.mark.parametrize("build_rule", [_eql_rule, _esql_rule])
+def test_rule_with_invalid_regex_fails_validation(build_rule: Callable[[str], dict[str, Any]]) -> None:
+    _ = RuleCollection().load_dict(build_rule(r"\-"))
+
     with pytest.raises(LuceneRegexError, match=r"expected '\]'"):
-        _ = RuleCollection().load_dict(rule)
+        _ = RuleCollection().load_dict(build_rule("-"))
+
+
+@pytest.mark.parametrize("build_rule", [_eql_rule, _esql_rule])
+def test_skipped_query_validation_skips_regex_check(build_rule: Callable[[str], dict[str, Any]]) -> None:
+    # Release tags are loaded with query validation off and can hold patterns that were fixed later.
+    rule = build_rule("-")
+    rule["metadata"]["query_schema_validation"] = False
+    _ = RuleCollection().load_dict(rule)

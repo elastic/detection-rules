@@ -676,10 +676,10 @@ class EQLValidator(QueryValidator):
         """Validate an EQL query using a unified plan of schema combinations."""
         # base field declaration
         field = None
-        if meta.maturity != "deprecated":
-            validate_lucene_regexps(self.regex_patterns)
         if meta.query_schema_validation is False or meta.maturity == "deprecated":
             return
+
+        validate_lucene_regexps(self.regex_patterns)
 
         if data.language == "lucene":
             return
@@ -1381,10 +1381,10 @@ class ESQLValidator(QueryValidator):
         max_attempts: int = 10,
     ) -> None:
         """Validate an ES|QL query with detection-rules-esql-py."""
-        if rule_meta.maturity != "deprecated":
-            validate_lucene_regexps(self.regex_patterns)
         if rule_meta.query_schema_validation is False or rule_meta.maturity == "deprecated":
             return
+
+        validate_lucene_regexps(self.regex_patterns)
 
         _warm_esql_offline_caches()
 

@@ -13,12 +13,19 @@ that consumes the closing bracket, so the rule fails on every execution.
 This module ports Lucene's recursive-descent parser and only reports whether a pattern
 parses. It does not build the automaton, so "too complex" (determinized states) errors
 are out of scope.
+
+The grammar is the same from Lucene 9.12 (stack 8.19) to 10.x (stack 9.x) with one exception:
+since Lucene 10.2 (stack 9.1) an escaped character inside a class can no longer start a range,
+so ``[\\.-]`` parses there. This port follows the older, stricter reading so that a pattern
+which passes here parses on every supported stack.
 """
 
 from collections.abc import Iterable
 
 _DIGITS = "0123456789"
+_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 _PREDEFINED_CLASSES = "dDwWsS"
+_JAVA_INT_MAX = 2**31 - 1
 
 
 class LuceneRegexError(ValueError):
@@ -53,6 +60,19 @@ class _Parser:
 
     def error(self, msg: str) -> LuceneRegexError:
         return LuceneRegexError(f"{msg} at position {self.pos}")
+
+    def integer(self, start: int) -> int:
+        """Read the digits from ``start`` like Java's ``Integer.parseInt``, which overflows above 2^31 - 1."""
+        text = self.s[start : self.pos]
+        value = int(text)
+        if value > _JAVA_INT_MAX:
+            raise LuceneRegexError(f'For input string: "{text}"')
+        return value
+
+    def invalid_escape(self) -> None:
+        """Raise if a consumed '\\' precedes a letter; only d, D, s, S, w and W form an escape."""
+        if self.peek(_LETTERS):
+            raise LuceneRegexError(f"invalid character class \\{ord(self.next())}")
 
     def parse(self) -> None:
         """regexp ::= unionexp."""
@@ -92,12 +112,12 @@ class _Parser:
                 self.pos += 1
             if start == self.pos:
                 raise self.error("integer expected")
-            low = high = int(self.s[start : self.pos])
+            low = high = self.integer(start)
             if self.match(","):
                 start = self.pos
                 while self.peek(_DIGITS):
                     self.pos += 1
-                high = int(self.s[start : self.pos]) if start != self.pos else low
+                high = self.integer(start) if start != self.pos else low
             if high < low:
                 raise LuceneRegexError(f"invalid repetition range(out of order): {low}..{high}")
             if not self.match("}"):
@@ -130,6 +150,7 @@ class _Parser:
                     if self.more() and not self.peek("]"):
                         continue
                     break
+                self.invalid_escape()
                 self.pos -= 1  # plain escaped character, re-read below
             start = self.char_exp()
             if self.match("-"):
@@ -163,6 +184,7 @@ class _Parser:
             if self.peek(_PREDEFINED_CLASSES):
                 self.pos += 1
                 return
+            self.invalid_escape()
             self.pos -= 1
         _ = self.char_exp()
 
@@ -174,7 +196,7 @@ class _Parser:
         if not self.match(">"):
             raise self.error("expected '>'")
         low, sep, high = self.s[start : self.pos - 1].partition("-")
-        if not (sep and low.isdigit() and high.isdigit()):
+        if not (sep and low.isdecimal() and high.isdecimal() and max(int(low), int(high)) <= _JAVA_INT_MAX):
             raise LuceneRegexError(f"invalid interval or unknown automaton at position {start - 1}")
 
     def char_exp(self) -> str:
@@ -196,5 +218,5 @@ def validate_lucene_regexps(patterns: Iterable[str]) -> None:
         except LuceneRegexError as exc:
             raise LuceneRegexError(
                 f"Invalid regex {pattern!r}: {exc}. Elasticsearch parses EQL `regex` and ES|QL `RLIKE` "
-                "patterns as Lucene RegExp, not Python `re` (e.g. escape a literal '-' in a character class)."
+                "patterns as Lucene RegExp, not Python `re`."
             ) from exc
