@@ -1017,10 +1017,18 @@ class ESQLValidator(QueryValidator):
             for arg in node.args[1:]
             if isinstance(arg, esql.ast.Literal) and isinstance(arg.value, str)
         ]
+        # Same EQL settings as EQLValidator.ast: stack features such as `with runs`, and no optimizations,
+        # which would fold constant comparisons and drop their regex nodes.
+        cfg = set_eql_config(load_current_package_version())
         for nested in esql.find_nested_queries(self.ast):
             if nested.kind != "eql" or not nested.text:
                 continue
-            with eql.parser.elasticsearch_syntax, eql.parser.ignore_missing_functions:
+            with (
+                eql.parser.elasticsearch_syntax,
+                eql.parser.ignore_missing_functions,
+                eql.parser.skip_optimizations,
+                cfg,
+            ):
                 try:
                     try:
                         parsed = eql.parse_query(nested.text)  # type: ignore[reportUnknownMemberType]

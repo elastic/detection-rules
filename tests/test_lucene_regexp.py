@@ -71,6 +71,13 @@ STACK_VERIFIED = {
     '"abc': False,
     "<1-5>": True,
     "<foo>": False,
+    # Interval endpoints go through Java's Integer.parseInt: '+' and any BMP decimal digit are fine,
+    # a digit above U+FFFF or a lone sign is not.
+    "<+1-+5>": True,
+    "<\u0661-\u0665>": True,
+    "<\uff11-\uff15>": True,
+    "<\U0001d7d9-5>": False,
+    "<+-5>": False,
 }
 
 
@@ -108,9 +115,17 @@ def test_numbers_follow_java_integer_parsing() -> None:
     # Java reads leading zeros and overflows above 2^31 - 1; neither may surface as a plain ValueError.
     check_lucene_regexp("a{" + "0" * 5000 + "1}")
     check_lucene_regexp("a{2147483647}")
+    check_lucene_regexp("<" + "\u0660" * 5000 + "\u0661-5>")
     for pattern in ("a{2147483648}", "a{" + "9" * 5000 + "}", "<1-" + "9" * 5000 + ">"):
         with pytest.raises(LuceneRegexError):
             check_lucene_regexp(pattern)
+
+
+def test_interval_messages_match_elasticsearch() -> None:
+    with pytest.raises(LuceneRegexError, match="interval syntax error at position 4"):
+        check_lucene_regexp("<+-5>")
+    with pytest.raises(LuceneRegexError, match="'foo' not found"):
+        check_lucene_regexp("<foo>")
 
 
 def test_deeply_nested_groups_do_not_overflow_the_stack() -> None:
@@ -119,9 +134,19 @@ def test_deeply_nested_groups_do_not_overflow_the_stack() -> None:
         check_lucene_regexp("(" * 5000 + "a" + ")" * 5000)
 
 
-def test_regex_in_nested_eql_is_checked() -> None:
-    query = 'EQL logs-endpoint.events.process-* """process where process.name regex "[a-]" """ | KEEP host.name'
-    assert ESQLValidator(query).regex_patterns == ["[a-]"]
+@pytest.mark.parametrize(
+    "nested",
+    [
+        'process where process.name regex "[a-]"',
+        # Needs the stack's EQL features to parse at all.
+        'sequence by host.id [process where process.name regex "[a-]"] with runs=2 [file where true]',
+        # Folded away, with its regex, if the EQL optimizer runs.
+        'process where "abc" regex "[a-]"',
+    ],
+)
+def test_regex_in_nested_eql_is_checked(nested: str) -> None:
+    query = f'EQL logs-endpoint.events.process-* """{nested} """ | KEEP host.name'
+    assert set(ESQLValidator(query).regex_patterns) == {"[a-]"}
 
 
 EQL_QUERY = 'process where host.os.type == "windows" and process.command_line regex """.*[a-z_.{}]+.*"""'

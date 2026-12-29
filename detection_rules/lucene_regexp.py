@@ -25,8 +25,10 @@ The parser is derived from ``RegExp.java`` in Apache Lucene (tags ``releases/luc
 Anders Moeller, and distributed under a BSD license. See NOTICE.txt.
 """
 
+import unicodedata
 from collections.abc import Iterable
 
+_BMP_MAX = 0xFFFF
 _DIGITS = "0123456789"
 _LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 _PREDEFINED_CLASSES = "dDwWsS"
@@ -39,9 +41,17 @@ class LuceneRegexError(ValueError):
     """Raised when Elasticsearch would reject a pattern as an invalid Lucene regex."""
 
 
-def _java_int(digits: str) -> int | None:
-    """Convert like Java's ``Integer.parseInt``: leading zeros are fine, above 2^31 - 1 overflows (``None``)."""
-    significant = digits.lstrip("0")
+def _java_int(text: str) -> int | None:
+    """Convert like Java's ``Integer.parseInt``; ``None`` where Java raises ``NumberFormatException``.
+
+    Java takes an optional leading '+', any decimal digit in the Basic Multilingual Plane (it reads UTF-16
+    units, so digits above U+FFFF are not digits to it) and leading zeros, and overflows above 2^31 - 1.
+    A leading '-' never gets here: in an interval it is the separator.
+    """
+    digits = text.removeprefix("+")
+    if not digits or not all(ord(c) <= _BMP_MAX and c.isdecimal() for c in digits):
+        return None
+    significant = "".join(str(unicodedata.decimal(c)) for c in digits).lstrip("0")
     if len(significant) > len(str(_JAVA_INT_MAX)):
         return None
     value = int(significant or "0")
@@ -217,9 +227,12 @@ class _Parser:
             self.pos += 1
         if not self.match(">"):
             raise self.error("expected '>'")
-        low, sep, high = self.s[start : self.pos - 1].partition("-")
-        if not (sep and low.isdecimal() and high.isdecimal()) or _java_int(low) is None or _java_int(high) is None:
-            raise LuceneRegexError(f"invalid interval or unknown automaton at position {start - 1}")
+        name = self.s[start : self.pos - 1]
+        low, sep, high = name.partition("-")
+        if not sep:
+            raise LuceneRegexError(f"'{name}' not found")
+        if _java_int(low) is None or _java_int(high) is None:
+            raise LuceneRegexError(f"interval syntax error at position {self.pos - 1}")
 
     def char_exp(self) -> str:
         """charexp ::= '\\'? <char>."""
