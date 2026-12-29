@@ -12,6 +12,7 @@ import pytest
 
 from detection_rules.lucene_regexp import LuceneRegexError, check_lucene_regexp
 from detection_rules.rule_loader import RuleCollection
+from detection_rules.rule_validators import ESQLValidator
 from detection_rules.utils import get_path, load_rule_contents
 
 # Each verdict was checked against Elasticsearch with `ROW s = "x" | WHERE s RLIKE """<pattern>"""`
@@ -47,6 +48,11 @@ STACK_VERIFIED = {
     "a{}": False,
     "a{2": False,
     "a{99999999999}": False,
+    "a{0000000000001}": True,
+    "<0000000000001-0000000000005>|a": True,
+    # Since Lucene 10.2 an escaped character in a class no longer starts a range, so '--]' does.
+    r"[\+--]": False,
+    r"[\.-](]": False,
     "*abc": True,
     "(ab": False,
     "ab)": False,
@@ -87,11 +93,35 @@ def test_invalid_escape_message_matches_elasticsearch() -> None:
         check_lucene_regexp(r"a\tb")
 
 
-def test_escaped_range_start_follows_oldest_supported_lucene() -> None:
+def test_pattern_must_parse_on_every_supported_lucene() -> None:
     # Lucene 10.2+ (stack 9.1+) accepts this pattern; Lucene 9.12 and 10.1 (stacks 8.19 and 9.0) read
-    # '\.-]' as a range and reject it. The check stays strict so a passing pattern parses on every stack.
-    with pytest.raises(LuceneRegexError, match=r"expected '\]' at position 5"):
+    # '\.-]' as a range and reject it (from the Lucene source; only 9.x was run live).
+    with pytest.raises(LuceneRegexError, match=r"expected '\]' at position 5 \(Lucene before 10\.2"):
         check_lucene_regexp(r"[\.-]")
+
+    # The reverse: valid before Lucene 10.2, rejected on the 9.x stack it was run on.
+    with pytest.raises(LuceneRegexError, match=r"expected '\]' at position 6 \(Lucene 10\.2 and later"):
+        check_lucene_regexp(r"[\+--]")
+
+
+def test_numbers_follow_java_integer_parsing() -> None:
+    # Java reads leading zeros and overflows above 2^31 - 1; neither may surface as a plain ValueError.
+    check_lucene_regexp("a{" + "0" * 5000 + "1}")
+    check_lucene_regexp("a{2147483647}")
+    for pattern in ("a{2147483648}", "a{" + "9" * 5000 + "}", "<1-" + "9" * 5000 + ">"):
+        with pytest.raises(LuceneRegexError):
+            check_lucene_regexp(pattern)
+
+
+def test_deeply_nested_groups_do_not_overflow_the_stack() -> None:
+    check_lucene_regexp("(" * 20 + "a" + ")" * 20)
+    with pytest.raises(LuceneRegexError, match="nested too deeply"):
+        check_lucene_regexp("(" * 5000 + "a" + ")" * 5000)
+
+
+def test_regex_in_nested_eql_is_checked() -> None:
+    query = 'EQL logs-endpoint.events.process-* """process where process.name regex "[a-]" """ | KEEP host.name'
+    assert ESQLValidator(query).regex_patterns == ["[a-]"]
 
 
 EQL_QUERY = 'process where host.os.type == "windows" and process.command_line regex """.*[a-z_.{}]+.*"""'

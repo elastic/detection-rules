@@ -15,9 +15,14 @@ parses. It does not build the automaton, so "too complex" (determinized states) 
 are out of scope.
 
 The grammar is the same from Lucene 9.12 (stack 8.19) to 10.x (stack 9.x) with one exception:
-since Lucene 10.2 (stack 9.1) an escaped character inside a class can no longer start a range,
-so ``[\\.-]`` parses there. This port follows the older, stricter reading so that a pattern
-which passes here parses on every supported stack.
+since Lucene 10.2 (stack 9.1) an escaped character inside a class can no longer start a range.
+``[\\.-]`` is therefore an unterminated class before 10.2 and three literals after it, while
+``[\\+--]`` is the reverse. A pattern is checked against both readings and has to parse under
+each, so a rule that passes runs on every supported stack.
+
+The parser is derived from ``RegExp.java`` in Apache Lucene (tags ``releases/lucene/9.12.2`` and
+``releases/lucene/10.3.2``), which is based on dk.brics.automaton, Copyright (c) 2001-2009
+Anders Moeller, and distributed under a BSD license. See NOTICE.txt.
 """
 
 from collections.abc import Iterable
@@ -26,18 +31,31 @@ _DIGITS = "0123456789"
 _LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 _PREDEFINED_CLASSES = "dDwWsS"
 _JAVA_INT_MAX = 2**31 - 1
+_BEFORE_LUCENE_10_2 = "Lucene before 10.2: stacks 8.19 and 9.0"
+_SINCE_LUCENE_10_2 = "Lucene 10.2 and later: stack 9.1 and later"
 
 
 class LuceneRegexError(ValueError):
     """Raised when Elasticsearch would reject a pattern as an invalid Lucene regex."""
 
 
+def _java_int(digits: str) -> int | None:
+    """Convert like Java's ``Integer.parseInt``: leading zeros are fine, above 2^31 - 1 overflows (``None``)."""
+    significant = digits.lstrip("0")
+    if len(significant) > len(str(_JAVA_INT_MAX)):
+        return None
+    value = int(significant or "0")
+    return value if value <= _JAVA_INT_MAX else None
+
+
 class _Parser:
     """Port of the ``RegExp`` grammar from Lucene's ``RegExp.java``."""
 
-    def __init__(self, pattern: str) -> None:
+    def __init__(self, pattern: str, escape_starts_range: bool) -> None:
         self.s = pattern
         self.pos = 0
+        # Before Lucene 10.2 an escaped character in a class can start a range: `[\.-z]` is '.' to 'z'.
+        self.escape_starts_range = escape_starts_range
 
     def more(self) -> bool:
         return self.pos < len(self.s)
@@ -64,8 +82,8 @@ class _Parser:
     def integer(self, start: int) -> int:
         """Read the digits from ``start`` like Java's ``Integer.parseInt``, which overflows above 2^31 - 1."""
         text = self.s[start : self.pos]
-        value = int(text)
-        if value > _JAVA_INT_MAX:
+        value = _java_int(text)
+        if value is None:
             raise LuceneRegexError(f'For input string: "{text}"')
         return value
 
@@ -118,10 +136,10 @@ class _Parser:
                 while self.peek(_DIGITS):
                     self.pos += 1
                 high = self.integer(start) if start != self.pos else low
-            if high < low:
-                raise LuceneRegexError(f"invalid repetition range(out of order): {low}..{high}")
             if not self.match("}"):
                 raise self.error("expected '}'")
+            if high < low:
+                raise LuceneRegexError(f"invalid repetition range(out of order): {low}..{high}")
 
     def compl(self) -> None:
         """complexp ::= '~' complexp | charclassexp."""
@@ -143,22 +161,26 @@ class _Parser:
     def char_classes(self) -> None:
         """charclasses ::= (charexp ('-' charexp)?)+, where '-' before ']' still starts a range."""
         while True:
-            if self.match("\\"):
-                if self.peek(_PREDEFINED_CLASSES + "\\"):
-                    # \d, \w, ... or a literal backslash; neither can start a range.
-                    self.pos += 1
-                    if self.more() and not self.peek("]"):
-                        continue
-                    break
-                self.invalid_escape()
-                self.pos -= 1  # plain escaped character, re-read below
-            start = self.char_exp()
-            if self.match("-"):
-                end = self.char_exp()
-                if ord(start) > ord(end):
-                    raise LuceneRegexError(f"invalid range: from ({ord(start)}) cannot be > to ({ord(end)})")
+            if not (self.match("\\") and self.class_escape()):
+                start = self.char_exp()
+                if self.match("-"):
+                    end = self.char_exp()
+                    if ord(start) > ord(end):
+                        raise LuceneRegexError(f"invalid range: from ({ord(start)}) cannot be > to ({ord(end)})")
             if not (self.more() and not self.peek("]")):
                 break
+
+    def class_escape(self) -> bool:
+        """Consume what follows a '\\' in a class; return False if it is a character that can start a range."""
+        if self.peek(_PREDEFINED_CLASSES + "\\"):
+            # \d, \w, ... or a literal backslash; neither can start a range.
+            self.pos += 1
+            return True
+        self.invalid_escape()
+        if self.escape_starts_range:
+            return False
+        _ = self.next()  # since Lucene 10.2 an escaped character is always a single literal
+        return True
 
     def simple(self) -> None:
         """simpleexp ::= '.' | '#' | '@' | '"' str '"' | '(' unionexp? ')' | '<' n '-' m '>' | charexp."""
@@ -196,7 +218,7 @@ class _Parser:
         if not self.match(">"):
             raise self.error("expected '>'")
         low, sep, high = self.s[start : self.pos - 1].partition("-")
-        if not (sep and low.isdecimal() and high.isdecimal() and max(int(low), int(high)) <= _JAVA_INT_MAX):
+        if not (sep and low.isdecimal() and high.isdecimal()) or _java_int(low) is None or _java_int(high) is None:
             raise LuceneRegexError(f"invalid interval or unknown automaton at position {start - 1}")
 
     def char_exp(self) -> str:
@@ -205,9 +227,27 @@ class _Parser:
         return self.next()
 
 
+def _parse_error(pattern: str, escape_starts_range: bool) -> str | None:
+    """Return the error one Lucene generation raises for ``pattern``, or ``None`` if it parses."""
+    try:
+        _Parser(pattern, escape_starts_range).parse()
+    except LuceneRegexError as exc:
+        return str(exc)
+    except RecursionError:
+        return "groups are nested too deeply for the offline check"
+    return None
+
+
 def check_lucene_regexp(pattern: str) -> None:
-    """Raise ``LuceneRegexError`` if Elasticsearch would reject ``pattern``."""
-    _Parser(pattern).parse()
+    """Raise ``LuceneRegexError`` if any supported Elasticsearch version would reject ``pattern``."""
+    before = _parse_error(pattern, escape_starts_range=True)
+    since = _parse_error(pattern, escape_starts_range=False)
+    if before and since:
+        raise LuceneRegexError(before)
+    if before:
+        raise LuceneRegexError(f"{before} ({_BEFORE_LUCENE_10_2})")
+    if since:
+        raise LuceneRegexError(f"{since} ({_SINCE_LUCENE_10_2})")
 
 
 def validate_lucene_regexps(patterns: Iterable[str]) -> None:

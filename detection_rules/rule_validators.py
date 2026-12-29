@@ -444,16 +444,21 @@ class EQLValidator(QueryValidator):
     def unique_fields(self) -> list[str]:  # type: ignore[reportIncompatibleMethodOverride]
         return list({str(f) for f in self.ast if isinstance(f, eql.ast.Field)})  # type: ignore[reportUnknownVariableType]
 
-    @cached_property
-    def regex_patterns(self) -> list[str]:
-        """Return the string patterns of `regex` / `regex~` comparisons."""
+    @staticmethod
+    def regex_patterns_in(tree: Any) -> list[str]:
+        """Return the string patterns of `regex` / `regex~` comparisons in a parsed EQL tree."""
         return [
             arg.value
-            for node in self.ast  # type: ignore[reportUnknownVariableType]
+            for node in tree
             if isinstance(node, eql.ast.FunctionCall) and node.name in ("match", "matchLite")  # type: ignore[reportUnknownMemberType]
             for arg in node.arguments[1:]  # type: ignore[reportUnknownMemberType, reportUnknownVariableType]
             if isinstance(arg, eql.ast.String)
         ]
+
+    @cached_property
+    def regex_patterns(self) -> list[str]:
+        """Return the string patterns of `regex` / `regex~` comparisons."""
+        return self.regex_patterns_in(self.ast)
 
     def auto_add_field(
         self, validation_checks_error: eql.EqlParseError, index_or_dataview: str, field: str | None = None
@@ -1004,14 +1009,27 @@ class ESQLValidator(QueryValidator):
 
     @cached_property
     def regex_patterns(self) -> list[str]:
-        """Return the literal patterns of `RLIKE` / `NOT RLIKE` / `MV_RLIKE`."""
-        return [
+        """Return the literal patterns of `RLIKE` / `NOT RLIKE` / `MV_RLIKE` and of `regex` in nested EQL()."""
+        patterns = [
             arg.value
             for node in self.ast
             if isinstance(node, esql.ast.FunctionCall) and node.name in ("rlike", "not_rlike", "mv_rlike")
             for arg in node.args[1:]
             if isinstance(arg, esql.ast.Literal) and isinstance(arg.value, str)
         ]
+        for nested in esql.find_nested_queries(self.ast):
+            if nested.kind != "eql" or not nested.text:
+                continue
+            with eql.parser.elasticsearch_syntax, eql.parser.ignore_missing_functions:
+                try:
+                    try:
+                        parsed = eql.parse_query(nested.text)  # type: ignore[reportUnknownMemberType]
+                    except eql.EqlParseError:
+                        parsed = eql.parse_expression(nested.text)  # type: ignore[reportUnknownMemberType]
+                except eql.EqlParseError:
+                    continue  # nested syntax errors are reported by the schema validation
+            patterns.extend(EQLValidator.regex_patterns_in(parsed))
+        return patterns
 
     @staticmethod
     def _flat_schema_dict(schema: Any) -> dict[str, Any]:
