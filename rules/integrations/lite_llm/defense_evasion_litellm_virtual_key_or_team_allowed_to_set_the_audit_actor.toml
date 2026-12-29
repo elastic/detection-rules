@@ -2,7 +2,7 @@
 creation_date = "2026/12/23"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/23"
+updated_date = "2026/12/29"
 
 [rule]
 author = ["Elastic"]
@@ -29,15 +29,14 @@ note = """## Triage and analysis
 
 With `allow_litellm_changed_by_header` enabled, the `changed_by` value in LiteLLM audit records for
 changes made with that key, or any key of that team, is whatever the caller sends. Only
-`lite_llm.audit.changed_by_api_key` still identifies the key that made a change. The recorded actor is `user.email` in
-integration 0.3.0 and `user.id` in later versions, where `user.email` is set only for email addresses.
+`lite_llm.audit.changed_by_api_key` still identifies the key that made a change. The recorded actor is `user.id`.
 
 ### Possible investigation steps
 
 - Identify the key or team in `lite_llm.audit.object_id` and its owner, and the key that enabled the setting in
   `lite_llm.audit.changed_by_api_key`. Enabling it on the acting key itself is the most suspicious case.
 - Search later audit records whose `lite_llm.audit.changed_by_api_key` is this key, or a key of this team. Several
-  different `user.email` values for one acting key show the header in use.
+  different `user.id` values for one acting key show the header in use.
 - Confirm whether an approved portal or service needs the setting.
 
 ### False positive analysis
@@ -57,14 +56,9 @@ risk_score = 47
 rule_id = "6e3b5bd2-4a57-4ac9-9a32-aa586d091ede"
 setup = """## Setup
 
-Install the Elastic LiteLLM integration version 0.3.0 or later and collect `lite_llm.audit`. Audit collection requires
+Install the Elastic LiteLLM integration version 0.4.0 or later and collect `lite_llm.audit`. Audit collection requires
 LiteLLM Enterprise with audit logging enabled. For API inputs, set the polling interval to one minute as a starting
 point. The default is 24 hours.
-
-In LiteLLM 1.114.2, `/team/update` records team `metadata` as a JSON string. Integration version 0.3.0 maps the field
-as an object and rejects these audit records into `logs-lite_llm.audit-*::failures`, so the setting enabled on an
-existing team is not detected until the integration parses the string. Keys, and teams created with the setting, are
-detected.
 """
 severity = "medium"
 tags = [
@@ -86,7 +80,7 @@ from logs-lite_llm.audit-* METADATA _id, _version, _index
     // metadata is a flattened field; KQL reads its keys.
     AND KQL("lite_llm.audit.updated_values.metadata.allow_litellm_changed_by_header: true")
     AND NOT KQL("lite_llm.audit.before_value.metadata.allow_litellm_changed_by_header: true")
-| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.email, user.id,
+| KEEP _id, _version, _index, @timestamp, data_stream.namespace, event.id, event.action, user.id,
        lite_llm.audit.changed_by_api_key, lite_llm.audit.table_name, lite_llm.audit.object_id
 '''
 
@@ -121,7 +115,6 @@ reference = "https://atlas.mitre.org/tactics/AML.TA0007/"
 
 [rule.investigation_fields]
 field_names = [
-    "user.email",
     "user.id",
     "lite_llm.audit.changed_by_api_key",
     "lite_llm.audit.table_name",
