@@ -2,16 +2,16 @@
 creation_date = "2026/12/23"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/29"
+updated_date = "2026/12/30"
 
 [rule]
 author = ["Elastic"]
 description = """
 A stolen or leaked LiteLLM virtual key is often used to run large volumes of model requests at the gateway owner's
 expense (LLMjacking). This rule compares each key's successful requests that arrived during the last hour with the same
-key's hourly activity over the previous 24 hours. It flags a key whose request count, spend, or token usage is at least
-five times its busiest baseline hour and above a minimum, or a new or rarely used key whose usage is high from the
-start.
+key's hourly activity over the previous seven days. It flags a key whose request count, spend, or token usage is at
+least five times its busiest baseline hour and above a minimum, a key that ramps up past its busiest hour to ten times
+its typical hour, or a new or rarely used key whose usage is high from the start.
 """
 false_positives = [
     """
@@ -19,7 +19,7 @@ false_positives = [
     load tests or one-off migrations have no baseline and can meet the higher minimum for keys without history.
     """,
 ]
-from = "now-25h"
+from = "now-7d"
 interval = "15m"
 language = "esql"
 license = "Elastic License v2"
@@ -49,7 +49,8 @@ and prices configured in LiteLLM.
 
 ### False positive analysis
 
-- Batch jobs, evaluations, and backfills can increase usage sharply. Confirm the job owner and schedule.
+- Batch jobs, evaluations, and backfills can increase usage sharply. Jobs that ran in the previous seven days are
+  compared with those runs; a weekly or monthly job, or a first run, can still alert. Confirm the job owner and schedule.
 - A new application or tenant moved onto an existing key changes its baseline. Consider separate keys per workload.
 
 ### Response and remediation
@@ -67,13 +68,14 @@ rule_id = "38f06ea2-ce48-472d-a4a4-d5e2faae990d"
 setup = """## Setup
 
 Install the Elastic LiteLLM integration version 0.4.0 or later and collect `lite_llm.spend_tracking`. The rule needs
-24 hours of spend records for a key before it can compare the key with its own baseline.
+three active hours of spend records for a key within seven days before it can compare the key with its own baseline.
+Jobs that run on some days only, such as a nightly or weekday batch job, are compared with their earlier runs.
 
 The current window is based on `event.ingested`. With a long polling interval, a whole batch of older requests arrives
 at once and is counted in the current window. For API inputs, set the polling interval to one minute as a starting
 point. The default is 24 hours.
 
-The rule reads 25 hours of spend records on every run. In large deployments, consider a longer interval or a separate
+The rule reads seven days of spend records on every run. In large deployments, consider a longer interval or a separate
 rule per gateway namespace, and adjust the minimums to the gateway's normal volume and pricing.
 """
 severity = "medium"
@@ -112,6 +114,8 @@ from logs-lite_llm.spend_tracking-*
         Esql.baseline_max_requests = MAX(hour_requests) WHERE NOT current,
         Esql.baseline_max_spend = MAX(hour_spend) WHERE NOT current,
         Esql.baseline_max_tokens = MAX(hour_tokens) WHERE NOT current,
+        Esql.baseline_median_requests = MEDIAN(hour_requests) WHERE NOT current,
+        Esql.baseline_median_spend = MEDIAN(hour_spend) WHERE NOT current,
         Esql.current_models = VALUES(hour_models) WHERE current,
         Esql.current_client_ips = VALUES(hour_ips) WHERE current,
         Esql.key_alias = VALUES(hour_aliases)
@@ -125,12 +129,15 @@ from logs-lite_llm.spend_tracking-*
 | WHERE (Esql.baseline_hours >= 3
       AND ((Esql.current_requests >= 200 AND Esql.current_requests >= 5 * Esql.baseline_max_requests)
         OR (Esql.current_spend >= 20 AND Esql.current_spend >= 5 * Esql.baseline_max_spend)
-        OR (Esql.current_tokens >= 200000 AND Esql.current_tokens >= 5 * Esql.baseline_max_tokens)))
+        OR (Esql.current_tokens >= 200000 AND Esql.current_tokens >= 5 * Esql.baseline_max_tokens)
+        // A ramp that doubles every hour never reaches 5x the previous busiest hour: compare with the typical (median) hour as well.
+        OR (Esql.current_requests >= 200 AND Esql.current_requests >= 1.5 * Esql.baseline_max_requests AND Esql.current_requests >= 10 * Esql.baseline_median_requests)
+        OR (Esql.current_spend >= 20 AND Esql.current_spend >= 1.5 * Esql.baseline_max_spend AND Esql.current_spend >= 10 * Esql.baseline_median_spend)))
     OR (Esql.baseline_hours < 3
       AND (Esql.current_requests >= 1000 OR Esql.current_spend >= 100 OR Esql.current_tokens >= 1000000))
 | KEEP data_stream.namespace, Esql.key_hash, Esql.key_alias, Esql.current_requests, Esql.current_spend,
        Esql.current_tokens, Esql.baseline_hours, Esql.baseline_max_requests, Esql.baseline_max_spend,
-       Esql.baseline_max_tokens, Esql.current_models, Esql.current_client_ips
+       Esql.baseline_max_tokens, Esql.baseline_median_requests, Esql.current_models, Esql.current_client_ips
 '''
 
 
