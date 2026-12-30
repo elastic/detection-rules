@@ -2,7 +2,7 @@
 creation_date = "2026/02/04"
 integration = ["kubernetes"]
 maturity = "production"
-updated_date = "2026/12/17"
+updated_date = "2026/12/30"
 
 [rule]
 author = ["Elastic"]
@@ -81,14 +81,14 @@ FROM logs-kubernetes.audit_logs-* metadata _id, _index, _version
   not (user.name == "system:serviceaccount:kube-system:clusterrole-aggregation-controller" and  kubernetes.audit.objectRef.name in ("admin", "edit") and event.action == "patch") and 
   (
     // using requestObject
-    KQL(""" kubernetes.audit.requestObject.rules.verbs:("*" or "escalate" or "bind" or "impersonate") """) or 
-    KQL(""" kubernetes.audit.requestObject.rules.verbs: ("*" or "create" or "patch" or "update") and kubernetes.audit.requestObject.rules.resources:("*" or "clusterroles" or "clusterrolebindings" or "roles" or "rolebindings" or "pods/exec" or "serviceaccounts/token" or "nodes/proxy" or "daemonsets") """) or 
-    KQL(""" kubernetes.audit.requestObject.rules.verbs: ("*" or "get" or "list") and kubernetes.audit.requestObject.rules.resources:("*" or "secrets") """) or
+    KQL("""(kubernetes.audit.requestObject.rules.verbs:"*" OR kubernetes.audit.requestObject.rules.verbs:"escalate" OR kubernetes.audit.requestObject.rules.verbs:"bind" OR kubernetes.audit.requestObject.rules.verbs:"impersonate")""") or
+    KQL("""(kubernetes.audit.requestObject.rules.verbs:"*" OR kubernetes.audit.requestObject.rules.verbs:"create" OR kubernetes.audit.requestObject.rules.verbs:"patch" OR kubernetes.audit.requestObject.rules.verbs:"update") AND (kubernetes.audit.requestObject.rules.resources:"*" OR kubernetes.audit.requestObject.rules.resources:"clusterroles" OR kubernetes.audit.requestObject.rules.resources:"clusterrolebindings" OR kubernetes.audit.requestObject.rules.resources:"roles" OR kubernetes.audit.requestObject.rules.resources:"rolebindings" OR kubernetes.audit.requestObject.rules.resources:"pods/exec" OR kubernetes.audit.requestObject.rules.resources:"serviceaccounts/token" OR kubernetes.audit.requestObject.rules.resources:"nodes/proxy" OR kubernetes.audit.requestObject.rules.resources:"daemonsets")""") or
+    KQL("""(kubernetes.audit.requestObject.rules.verbs:"*" OR kubernetes.audit.requestObject.rules.verbs:"get" OR kubernetes.audit.requestObject.rules.verbs:"list") AND (kubernetes.audit.requestObject.rules.resources:"*" OR kubernetes.audit.requestObject.rules.resources:"secrets")""") or
 
     // using responseObject
-    KQL(""" kubernetes.audit.responseObject.rules.verbs:("*" or "escalate" or "bind" or "impersonate") """) or 
-    KQL(""" kubernetes.audit.responseObject.rules.verbs: ("*" or "create" or "patch" or "update") and kubernetes.audit.responseObject.rules.resources:("*" or "clusterroles" or "clusterrolebindings" or "roles" or "rolebindings" or "pods/exec" or "serviceaccounts/token" or "nodes/proxy" or "daemonsets") """) or 
-    KQL(""" kubernetes.audit.responseObject.rules.verbs: ("*" or "get" or "list") and kubernetes.audit.responseObject.rules.resources:("*" or "secrets") """)
+    KQL("""(kubernetes.audit.responseObject.rules.verbs:"*" OR kubernetes.audit.responseObject.rules.verbs:"escalate" OR kubernetes.audit.responseObject.rules.verbs:"bind" OR kubernetes.audit.responseObject.rules.verbs:"impersonate")""") or
+    KQL("""(kubernetes.audit.responseObject.rules.verbs:"*" OR kubernetes.audit.responseObject.rules.verbs:"create" OR kubernetes.audit.responseObject.rules.verbs:"patch" OR kubernetes.audit.responseObject.rules.verbs:"update") AND (kubernetes.audit.responseObject.rules.resources:"*" OR kubernetes.audit.responseObject.rules.resources:"clusterroles" OR kubernetes.audit.responseObject.rules.resources:"clusterrolebindings" OR kubernetes.audit.responseObject.rules.resources:"roles" OR kubernetes.audit.responseObject.rules.resources:"rolebindings" OR kubernetes.audit.responseObject.rules.resources:"pods/exec" OR kubernetes.audit.responseObject.rules.resources:"serviceaccounts/token" OR kubernetes.audit.responseObject.rules.resources:"nodes/proxy" OR kubernetes.audit.responseObject.rules.resources:"daemonsets")""") or
+    KQL("""(kubernetes.audit.responseObject.rules.verbs:"*" OR kubernetes.audit.responseObject.rules.verbs:"get" OR kubernetes.audit.responseObject.rules.verbs:"list") AND (kubernetes.audit.responseObject.rules.resources:"*" OR kubernetes.audit.responseObject.rules.resources:"secrets")""")
   )
 | keep user.name, user_agent.original, event.action, source.ip, kubernetes.audit.verb, kubernetes.audit.objectRef.resource, kubernetes.audit.objectRef.name, kubernetes.audit.requestURI, kubernetes.audit.user.username, kubernetes.audit.user.groups, `kubernetes.audit.annotations.authorization_k8s_io/decision`, event.original, orchestrator.cluster.name, _id, _version, _index, data_stream.namespace
 '''

@@ -2,7 +2,7 @@
 creation_date = "2026/09/28"
 integration = ["endpoint", "windows", "m365_defender", "sentinel_one_cloud_funnel", "crowdstrike"]
 maturity = "production"
-updated_date = "2026/10/05"
+updated_date = "2026/12/30"
 
 [rule]
 author = ["Elastic"]
@@ -108,7 +108,7 @@ query = '''
 from logs-endpoint.events.registry-*, logs-windows.sysmon_operational-*, winlogbeat-*,
   logs-windows.forwarded-*, logs-m365_defender.event-*, logs-sentinel_one_cloud_funnel.*,
   logs-crowdstrike.fdr* metadata _id, _version, _index
-| where KQL(""" host.os.type : "windows" AND event.category:"registry" AND event.type : ("creation" or "change") """)
+| where KQL(""" host.os.type : "windows" AND event.category:"registry" AND (event.type:"creation" OR event.type:"change") """)
   and registry.data.strings is not null
   and (
     to_lower(registry.path) like """hkey_users\\*\\software\\microsoft\\windows\\currentversion\\explorer\\typedpaths\\*"""

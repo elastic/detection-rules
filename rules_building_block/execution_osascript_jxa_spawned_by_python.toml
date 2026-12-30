@@ -2,7 +2,7 @@
 creation_date = "2026/12/07"
 integration = ["endpoint"]
 maturity = "production"
-updated_date = "2026/12/14"
+updated_date = "2026/12/30"
 
 [rule]
 author = ["Elastic"]
@@ -45,7 +45,7 @@ FROM logs-endpoint.events.process-*
     AND TO_LOWER(process.parent.name) LIKE "python*"
     AND host.id IS NOT NULL
     AND process.parent.executable IS NOT NULL
-    AND KQL("""event.category:process and event.type:start and event.action:exec and process.args:("-l" and ("JavaScript" or "javascript"))""")
+    AND KQL("""event.category:process and event.type:start and event.action:exec and process.args:"-l" AND (process.args:"JavaScript" OR process.args:"javascript")""")
 | STATS
     Esql.first_time_seen = MIN(@timestamp),
     Esql.event_count = COUNT(*),
