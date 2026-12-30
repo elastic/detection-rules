@@ -2,15 +2,15 @@
 creation_date = "2026/04/27"
 integration = ["kubernetes"]
 maturity = "production"
-updated_date = "2026/12/17"
+updated_date = "2026/12/30"
 
 [rule]
 author = ["Elastic"]
 description = """
 Flags an existing Role or ClusterRole being changed (patch or update) so the effective rules become cluster-admin-like:
-wildcard on every API resource and wildcard on every verb. That is usually a deliberate privilege expansion, not a typo.
-RequestResponse audit and the response body are required so the detection reads the merged role after apply; loopback
-source IPs are ignored.
+a single rule granting wildcard API groups, wildcard resources, and wildcard verbs. That is usually a deliberate privilege
+expansion, not a typo. RequestResponse audit and the response body are required so the detection reads the merged role
+after apply. Requests whose sole source IP is loopback are excluded.
 """
 false_positives = [
     """
@@ -77,8 +77,9 @@ from logs-kubernetes.audit_logs-* metadata _id, _index, _version
   kubernetes.audit.level == "RequestResponse" and
   kubernetes.audit.stage == "ResponseComplete" and
   kubernetes.audit.sourceIPs is not null and
-  not kubernetes.audit.sourceIPs in ("::1", "127.0.0.1") and
-  KQL(""" kubernetes.audit.responseObject.rules.verbs:"*" and kubernetes.audit.responseObject.rules.resources:"*" """)
+  // sourceIPs includes client-settable X-Forwarded-For entries; only exclude requests whose sole IP is loopback
+  not (MV_COUNT(kubernetes.audit.sourceIPs) == 1 and MV_FIRST(kubernetes.audit.sourceIPs) in ("::1", "127.0.0.1")) and
+  KQL(""" kubernetes.audit.responseObject.rules:{ verbs:"*" AND resources:"*" AND apiGroups:"*" } """)
 | keep user.name, user_agent.original, event.action, source.ip, kubernetes.audit.verb, kubernetes.audit.objectRef.resource, kubernetes.audit.objectRef.name, kubernetes.audit.requestURI, kubernetes.audit.user.username, kubernetes.audit.user.groups, `kubernetes.audit.annotations.authorization_k8s_io/decision`, event.original, orchestrator.cluster.name, _id, _version, _index, data_stream.namespace
 '''
 

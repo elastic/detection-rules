@@ -4,7 +4,7 @@ integration = ["aws"]
 maturity = "production"
 min_stack_comments = "The AWS integration adds the aws.eks_audit data stream in package 8.9.0, which requires Kibana 9.6.0 or later."
 min_stack_version = "9.6.0"
-updated_date = "2026/10/21"
+updated_date = "2026/12/30"
 
 [rule]
 author = ["Elastic"]
@@ -87,7 +87,8 @@ FROM logs-aws.eks_audit-* metadata _id, _index, _version
   aws.eks.audit.verb in ("create", "update", "patch") and
   `aws.eks.audit.annotations.authorization_k8s_io/decision` == "allow" and
   aws.eks.audit.level == "RequestResponse" and aws.eks.audit.stage == "ResponseComplete" and
-  not aws.eks.audit.sourceIPs in ("::1", "127.0.0.1") and
+  // sourceIPs includes client-settable X-Forwarded-For entries; only exclude requests whose sole IP is loopback
+  not (MV_COUNT(aws.eks.audit.sourceIPs) == 1 and MV_FIRST(aws.eks.audit.sourceIPs) in ("::1", "127.0.0.1")) and
   not user.name like "eks:*" and
   not (user.name == "system:serviceaccount:kube-system:clusterrole-aggregation-controller" and  aws.eks.audit.objectRef.name in ("admin", "edit") and event.action == "patch") and
   (

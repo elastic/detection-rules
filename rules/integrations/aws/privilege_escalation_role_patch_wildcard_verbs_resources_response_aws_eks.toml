@@ -4,13 +4,14 @@ integration = ["aws"]
 maturity = "production"
 min_stack_comments = "The AWS integration adds the aws.eks_audit data stream in package 8.9.0, which requires Kibana 9.6.0 or later."
 min_stack_version = "9.6.0"
-updated_date = "2026/10/20"
+updated_date = "2026/12/30"
 
 [rule]
 author = ["Elastic"]
 description = """
-Flags an existing Role or ClusterRole being changed (patch or update) to a wildcard on every API resource and verb. This
-may be indicative of a deliberate privilege expansion but may also be a nefarious attempt at privilege escalation.
+Flags an existing Role or ClusterRole being changed (patch or update) to a wildcard on every API group, resource and
+verb. This may be indicative of a deliberate privilege expansion but may also be a nefarious attempt at privilege
+escalation.
 """
 false_positives = [
     """
@@ -83,8 +84,9 @@ from logs-aws.eks_audit-* metadata _id, _index, _version
   aws.eks.audit.level == "RequestResponse" and
   aws.eks.audit.stage == "ResponseComplete" and
   aws.eks.audit.sourceIPs is not null and
-  not aws.eks.audit.sourceIPs in ("::1", "127.0.0.1") and
-  KQL(""" aws.eks.audit.responseObject.rules.verbs:"*" and aws.eks.audit.responseObject.rules.resources:"*" """)
+  // sourceIPs includes client-settable X-Forwarded-For entries; only exclude requests whose sole IP is loopback
+  not (MV_COUNT(aws.eks.audit.sourceIPs) == 1 and MV_FIRST(aws.eks.audit.sourceIPs) in ("::1", "127.0.0.1")) and
+  KQL(""" aws.eks.audit.responseObject.rules.verbs:"*" and aws.eks.audit.responseObject.rules.resources:"*" and aws.eks.audit.responseObject.rules.apiGroups:"*" """)
 | keep user.name, user_agent.original, event.action, source.ip, aws.eks.audit.verb, aws.eks.audit.objectRef.resource, aws.eks.audit.objectRef.name, aws.eks.audit.requestURI, aws.eks.audit.user.username, aws.eks.audit.user.groups, `aws.eks.audit.annotations.authorization_k8s_io/decision`, event.original, _id, _version, _index, data_stream.namespace
 '''
 
