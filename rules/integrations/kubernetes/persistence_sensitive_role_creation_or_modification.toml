@@ -2,7 +2,7 @@
 creation_date = "2026/02/04"
 integration = ["kubernetes"]
 maturity = "production"
-updated_date = "2026/12/17"
+updated_date = "2026/12/30"
 
 [rule]
 author = ["Elastic"]
@@ -75,7 +75,8 @@ FROM logs-kubernetes.audit_logs-* metadata _id, _index, _version
   kubernetes.audit.verb in ("create", "update", "patch") and
   `kubernetes.audit.annotations.authorization_k8s_io/decision` == "allow" and
   kubernetes.audit.level == "RequestResponse" and kubernetes.audit.stage == "ResponseComplete" and
-  not kubernetes.audit.sourceIPs in ("::1", "127.0.0.1") and 
+  // sourceIPs includes client-settable X-Forwarded-For entries; only exclude requests whose sole IP is loopback
+  not (MV_COUNT(kubernetes.audit.sourceIPs) == 1 and MV_FIRST(kubernetes.audit.sourceIPs) in ("::1", "127.0.0.1")) and
   not (user.name like "eks:*" and kubernetes.audit.objectRef.name like "eks:*") and 
   not (user.name == "aksService" and event.action == "create" and kubernetes.audit.objectRef.name like "aks:*") and 
   not (user.name == "system:serviceaccount:kube-system:clusterrole-aggregation-controller" and  kubernetes.audit.objectRef.name in ("admin", "edit") and event.action == "patch") and 
