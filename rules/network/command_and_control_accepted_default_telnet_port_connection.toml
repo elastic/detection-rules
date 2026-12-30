@@ -2,7 +2,7 @@
 creation_date = "2020/02/18"
 integration = ["network_traffic", "panw", "fortinet_fortigate", "pfsense", "sonicwall_firewall", "suricata"]
 maturity = "production"
-updated_date = "2026/10/19"
+updated_date = "2026/12/30"
 
 [rule]
 author = ["Elastic"]
@@ -113,6 +113,8 @@ query = '''
         data_stream.dataset:panw.panos and
         network.application:("incomplete" or "insufficient-data" or "not-applicable")
     )
+    and not (event.dataset:zeek.* and not event.dataset:zeek.connection)
+    and not event.dataset:aws.vpcflow
     and destination.port:23
     and (network.protocol:(telnet or not *) or data_stream.dataset:fortinet_fortigate.log)
 '''
@@ -167,4 +169,3 @@ missing_fields_strategy = "doNotSuppress"
 [rule.alert_suppression.duration]
 unit = "h"
 value = 24
-
