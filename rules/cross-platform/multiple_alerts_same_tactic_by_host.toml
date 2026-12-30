@@ -1,7 +1,7 @@
 [metadata]
 creation_date = "2026/01/12"
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/30"
 
 [rule]
 author = ["Elastic"]
@@ -41,12 +41,14 @@ from .alerts-security.*  metadata _id
         // excluding ML and Threat Match rules as they tend to be noisy
         not kibana.alert.rule.type in ("threat_match", "machine_learning") and
 
-        // excluding noisy tactics like Discovery, Persistence and Lateral Movement
-        kibana.alert.rule.threat.tactic.name in ("Credential Access", "Defense Evasion", "Execution", "Command and Control") and
-
         // excluding some noisy rules
         not kibana.alert.rule.name in ("Agent Spoofing - Mismatched Agent ID", "Process Termination followed by Deletion") and
         not KQL("""kibana.alert.rule.tags : "Rule Type: Higher-Order Rule" """)
+
+// Contribute each alert once to each eligible tactic.
+| eval kibana.alert.rule.threat.tactic.name = MV_DEDUPE(kibana.alert.rule.threat.tactic.name)
+| mv_expand kibana.alert.rule.threat.tactic.name
+| where kibana.alert.rule.threat.tactic.name in ("Credential Access", "Defense Evasion", "Execution", "Command and Control")
 
 // extract unique counts and values by host.id and tactic name
 | stats Esql.alerts_count = COUNT(*),
