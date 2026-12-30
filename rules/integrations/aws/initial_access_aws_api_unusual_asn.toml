@@ -41,6 +41,9 @@ It expects a **high count** of events whose GeoIP AS organization matches a shor
 
 - Compare `Esql.src_asn_values` to `Esql.user_agent_values` and map each `source.ip` (from raw CloudTrail) to expected
   admin paths, pipelines, or offices.
+- For `AssumedRole` and `FederatedUser` identities, review `Esql.related_users`, which holds the STS session names parsed
+  from `aws.cloudtrail.user_identity.arn` (for example an EC2 instance ID, an SSO email address, or a CI session name),
+  to identify which workload or person used the role.
 - Pivot on `user.name` and `aws.cloudtrail.user_identity.access_key_id` (from underlying events) for IAM, STS, S3, and
   Secrets Manager activity around `Esql.most_recent_low_asn_day`.
 - Confirm whether the identity is meant for automation only; if so, rare human ISP ASNs warrant higher scrutiny.
