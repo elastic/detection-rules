@@ -1,0 +1,204 @@
+[metadata]
+creation_date = "2026/12/30"
+integration = ["system", "windows"]
+maturity = "production"
+updated_date = "2026/12/30"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects a change to the Active Directory Federation Services (AD FS) configuration made by an account other than the AD
+FS service account, when the change is not covered by the dedicated AD FS configuration rules. AD FS writes audit event
+307 (the configuration was changed) with the account that made the change, but for several object types (application
+groups, OAuth server and native applications, clients registered with Add-AdfsClient, redirect URI changes) it writes no
+event 510 with the details. Those changes, object deletions and the relying party properties that the dedicated rules do
+not look at are reported here so that no change by an administrator, or by an attacker with administrative access, goes
+unseen.
+"""
+false_positives = [
+    """
+    Planned AD FS administration: onboarding or retiring applications, updating redirect URIs, client registrations and
+    relying party metadata. Changes are rare in most farms; correlate the account and time with a change request and add
+    exceptions for automation accounts that manage AD FS.
+    """,
+]
+from = "now-10m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "AD FS Configuration Changed by a User Account"
+note = """## Triage and analysis
+
+### Investigating AD FS Configuration Changed by a User Account
+
+Active Directory Federation Services (AD FS) writes an audit event `307` to the Security log when its configuration changes.
+The event identifies the account that made the change. The details of the change are in the audit events `510` with the same
+instance ID, which contain the operation (creation, modification or deletion), the object type and the property values.
+
+The rule reports every change by an account that is not the AD FS service account (`$` account) that the other rules of
+this family do not cover: changes recorded without details, deletions (`Deletion of a configuration object`) and relying
+party properties other than the access policy, claim rules and token protection settings. `Esql.change_details` is empty
+when AD FS did not record any details.
+
+### Possible investigation steps
+
+- Check `user.name` / `Esql.changed_by` and the host: is this account expected to administer AD FS, and was there a
+  change request? Review the logon session of the account on the AD FS server (event 4624).
+- When `Esql.change_details` is empty, reconstruct the change from the PowerShell script blocks (event 4104) and process
+  command lines (event 4688) on the AD FS server around `Esql.first_seen`, for example `Add-AdfsClient`,
+  `Add-AdfsServerApplication`, `Add-AdfsNativeClientApplication`, `Set-AdfsServerApplication -RedirectUri`,
+  `Set-AdfsClient` or `Remove-AdfsRelyingPartyTrust`, and compare the configuration with a known good backup.
+- Look for redirect URIs on hosts the organisation does not control, new confidential clients with secrets, and relying
+  parties or applications removed or replaced.
+- Check other alerts of the AD FS configuration rule family for the same account in the same period.
+
+### Response and remediation
+
+- If the change was not authorized, revert it, review the AD FS configuration against a known good backup and rotate the
+  credentials of the account that made the change.
+- Review the accounts with administrative access to AD FS and the AD FS configuration database, and restrict them.
+- If token-signing or encryption certificates may have been exposed, follow the Golden SAML remediation: roll the certificates twice
+  and reset the AD FS service account password.
+"""
+references = [
+    "https://learn.microsoft.com/en-us/windows-server/identity/ad-fs/troubleshooting/ad-fs-tshoot-logging",
+    "https://www.cisa.gov/news-events/cybersecurity-advisories/aa21-008a",
+    "https://attack.mitre.org/techniques/T1484/002/",
+]
+risk_score = 21
+rule_id = "7bb4cbf3-c739-4ae5-98e6-d33dd9d2a0be"
+setup = """## Setup
+
+This rule requires the AD FS Security audit events collected with the Elastic System integration (Security data stream,
+installed on the AD FS servers) or the Elastic Windows integration (Forwarded data stream). Event `307` (the configuration
+was changed) and the matching event `510` (the details of the change) are read directly from `winlog.event_data`.
+
+On every AD FS server:
+1. Enable AD FS Security auditing: `Set-AdfsProperties -AuditLevel Verbose` and add `SuccessAudits` and `FailureAudits` to
+   `LogLevel`.
+2. Enable the `Application Generated` audit subcategory (`auditpol /set /subcategory:"Application Generated"
+   /success:enable /failure:enable`) and grant the AD FS service account the `Generate security audits` right.
+3. Restart the AD FS service (`adfssrv`).
+
+Event `307` is also written every hour under the AD FS service account with no details (a heartbeat of the configuration
+database sync). It has no matching `510` with a configuration object, so the rule ignores it."""
+severity = "low"
+tags = [
+    "Domain: Identity",
+    "OS: Windows",
+    "Use Case: Threat Detection",
+    "Tactic: Persistence",
+    "Tactic: Defense Evasion",
+    "Data Source: Windows Security Event Logs",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+    "Platform: Windows",
+    "Noise: Low",
+    "Performance: Normal",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-system.security-*, logs-windows.forwarded-*
+| WHERE
+    winlog.provider_name == "AD FS Auditing"
+    AND winlog.channel == "Security"
+    // 307: the AD FS configuration was changed (param1 = instance ID, param3 = account that made the change)
+    // 510: details for the event entry with the same instance ID. Most 510 events are HTTP header dumps of sign-in
+    // requests, so only the ones that describe a configuration object are kept
+    AND (
+        event.code == "307"
+        OR (event.code == "510" AND winlog.event_data.param2 LIKE "*of a configuration object*")
+    )
+// classify every 510 on its own (a change can have several 510 events, and string functions return null on the
+// multi-valued result of an aggregation)
+| EVAL
+    Esql.f_details = CASE(event.code == "510", winlog.event_data.param2, NULL),
+    Esql.f_rp_created = CASE(event.code == "510" AND winlog.event_data.param2 LIKE "Creation of a configuration object*Type: IssuanceScope*", 1, 0),
+    Esql.f_grant_created = CASE(event.code == "510" AND winlog.event_data.param2 LIKE "Creation of a configuration object*Type: OAuthPermission*", 1, 0),
+    Esql.f_rp_security_modified = CASE(
+        event.code == "510"
+        AND winlog.event_data.param2 LIKE "Modify of a configuration object*Type: IssuanceScope*"
+        AND (
+            winlog.event_data.param2 LIKE "*Property Name  : PolicyTemplateName*"
+            OR winlog.event_data.param2 LIKE "*Property Name  : PolicyData*"
+            OR winlog.event_data.param2 LIKE "*Property Name  : DisableTokenEncryption*"
+            OR winlog.event_data.param2 LIKE "*Property Name  : SignedSamlRequestsRequired*"
+            OR winlog.event_data.param2 LIKE "*Property Name  : EncryptClaims*"
+            OR winlog.event_data.param2 LIKE "*Property Name  : SigningCertificateRevocationCheck*"
+            OR winlog.event_data.param2 LIKE "*Property Name  : AllowedClientTypes*"
+        ), 1, 0),
+    Esql.f_service_settings_modified = CASE(event.code == "510" AND winlog.event_data.param2 LIKE "Modify of a configuration object*Type: ServiceSettings*", 1, 0),
+    Esql.f_deleted = CASE(event.code == "510" AND winlog.event_data.param2 LIKE "Deletion of a configuration object*", 1, 0)
+// join the audits of one change on the instance ID
+| STATS
+    Esql.changed_by = MAX(CASE(event.code == "307", winlog.event_data.param3, NULL)),
+    Esql.changed_by_sid = MAX(CASE(event.code == "307", winlog.event_data.param2, NULL)),
+    Esql.change_audits = SUM(CASE(event.code == "307", 1, 0)),
+    Esql.change_details = VALUES(Esql.f_details),
+    Esql.rp_created = MAX(Esql.f_rp_created),
+    Esql.grant_created = MAX(Esql.f_grant_created),
+    Esql.rp_security_modified = MAX(Esql.f_rp_security_modified),
+    Esql.service_settings_modified = MAX(Esql.f_service_settings_modified),
+    Esql.object_deleted = MAX(Esql.f_deleted),
+    Esql.first_seen = MIN(@timestamp),
+    host.name = VALUES(host.name)
+  BY Esql.instance_id = winlog.event_data.param1
+| WHERE Esql.change_audits > 0
+| EVAL
+    user.name = CASE(Esql.changed_by LIKE "*\\\\*", MV_LAST(SPLIT(Esql.changed_by, "\\")), Esql.changed_by),
+    user.domain = CASE(Esql.changed_by LIKE "*\\\\*", MV_FIRST(SPLIT(Esql.changed_by, "\\")), NULL),
+    user.id = Esql.changed_by_sid,
+    Esql.changed_by_service_account = CASE(Esql.changed_by LIKE "*$", true, false)
+// every other change made by an account that is not the AD FS service account: changes that AD FS records without
+// details (application groups, OAuth clients, redirect URIs and other application settings), deletions and the
+// relying party properties not covered by the dedicated rules. The hourly configuration heartbeat of the service
+// account (307 without details) is excluded with the service account
+| WHERE
+    Esql.changed_by_service_account == false
+    AND Esql.rp_created == 0
+    AND Esql.grant_created == 0
+    AND Esql.rp_security_modified == 0
+    AND Esql.service_settings_modified == 0
+| KEEP host.name, user.name, user.domain, user.id, Esql.*
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1484"
+name = "Domain or Tenant Policy Modification"
+reference = "https://attack.mitre.org/techniques/T1484/"
+[[rule.threat.technique.subtechnique]]
+id = "T1484.002"
+name = "Trust Modification"
+reference = "https://attack.mitre.org/techniques/T1484/002/"
+
+
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
+
+[rule.alert_suppression]
+group_by = ["user.name", "host.name"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = [
+    "host.name",
+    "user.name",
+    "user.domain",
+    "Esql.changed_by",
+    "Esql.change_details",
+    "Esql.instance_id",
+    "Esql.first_seen",
+]
+
+[rule.alert_suppression.duration]
+unit = "m"
+value = 30
+
