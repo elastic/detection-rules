@@ -2,7 +2,7 @@
 creation_date = "2026/07/17"
 integration = ["gcp"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/30"
 
 [rule]
 author = ["Elastic"]
@@ -39,8 +39,8 @@ minutes:
    `serviceaccounts/token`)
 2. DaemonSet, Deployment, or CronJob create or patch after the sensitive RBAC change
 
-`Esql.rbac_to_workload_minutes` is the gap from the latest sensitive RBAC event to the earliest workload
-modification in the lookback window.
+`Esql.rbac_to_workload_minutes` is the shortest gap among matching event pairs. The timestamp fields
+summarize the matching RBAC changes and workload modifications.
 
 ### Possible investigation steps
 
@@ -139,29 +139,40 @@ from logs-gcp.audit-* metadata _id, _index, _version
         "io.k8s.batch.v1.cronjobs.patch"
       )
     )
-| eval Esql.is_sensitive_rbac = case(event.action like "io.k8s.authorization.rbac.*", 1, 0),
-    Esql.is_workload_modification = case(event.action like "io.k8s.apps.*" or event.action like "io.k8s.batch.*", 1, 0),
-    Esql.sensitive_rbac_timestamp = case(event.action like "io.k8s.authorization.rbac.*", @timestamp, null),
-    Esql.workload_modification_timestamp = case(event.action like "io.k8s.apps.*" or event.action like "io.k8s.batch.*", @timestamp, null)
+| eval Esql.is_sensitive_rbac = event.action like "io.k8s.authorization.rbac.*"
+| eval Esql.sensitive_rbac_timestamp = case(Esql.is_sensitive_rbac, @timestamp),
+    Esql.workload_modification_timestamp = case(not Esql.is_sensitive_rbac, @timestamp)
 | stats
-    Esql.sensitive_rbac_count = sum(Esql.is_sensitive_rbac),
-    Esql.workload_modification_count = sum(Esql.is_workload_modification),
-    Esql.latest_sensitive_rbac_timestamp = max(Esql.sensitive_rbac_timestamp),
+    Esql.sensitive_rbac_count = count(Esql.sensitive_rbac_timestamp),
+    Esql.workload_modification_count = count(Esql.workload_modification_timestamp),
+    Esql.sensitive_rbac_times = values(Esql.sensitive_rbac_timestamp),
+    Esql.workload_modification_times = values(Esql.workload_modification_timestamp),
     Esql.earliest_workload_modification_timestamp = min(Esql.workload_modification_timestamp),
+    Esql.latest_workload_modification_timestamp = max(Esql.workload_modification_timestamp),
     Esql.event_action_values = values(event.action),
     Esql.gcp_audit_resource_name_values = values(gcp.audit.resource_name),
     Esql.user_agent_original_values = values(user_agent.original),
     Esql.source_ip_values = values(source.ip)
   by client.user.email
-| where Esql.sensitive_rbac_count > 0
-    and Esql.workload_modification_count > 0
-    and Esql.latest_sensitive_rbac_timestamp <= Esql.earliest_workload_modification_timestamp
-| eval Esql.rbac_to_workload_minutes = date_diff(
-    "minute",
-    Esql.latest_sensitive_rbac_timestamp,
-    Esql.earliest_workload_modification_timestamp
-  )
-| where Esql.rbac_to_workload_minutes <= 5
+// Find matching pairs and collapse them back to one result per identity.
+| where Esql.sensitive_rbac_count > 0 and Esql.workload_modification_count > 0
+| mv_expand Esql.sensitive_rbac_times
+| where Esql.sensitive_rbac_times <= Esql.latest_workload_modification_timestamp
+    and Esql.sensitive_rbac_times + 5 minutes >= Esql.earliest_workload_modification_timestamp
+| mv_expand Esql.workload_modification_times
+| where Esql.workload_modification_times >= Esql.sensitive_rbac_times
+    and Esql.workload_modification_times <= Esql.sensitive_rbac_times + 5 minutes
+| stats
+    Esql.rbac_to_workload_minutes = min(date_diff("minute", Esql.sensitive_rbac_times, Esql.workload_modification_times)),
+    Esql.latest_sensitive_rbac_timestamp = max(Esql.sensitive_rbac_times),
+    Esql.earliest_workload_modification_timestamp = min(Esql.workload_modification_times),
+    Esql.sensitive_rbac_count = max(Esql.sensitive_rbac_count),
+    Esql.workload_modification_count = max(Esql.workload_modification_count),
+    Esql.event_action_values = values(Esql.event_action_values),
+    Esql.gcp_audit_resource_name_values = values(Esql.gcp_audit_resource_name_values),
+    Esql.user_agent_original_values = values(Esql.user_agent_original_values),
+    Esql.source_ip_values = values(Esql.source_ip_values)
+  by client.user.email
 | keep
     client.user.email,
     Esql.*
