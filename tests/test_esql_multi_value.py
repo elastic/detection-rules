@@ -66,8 +66,6 @@ _MV_PROTECT_FUNCS = frozenset({"mv_contains", "mv_intersects"})
 # Shrink as rules are fixed; do not grow without review. Paths relative to the repo root.
 KNOWN_UNPROTECTED: dict[str, frozenset[str]] = {
     "rules/linux/defense_evasion_base64_decoding_activity.toml": frozenset({"process.args"}),
-    "rules/network/initial_access_fortigate_admin_login_multi_srcip.toml": frozenset({"source.user.roles"}),
-    "rules/network/initial_access_newly_observed_fortigate_admin_logon.toml": frozenset({"source.user.roles"}),
     "rules/integrations/microsoft_exchange_online_message_trace/initial_access_azure_monitor_callback_phishing_email.toml": frozenset(
         {"email.from.address"}
     ),
