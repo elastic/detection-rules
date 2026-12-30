@@ -4,19 +4,20 @@ integration = ["lite_llm"]
 maturity = "production"
 min_stack_comments = "ES|QL SET unmapped_fields requires Elastic Stack 9.4.0 or later."
 min_stack_version = "9.4.0"
-updated_date = "2026/12/29"
+updated_date = "2026/12/30"
 
 [rule]
 author = ["Elastic"]
 description = """
 A stolen or shared LiteLLM virtual key can be used concurrently from distant networks. This rule compares the first
 successful request for a key with later successful requests in a 15-minute window. It flags a pair at least 500 km apart
-when the original clients resolve to different countries and autonomous systems.
+when the original clients resolve to different countries and autonomous systems and at least one of the two places is
+new for the key: one it did not use in the previous seven days.
 """
 false_positives = [
     "Approved multi-region workers, distributed gateways, or VPN egress that share the same virtual key.",
 ]
-from = "now-15m"
+from = "now-7d"
 interval = "5m"
 language = "esql"
 license = "Elastic License v2"
@@ -38,6 +39,8 @@ egress with the key owner's architecture and determine whether the same credenti
 
 ### False positive analysis
 
+- A key alerts only when it appears at a place it has not used in the previous seven days. The first week after the rule
+  is enabled, and any new CI runner, VPN exit or office, can therefore alert once.
 - Distributed applications can legitimately share a key across regions. Use the workload's approved egress and key
   inventory to confirm whether both locations are expected.
 - GeoIP can place an address at a carrier or relay location. Corroborate the observed source with load-balancer or
@@ -69,6 +72,11 @@ The rule schedule selects events by `event.ingested`, so events that arrive late
 that arrive in one batch are evaluated together, so a long polling interval or a delayed export can group activity
 that happened more than 15 minutes apart. For API inputs, set the polling interval to one minute as a starting
 point. The default is 24 hours.
+
+The rule reads seven days of spend records on every run, to learn which places (country and autonomous system) each key
+already uses. A place that the key used earlier is not new for it, so VPN exit points, CI runners and the travel a key
+has made before do not alert. A key's first seven days after the rule is enabled are a learning period, during which
+every place the key uses is new. On large gateways, consider a longer interval or one rule per gateway namespace.
 """
 severity = "medium"
 tags = [
@@ -99,15 +107,22 @@ from logs-lite_llm.spend_tracking-*
         "2001:db8::/32", "3fff::/20")
 | EVAL Esql.key_hash = CASE(lite_llm.spend_tracking.user_api_key_hash RLIKE "[0-9a-f]{64}",
          lite_llm.spend_tracking.user_api_key_hash, lite_llm.spend_tracking.api_key),
-       observation = CONCAT(TO_STRING(TO_LONG(@timestamp)), "|", TO_STRING(client.ip), "|",
-         client.geo.country_iso_code, "|", TO_STRING(client.as.number), "|",
-         TO_STRING(ST_X(client.geo.location)), "|", TO_STRING(ST_Y(client.geo.location)), "|", event.id)
+       current = event.ingested >= NOW() - 15 minutes,
+       place = CONCAT(client.geo.country_iso_code, "|", TO_STRING(client.as.number))
 // The master key is logged as the literal "litellm_proxy_master_key" instead of a fingerprint.
 | WHERE (Esql.key_hash RLIKE "[0-9a-f]{64}" OR Esql.key_hash == "litellm_proxy_master_key")
+// A place (country and network) that the key used before the current 15 minutes is not new for it: VPN exits, CI runners
+// and travel the key has made before do not alert.
+| INLINE STATS earlier_requests = COUNT(*) WHERE NOT current BY data_stream.namespace, Esql.key_hash, place
+| WHERE current
+| EVAL place_is_new = earlier_requests == 0,
+       observation = CONCAT(TO_STRING(TO_LONG(@timestamp)), "|", TO_STRING(client.ip), "|",
+         client.geo.country_iso_code, "|", TO_STRING(client.as.number), "|",
+         TO_STRING(ST_X(client.geo.location)), "|", TO_STRING(ST_Y(client.geo.location)), "|", event.id, "|", TO_STRING(place_is_new))
 // Preserve the fields from the same request when events share a timestamp.
 | INLINE STATS anchor = MIN(observation) BY data_stream.namespace, Esql.key_hash
-| DISSECT anchor "%{}|%{first_ip}|%{first_country}|%{first_asn}|%{first_longitude}|%{first_latitude}|%{first_request}"
-| WHERE event.id != first_request AND client.ip != TO_IP(first_ip)
+| DISSECT anchor "%{}|%{first_ip}|%{first_country}|%{first_asn}|%{first_longitude}|%{first_latitude}|%{first_request}|%{first_is_new}"
+| WHERE event.id != first_request AND client.ip != TO_IP(first_ip) AND (place_is_new OR first_is_new == "true")
     AND client.geo.country_iso_code != first_country AND client.as.number != TO_LONG(first_asn)
 | EVAL first_point = TO_GEOPOINT(CONCAT("POINT(", first_longitude, " ", first_latitude, ")"))
 | EVAL distance_km = ST_DISTANCE(first_point, client.geo.location) / 1000.0
@@ -116,8 +131,8 @@ from logs-lite_llm.spend_tracking-*
 | WHERE distance_km == furthest_distance
 | STATS first_observation = MIN(anchor), distant_observation = MIN(observation), Esql.distance_km = MAX(distance_km)
   BY data_stream.namespace, Esql.key_hash
-| DISSECT first_observation "%{first_time}|%{first_ip}|%{Esql.first_country}|%{first_asn}|%{}|%{}|%{Esql.first_request_id}"
-| DISSECT distant_observation "%{distant_time}|%{distant_ip}|%{Esql.distant_country}|%{distant_asn}|%{}|%{}|%{Esql.distant_request_id}"
+| DISSECT first_observation "%{first_time}|%{first_ip}|%{Esql.first_country}|%{first_asn}|%{}|%{}|%{Esql.first_request_id}|%{}"
+| DISSECT distant_observation "%{distant_time}|%{distant_ip}|%{Esql.distant_country}|%{distant_asn}|%{}|%{}|%{Esql.distant_request_id}|%{}"
 | EVAL Esql.first_seen = TO_DATETIME(TO_LONG(first_time)), Esql.distant_seen = TO_DATETIME(TO_LONG(distant_time)),
        Esql.first_client_ip = TO_IP(first_ip), Esql.distant_client_ip = TO_IP(distant_ip),
        Esql.first_asn = TO_LONG(first_asn), Esql.distant_asn = TO_LONG(distant_asn)
