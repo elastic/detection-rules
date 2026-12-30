@@ -2,7 +2,7 @@
 creation_date = "2026/04/21"
 integration = ["aws"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/30"
 
 [rule]
 author = ["Elastic"]
@@ -41,6 +41,9 @@ It expects a **high count** of events whose GeoIP AS organization matches a shor
 
 - Compare `Esql.src_asn_values` to `Esql.user_agent_values` and map each `source.ip` (from raw CloudTrail) to expected
   admin paths, pipelines, or offices.
+- Review `Esql.user_identity_arn_values` to identify the AWS account and, for `AssumedRole` and `FederatedUser`
+  identities, the STS session name (the last ARN segment, for example an EC2 instance ID, an SSO email address, or a CI
+  session name) behind the activity. The same role name can exist in several accounts.
 - Pivot on `user.name` and `aws.cloudtrail.user_identity.access_key_id` (from underlying events) for IAM, STS, S3, and
   Secrets Manager activity around `Esql.most_recent_low_asn_day`.
 - Confirm whether the identity is meant for automation only; if so, rare human ISP ASNs warrant higher scrutiny.
@@ -122,7 +125,7 @@ FROM logs-aws.cloudtrail-*
     Esql.count_distinct_asns = COUNT_DISTINCT(source.as.organization.name),
     Esql.src_asn_values = VALUES(source.as.organization.name),
 	Esql.user_agent_values = VALUES(user_agent.original),
-	Esql.related_users = VALUES(user.changes.name),
+    Esql.user_identity_arn_values = VALUES(aws.cloudtrail.user_identity.arn),
 	Esql.source_ip_values = VALUES(source.address),
     Esql.has_trusted_cloud_asn = MAX(is_trusted_cloud),
     Esql.trusted_cloud_event_count = SUM(CASE(is_trusted_cloud == true, 1, 0)),
