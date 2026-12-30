@@ -48,6 +48,8 @@ from .alerts-security.*  metadata _id
 // Contribute each alert once to each eligible tactic.
 | eval kibana.alert.rule.threat.tactic.name = MV_DEDUPE(kibana.alert.rule.threat.tactic.name)
 | mv_expand kibana.alert.rule.threat.tactic.name
+
+// excluding noisy tactics like Discovery, Persistence and Lateral Movement
 | where kibana.alert.rule.threat.tactic.name in ("Credential Access", "Defense Evasion", "Execution", "Command and Control")
 
 // extract unique counts and values by host.id and tactic name
