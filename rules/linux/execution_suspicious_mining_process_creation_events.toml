@@ -2,7 +2,7 @@
 creation_date = "2023/02/08"
 integration = ["endpoint", "crowdstrike", "sentinel_one_cloud_funnel"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/30"
 
 [rule]
 author = ["Elastic"]
@@ -95,7 +95,8 @@ tags = [
 timestamp_override = "event.ingested"
 type = "eql"
 query = '''
-file where host.os.type == "linux" and event.type == "creation" and event.action in ("creation", "file_create_event") and (
+file where host.os.type == "linux" and event.type == "creation" and
+  (event.action in ("creation", "file_create_event") or ?data_stream.dataset == "crowdstrike.fdr") and (
   (
     file.name like~ (
       "moneroocean_miner.service", "c3pool_miner.service", "pnsd.service", "apache4.service", "pastebin.service", "xvf.service"
