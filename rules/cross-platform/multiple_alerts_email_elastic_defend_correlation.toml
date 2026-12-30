@@ -39,14 +39,13 @@ query = '''
 from logs-endpoint.alerts-*, logs-checkpoint_email.event-* metadata _id
 // Email or Elastic Defend alerts where user name is populated
 | where
-  (data_stream.dataset == "checkpoint_email.event" and
-    KQL("""event.category:"email" """) and event.kind == "alert" and destination.user.name is not null) or
+  (data_stream.dataset == "checkpoint_email.event" and event.kind == "alert" and destination.user.name is not null) or
   (event.module == "endpoint" and data_stream.dataset == "endpoint.alerts" and user.name is not null)
 
 // extract target user name from email and endpoint alerts
 | eval email_alert_target_user_name = CASE(data_stream.dataset == "checkpoint_email.event", destination.user.name, null),
        elastic_defend_alert_user_name = CASE(event.module == "endpoint" and data_stream.dataset == "endpoint.alerts", user.name, null)
-| eval Esql.target_user_name = COALESCE(email_alert_target_user_name, elastic_defend_alert_user_name)
+| eval Esql.target_user_name = TO_LOWER(COALESCE(email_alert_target_user_name, elastic_defend_alert_user_name))
 | where Esql.target_user_name is not null
 
 // group by Esql.target_user_name
