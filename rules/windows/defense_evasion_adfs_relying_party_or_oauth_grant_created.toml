@@ -64,16 +64,22 @@ risk_score = 47
 rule_id = "96574f83-f751-4931-98f4-6b55bc30a067"
 setup = """## Setup
 
-This rule requires the AD FS Security audit events collected with the Elastic System integration (Security data stream,
+This rule requires AD FS Security audit events collected with the Elastic System integration (Security data stream,
 installed on the AD FS servers) or the Elastic Windows integration (Forwarded data stream). Event `307` (the configuration
-was changed) and the matching event `510` (the details of the change) are read directly from `winlog.event_data`.
+was changed) and the matching event `510` (the details of the change) are read from `winlog.event_data`.
+
+**Not enabled by default.** With the default Windows audit policy the `Application Generated` audit subcategory is not
+enabled, and AD FS then writes no Security audits at all. This rule also needs the **`Verbose` AD FS audit level**: at
+the default level (`Basic`) AD FS writes only the sign-in audits 1200-1210 and no event 307 or 510, so the rule never
+matches.
 
 On every AD FS server:
-1. Enable AD FS Security auditing: `Set-AdfsProperties -AuditLevel Verbose` and add `SuccessAudits` and `FailureAudits` to
-   `LogLevel`.
-2. Enable the `Application Generated` audit subcategory (`auditpol /set /subcategory:"Application Generated"
-   /success:enable /failure:enable`) and grant the AD FS service account the `Generate security audits` right.
-3. Restart the AD FS service (`adfssrv`).
+1. Enable the `Application Generated` audit subcategory
+   (`auditpol /set /subcategory:"Application Generated" /success:enable /failure:enable`) and grant the AD FS service
+   account the `Generate security audits` user right (`SeAuditPrivilege`).
+2. Make sure the AD FS `LogLevel` includes `SuccessAudits` and `FailureAudits` (`Get-AdfsProperties | Select LogLevel`).
+3. Set the AD FS audit level to Verbose: `Set-AdfsProperties -AuditLevel Verbose`.
+4. Restart the AD FS service (`adfssrv`).
 
 Event `307` is also written every hour under the AD FS service account with no details (a heartbeat of the configuration
 database sync). It has no matching `510` with a configuration object, so the rule ignores it."""
