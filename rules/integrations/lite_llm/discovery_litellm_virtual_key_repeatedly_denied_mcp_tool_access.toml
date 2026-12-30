@@ -2,17 +2,18 @@
 creation_date = "2026/12/18"
 integration = ["lite_llm"]
 maturity = "production"
-updated_date = "2026/12/29"
+updated_date = "2026/12/30"
 
 [rule]
 author = ["Elastic"]
 description = """
 Repeated LiteLLM authorization failures can indicate that a caller is testing the scope of a virtual key’s access to MCP
 tools. This rule detects at least five failed MCP tool calls from one key in 20 minutes with both HTTP 403 and a LiteLLM
-key permission reason, at either the server or the tool level.
+key permission reason, at either the server or the tool level, for a key that had fewer than five such denials in the
+previous seven days.
 """
 false_positives = ["An MCP client retrying after a planned change to its gateway key permissions."]
-from = "now-20m"
+from = "now-7d"
 interval = "5m"
 language = "esql"
 license = "Elastic License v2"
@@ -37,6 +38,8 @@ access (`The key is not allowed to access server ...`) or a tool outside the key
 
 ### False positive analysis
 
+- Agents that try every registered server each day alert only until they have five earlier denials. Grant the servers
+  they need or stop them from probing, so that the alert does not return after a quiet week.
 - Entitlement changes, client retries, and approved permission checks can produce this signal. Confirm the expected
   access and the retry pattern with the application owner.
 
@@ -61,6 +64,10 @@ Use a separate Elastic namespace per gateway to keep identities and activity fro
 
 Verify that failed MCP calls retain the LiteLLM reason in
 `lite_llm.spend_tracking.metadata.error_information.error_message`.
+
+The rule reads seven days of spend records on every run. A key that already had five or more MCP denials in the previous
+seven days is not reported, because agents that try every registered server each day are misconfigured rather than
+probing. During the first seven days after the rule is enabled, every key counts as having no earlier denials.
 """
 severity = "medium"
 tags = [
@@ -86,12 +93,15 @@ from logs-lite_llm.spend_tracking-*
     AND (lite_llm.spend_tracking.metadata.error_information.error_message LIKE "*key is not allowed to access*"
       OR lite_llm.spend_tracking.metadata.error_information.error_message LIKE "*is not allowed for your key/team*")
     AND lite_llm.spend_tracking.api_key RLIKE "[0-9a-f]{64}"
-| STATS Esql.denied_calls = COUNT_DISTINCT(event.id),
+| EVAL current = event.ingested >= NOW() - 20 minutes
+// Agents that probe every server they are not granted do so every day; only keys without earlier denials alert.
+| STATS Esql.denied_calls = COUNT_DISTINCT(event.id) WHERE current,
+        Esql.earlier_denials = COUNT(*) WHERE NOT current,
         Esql.key_alias = VALUES(lite_llm.spend_tracking.metadata.user_api_key_alias),
-        Esql.first_denial = MIN(@timestamp),
-        Esql.last_denial = MAX(@timestamp)
+        Esql.first_denial = MIN(@timestamp) WHERE current,
+        Esql.last_denial = MAX(@timestamp) WHERE current
   BY data_stream.namespace, Esql.key_id = lite_llm.spend_tracking.api_key
-| WHERE Esql.denied_calls >= 5
+| WHERE Esql.denied_calls >= 5 AND Esql.earlier_denials < 5
 | KEEP data_stream.namespace, Esql.key_id, Esql.key_alias, Esql.denied_calls, Esql.first_denial, Esql.last_denial
 '''
 
