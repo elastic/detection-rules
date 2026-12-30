@@ -2,7 +2,7 @@
 creation_date = "2026/07/17"
 integration = ["gcp"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/30"
 
 [rule]
 author = ["Elastic"]
@@ -125,9 +125,9 @@ from logs-gcp.audit-* metadata _id, _index, _version
           and event.action == "io.k8s.authorization.rbac.v1.clusterroles.patch"
         )
         and (
-          KQL("""gcp.audit.request.rules.verbs:("*" or "escalate" or "bind" or "impersonate")""")
-          or KQL("""gcp.audit.request.rules.verbs:("*" or "create" or "patch" or "update") and gcp.audit.request.rules.resources:("*" or "clusterroles" or "clusterrolebindings" or "roles" or "rolebindings" or "pods/exec" or "serviceaccounts/token" or "nodes/proxy" or "daemonsets")""")
-          or KQL("""gcp.audit.request.rules.verbs:("*" or "get" or "list") and gcp.audit.request.rules.resources:("*" or "secrets")""")
+          KQL("""(gcp.audit.request.rules.verbs:"*" OR gcp.audit.request.rules.verbs:"escalate" OR gcp.audit.request.rules.verbs:"bind" OR gcp.audit.request.rules.verbs:"impersonate")""")
+          or KQL("""(gcp.audit.request.rules.verbs:"*" OR gcp.audit.request.rules.verbs:"create" OR gcp.audit.request.rules.verbs:"patch" OR gcp.audit.request.rules.verbs:"update") AND (gcp.audit.request.rules.resources:"*" OR gcp.audit.request.rules.resources:"clusterroles" OR gcp.audit.request.rules.resources:"clusterrolebindings" OR gcp.audit.request.rules.resources:"roles" OR gcp.audit.request.rules.resources:"rolebindings" OR gcp.audit.request.rules.resources:"pods/exec" OR gcp.audit.request.rules.resources:"serviceaccounts/token" OR gcp.audit.request.rules.resources:"nodes/proxy" OR gcp.audit.request.rules.resources:"daemonsets")""")
+          or KQL("""(gcp.audit.request.rules.verbs:"*" OR gcp.audit.request.rules.verbs:"get" OR gcp.audit.request.rules.verbs:"list") AND (gcp.audit.request.rules.resources:"*" OR gcp.audit.request.rules.resources:"secrets")""")
         )
       )
       or event.action in (
