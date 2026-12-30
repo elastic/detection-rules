@@ -1,0 +1,209 @@
+[metadata]
+creation_date = "2026/12/30"
+integration = ["system", "windows"]
+maturity = "production"
+updated_date = "2026/12/30"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects a change to the access control policy, claim issuance rules or token encryption and signing settings of an
+existing AD FS relying party (audit event 307 joined with the matching event 510). Attackers weaken these settings to
+bypass multi-factor authentication or to issue privileged claims, for example a role claim, for any user.
+"""
+false_positives = [
+    """
+    Planned administration of relying parties, such as access policy updates during an MFA rollout or claim rule updates
+    for a new application version. Correlate with a change request.
+    """,
+    "    Tooling that re-applies the relying party configuration on every deployment.\n    ",
+]
+from = "now-10m"
+interval = "5m"
+language = "esql"
+license = "Elastic License v2"
+name = "AD FS Relying Party Access Policy, Claim Rules or Token Settings Modified"
+note = """## Triage and analysis
+
+### Investigating AD FS Relying Party Access Policy, Claim Rules or Token Settings Modified
+
+Active Directory Federation Services (AD FS) writes an audit event `307` to the Security log when its configuration changes.
+The event identifies the account that made the change. The details of the change are in the audit events `510` with the same
+instance ID, which contain the operation (creation, modification or deletion), the object type and the property values.
+
+The rule alerts on `Modify of a configuration object` for an `IssuanceScope` when the modified properties include
+`PolicyTemplateName` (access control policy), `PolicyData` (claim issuance rules), `DisableTokenEncryption`,
+`EncryptClaims`, `SignedSamlRequestsRequired`, `SigningCertificateRevocationCheck` or `AllowedClientTypes`.
+
+### Possible investigation steps
+
+- Check `user.name` / `Esql.changed_by` and the host, and whether the change was planned.
+- Read `Esql.change_details` and compare the new values with the previous configuration (`Get-AdfsRelyingPartyTrust`, the configuration backup).
+  Look for the policy `Permit everyone`, new `issue` statements for role or group claims, and token encryption switched off.
+- Check whether the relying party that was changed is a privileged or federated cloud service (for example Microsoft 365).
+- Look for sign-ins to that relying party after the change, especially from new sources, and check the other changes of the same account.
+
+### Response and remediation
+
+- If the change was not authorized, revert it, review the AD FS configuration against a known good backup and rotate the
+  credentials of the account that made the change.
+- Review the accounts with administrative access to AD FS and the AD FS configuration database, and restrict them.
+- If token-signing or encryption certificates may have been exposed, follow the Golden SAML remediation: roll the certificates twice
+  and reset the AD FS service account password.
+"""
+references = [
+    "https://www.sygnia.co/threat-reports-and-advisories/golden-saml-attack/",
+    "https://www.cisa.gov/news-events/cybersecurity-advisories/aa21-008a",
+    "https://www.microsoft.com/en-us/security/blog/2020/12/28/using-microsoft-365-defender-to-coordinate-protection-against-solorigate/",
+    "https://learn.microsoft.com/en-us/windows-server/identity/ad-fs/troubleshooting/ad-fs-tshoot-logging",
+]
+risk_score = 47
+rule_id = "8ead50f3-a074-427d-80ef-5a5f4ce10996"
+setup = """## Setup
+
+This rule requires AD FS Security audit events collected with the Elastic System integration (Security data stream,
+installed on the AD FS servers) or the Elastic Windows integration (Forwarded data stream). Event `307` (the configuration
+was changed) and the matching event `510` (the details of the change) are read from `winlog.event_data`.
+
+**Not enabled by default.** With the default Windows audit policy the `Application Generated` audit subcategory is not
+enabled, and AD FS then writes no Security audits at all. This rule also needs the **`Verbose` AD FS audit level**: at
+the default level (`Basic`) AD FS writes only the sign-in audits 1200-1210 and no event 307 or 510, so the rule never
+matches.
+
+On every AD FS server:
+1. Enable the `Application Generated` audit subcategory
+   (`auditpol /set /subcategory:"Application Generated" /success:enable /failure:enable`) and grant the AD FS service
+   account the `Generate security audits` user right (`SeAuditPrivilege`).
+2. Make sure the AD FS `LogLevel` includes `SuccessAudits` and `FailureAudits` (`Get-AdfsProperties | Select LogLevel`).
+3. Set the AD FS audit level to Verbose: `Set-AdfsProperties -AuditLevel Verbose`.
+4. Restart the AD FS service (`adfssrv`).
+
+Event `307` is also written every hour under the AD FS service account with no details (a heartbeat of the configuration
+database sync). It has no matching `510` with a configuration object, so the rule ignores it."""
+severity = "medium"
+tags = [
+    "Domain: Identity",
+    "OS: Windows",
+    "Platform: Windows",
+    "Use Case: Threat Detection",
+    "Tactic: Defense Evasion",
+    "Tactic: Privilege Escalation",
+    "Data Source: Windows Security Event Logs",
+    "Resources: Investigation Guide",
+    "Rule Type: ES|QL",
+]
+timestamp_override = "event.ingested"
+type = "esql"
+
+query = '''
+FROM logs-system.security-*, logs-windows.forwarded-*
+| WHERE
+    winlog.provider_name == "AD FS Auditing"
+    AND winlog.channel == "Security"
+    // 307: the AD FS configuration was changed (param1 = instance ID, param3 = account that made the change)
+    // 510: details for the event entry with the same instance ID. Most 510 events are HTTP header dumps of sign-in
+    // requests, so only the ones that describe a configuration object are kept
+    AND (
+        event.code == "307"
+        OR (event.code == "510" AND winlog.event_data.param2 LIKE "*of a configuration object*")
+    )
+// classify every 510 on its own (a change can have several 510 events, and string functions return null on the
+// multi-valued result of an aggregation)
+| EVAL
+    Esql.f_details = CASE(event.code == "510", winlog.event_data.param2, NULL),
+    Esql.f_rp_created = CASE(event.code == "510" AND winlog.event_data.param2 LIKE "Creation of a configuration object*Type: IssuanceScope*", 1, 0),
+    Esql.f_grant_created = CASE(event.code == "510" AND winlog.event_data.param2 LIKE "Creation of a configuration object*Type: OAuthPermission*", 1, 0),
+    Esql.f_rp_security_modified = CASE(
+        event.code == "510"
+        AND winlog.event_data.param2 LIKE "Modify of a configuration object*Type: IssuanceScope*"
+        AND (
+            winlog.event_data.param2 LIKE "*Property Name  : PolicyTemplateName*"
+            OR winlog.event_data.param2 LIKE "*Property Name  : PolicyData*"
+            OR winlog.event_data.param2 LIKE "*Property Name  : DisableTokenEncryption*"
+            OR winlog.event_data.param2 LIKE "*Property Name  : SignedSamlRequestsRequired*"
+            OR winlog.event_data.param2 LIKE "*Property Name  : EncryptClaims*"
+            OR winlog.event_data.param2 LIKE "*Property Name  : SigningCertificateRevocationCheck*"
+            OR winlog.event_data.param2 LIKE "*Property Name  : AllowedClientTypes*"
+        ), 1, 0),
+    Esql.f_service_settings_modified = CASE(event.code == "510" AND winlog.event_data.param2 LIKE "Modify of a configuration object*Type: ServiceSettings*", 1, 0),
+    Esql.f_deleted = CASE(event.code == "510" AND winlog.event_data.param2 LIKE "Deletion of a configuration object*", 1, 0)
+// join the audits of one change on the instance ID
+| STATS
+    Esql.changed_by = MAX(CASE(event.code == "307", winlog.event_data.param3, NULL)),
+    Esql.changed_by_sid = MAX(CASE(event.code == "307", winlog.event_data.param2, NULL)),
+    Esql.change_audits = SUM(CASE(event.code == "307", 1, 0)),
+    Esql.change_details = VALUES(Esql.f_details),
+    Esql.rp_created = MAX(Esql.f_rp_created),
+    Esql.grant_created = MAX(Esql.f_grant_created),
+    Esql.rp_security_modified = MAX(Esql.f_rp_security_modified),
+    Esql.service_settings_modified = MAX(Esql.f_service_settings_modified),
+    Esql.object_deleted = MAX(Esql.f_deleted),
+    Esql.first_seen = MIN(@timestamp),
+    host.name = VALUES(host.name)
+  BY Esql.instance_id = winlog.event_data.param1
+| WHERE Esql.change_audits > 0
+| EVAL
+    user.name = CASE(Esql.changed_by LIKE "*\\\\*", MV_LAST(SPLIT(Esql.changed_by, "\\")), Esql.changed_by),
+    user.domain = CASE(Esql.changed_by LIKE "*\\\\*", MV_FIRST(SPLIT(Esql.changed_by, "\\")), NULL),
+    user.id = Esql.changed_by_sid,
+    Esql.changed_by_service_account = CASE(Esql.changed_by LIKE "*$", true, false)
+// access control policy, claim rules or token protection settings of an existing relying party were changed
+| WHERE Esql.rp_security_modified == 1
+| KEEP host.name, user.name, user.domain, user.id, Esql.*
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1484"
+name = "Domain or Tenant Policy Modification"
+reference = "https://attack.mitre.org/techniques/T1484/"
+[[rule.threat.technique.subtechnique]]
+id = "T1484.002"
+name = "Trust Modification"
+reference = "https://attack.mitre.org/techniques/T1484/002/"
+
+
+
+[rule.threat.tactic]
+id = "TA0005"
+name = "Defense Evasion"
+reference = "https://attack.mitre.org/tactics/TA0005/"
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1484"
+name = "Domain or Tenant Policy Modification"
+reference = "https://attack.mitre.org/techniques/T1484/"
+[[rule.threat.technique.subtechnique]]
+id = "T1484.002"
+name = "Trust Modification"
+reference = "https://attack.mitre.org/techniques/T1484/002/"
+
+
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
+
+[rule.alert_suppression]
+group_by = ["Esql.instance_id"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = [
+    "host.name",
+    "user.name",
+    "user.domain",
+    "Esql.changed_by",
+    "Esql.change_details",
+    "Esql.instance_id",
+    "Esql.first_seen",
+]
+
+[rule.alert_suppression.duration]
+unit = "m"
+value = 15
+

@@ -1,0 +1,169 @@
+[metadata]
+creation_date = "2026/12/30"
+integration = ["endpoint", "windows"]
+maturity = "production"
+updated_date = "2026/12/30"
+
+[rule]
+author = ["Elastic"]
+description = """
+Detects a DLL, executable or resource file written to the AD FS installation folder, a change to the AD FS service
+configuration file, or a file written to an AD FS assembly folder in the .NET global assembly cache, by a process other
+than Windows servicing. NOBELIUM backdoored AD FS servers this way with FoggyWeb and MagicWeb, which leave no AD FS
+configuration-change audit.
+"""
+false_positives = [
+    """
+    AD FS installation, upgrades and cumulative updates write these files through Windows servicing (TrustedInstaller,
+    TiWorker, poqexec); those processes are excluded. Manual edits of `Microsoft.IdentityServer.Servicehost.exe.config`
+    by administrators (for example to enable tracing or proxy settings) and third-party AD FS authentication adapters or
+    attribute stores installed into the GAC also match: verify the file and its signer.
+    """,
+]
+from = "now-9m"
+index = ["logs-endpoint.events.file-*", "logs-windows.sysmon_operational-*", "winlogbeat-*"]
+language = "eql"
+license = "Elastic License v2"
+name = "AD FS Service Binary or Configuration Tampering"
+note = """## Triage and analysis
+
+### Investigating AD FS Service Binary or Configuration Tampering
+
+The AD FS service (`Microsoft.IdentityServer.ServiceHost.exe`) loads its code from `C:\\Windows\\ADFS` and from the
+.NET global assembly cache, and reads `Microsoft.IdentityServer.Servicehost.exe.config` at start. Writing to these
+locations is a way to run code inside the AD FS service, with access to the token-signing keys and to every sign-in, and
+it does not show up in AD FS audits. Changes take effect at the next service start.
+
+### Possible investigation steps
+
+- Identify the process and user that wrote the file (`process.executable`, `user.name`) and how that process was started.
+- Check the file (`file.path`, `file.hash.sha256` when available): is it signed by Microsoft, does it exist in the
+  same version on other farm members, and does its name match a known AD FS file? `version.dll` in
+  `C:\\Windows\\ADFS` and unknown `.pri` files there are FoggyWeb indicators.
+- For a configuration file change, compare it with another farm member: look for a changed `PublicKeyToken`, new
+  `<dependentAssembly>` / `codeBase` redirection, or new assemblies (the MagicWeb technique).
+- Look for a restart of the AD FS service (AD FS Admin event 100) after the change and for library loads of the new
+  file by `Microsoft.IdentityServer.ServiceHost.exe` (Sysmon event 7, Elastic Defend library events).
+- Review recent logons to the server and other alerts of the AD FS rule family (DKM key
+  read, configuration changes).
+
+### Response and remediation
+
+- Isolate the server, remove the file and restore the original configuration from a known good farm member.
+- Treat the token-signing and token-decryption certificates as compromised: roll them twice, reset the AD FS service
+  account password and review relying parties and federated domains.
+"""
+references = [
+    "https://www.microsoft.com/en-us/security/blog/2021/09/27/foggyweb-targeted-nobelium-malware-leads-to-persistent-backdoor/",
+    "https://www.microsoft.com/en-us/security/blog/2022/08/24/magicweb-nobeliums-post-compromise-trick-to-authenticate-as-anyone/",
+    "https://www.hunters.security/en/blog/adfs-threat-hunting",
+]
+risk_score = 73
+rule_id = "06fd6495-7ef8-4fb9-94c9-4a36eb4fa83b"
+setup = """## Setup
+
+This rule uses file events from Elastic Defend, or Sysmon file creation events (event ID 11) collected with the Elastic
+Windows integration.
+
+The default sysmon-modular configuration (Balanced profile, `sysmonconfig.xml`) logs file creation under `C:\\Windows\\`,
+which covers every location this rule watches, so it works without changes. With other configurations, include the AD FS
+locations, for example (the SwiftOnSecurity configuration logs only the `.dll` files):
+
+```xml
+<FileCreate onmatch="include">
+  <TargetFilename condition="begin with">C:\\Windows\\ADFS\\</TargetFilename>
+  <TargetFilename condition="contains">\\assembly\\GAC_MSIL\\Microsoft.IdentityServer</TargetFilename>
+</FileCreate>
+```
+
+Sysmon reports a file when it is created or overwritten; Elastic Defend also reports in-place modifications."""
+severity = "high"
+tags = [
+    "Domain: Endpoint",
+    "Domain: Identity",
+    "OS: Windows",
+    "Platform: Windows",
+    "Use Case: Threat Detection",
+    "Tactic: Persistence",
+    "Tactic: Credential Access",
+    "Data Source: Elastic Defend",
+    "Data Source: Sysmon",
+    "Resources: Investigation Guide",
+    "Threat: DLL Side-Load",
+    "Rule Type: Event Correlation (EQL)",
+]
+timestamp_override = "event.ingested"
+type = "eql"
+
+query = '''
+file where host.os.type == "windows" and event.type in ("creation", "change") and
+  (
+    /* FoggyWeb: DLL side-loaded next to the AD FS service, payload stored as a resource file */
+    (file.path : "?:\\Windows\\ADFS\\*" and file.extension : ("dll", "exe", "pri")) or
+    /* MagicWeb: service configuration redirected to a replaced AD FS assembly in the GAC */
+    file.path : "?:\\Windows\\ADFS\\Microsoft.IdentityServer.Servicehost.exe.config" or
+    file.path : "?:\\Windows\\Microsoft.NET\\assembly\\GAC_MSIL\\Microsoft.IdentityServer*"
+  ) and
+  not process.executable : (
+    "?:\\Windows\\servicing\\TrustedInstaller.exe",
+    "?:\\Windows\\WinSxS\\*\\TiWorker.exe",
+    "?:\\Windows\\System32\\poqexec.exe",
+    "?:\\Windows\\WinSxS\\*\\poqexec.exe"
+  )
+'''
+
+
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1574"
+name = "Hijack Execution Flow"
+reference = "https://attack.mitre.org/techniques/T1574/"
+[[rule.threat.technique.subtechnique]]
+id = "T1574.001"
+name = "DLL"
+reference = "https://attack.mitre.org/techniques/T1574/001/"
+
+
+
+[rule.threat.tactic]
+id = "TA0003"
+name = "Persistence"
+reference = "https://attack.mitre.org/tactics/TA0003/"
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1556"
+name = "Modify Authentication Process"
+reference = "https://attack.mitre.org/techniques/T1556/"
+[[rule.threat.technique.subtechnique]]
+id = "T1556.007"
+name = "Hybrid Identity"
+reference = "https://attack.mitre.org/techniques/T1556/007/"
+
+
+
+[rule.threat.tactic]
+id = "TA0006"
+name = "Credential Access"
+reference = "https://attack.mitre.org/tactics/TA0006/"
+
+[rule.alert_suppression]
+group_by = ["host.name", "process.entity_id"]
+missing_fields_strategy = "doNotSuppress"
+
+[rule.investigation_fields]
+field_names = [
+    "host.name",
+    "user.name",
+    "process.executable",
+    "process.entity_id",
+    "file.path",
+    "file.hash.sha256",
+    "event.type",
+]
+
+[rule.alert_suppression.duration]
+unit = "h"
+value = 1
+
