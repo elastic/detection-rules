@@ -71,9 +71,6 @@ KNOWN_UNPROTECTED: dict[str, frozenset[str]] = {
     "rules/integrations/microsoft_exchange_online_message_trace/initial_access_azure_monitor_callback_phishing_email.toml": frozenset(
         {"email.from.address"}
     ),
-    "rules/cross-platform/multiple_alerts_same_tactic_by_host.toml": frozenset(
-        {"kibana.alert.rule.threat.tactic.name"}
-    ),
 }
 
 
