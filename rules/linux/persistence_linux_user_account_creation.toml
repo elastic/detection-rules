@@ -2,7 +2,7 @@
 creation_date = "2023/02/13"
 integration = ["system"]
 maturity = "production"
-updated_date = "2026/09/22"
+updated_date = "2026/12/30"
 [transform]
 [[transform.osquery]]
 label = "Osquery - Retrieve Information for a Specific User"
@@ -19,6 +19,14 @@ query = "SELECT * FROM groups WHERE groupname = {{group.name}}"
 [[transform.osquery]]
 label = "Osquery - Retrieve Running Processes by User"
 query = "SELECT pid, username, name FROM processes p JOIN users u ON u.uid = p.uid ORDER BY username"
+
+[[transform.osquery]]
+label = "Osquery - Retrieve Information for a Specific User (Target User)"
+query = "SELECT * FROM users WHERE username = {{user.target.name}}"
+
+[[transform.osquery]]
+label = "Osquery - Investigate the Account Authentication Status (Target User)"
+query = "SELECT * FROM logged_in_users WHERE user = {{user.target.name}}"
 
 [rule]
 author = ["Elastic"]
@@ -46,10 +54,13 @@ This rule identifies the usage of `useradd` and `adduser` to create new accounts
 
 #### Possible investigation steps
 
-- Investigate whether the user was created succesfully.
+- Identify the created account. Depending on the System integration version, the account name is stored in `user.name` (Filebeat and System integration versions before 3.0.0) or `user.target.name` (System integration 3.0.0 and later).
+- Investigate whether the user was created successfully.
   - $osquery_0
+  - $osquery_4
 - Investigate whether the user is currently logged in and active.
   - $osquery_1
+  - $osquery_5
 - Identify if the account was added to privileged groups or assigned special privileges after creation.
   - $osquery_2
 - Identify the user account that performed the action and whether it should perform this kind of action.
@@ -116,7 +127,7 @@ timestamp_override = "event.ingested"
 type = "eql"
 query = '''
 iam where host.os.type == "linux" and event.type == "user" and event.type == "creation" and event.outcome == "success"
-and user.name != null
+and (?user.name != null or ?user.target.name != null)
 '''
 
 [[rule.threat]]
