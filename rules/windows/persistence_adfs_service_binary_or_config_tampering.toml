@@ -7,12 +7,9 @@ updated_date = "2026/12/30"
 [rule]
 author = ["Elastic"]
 description = """
-Detects a DLL, executable or resource file written to the Active Directory Federation Services (AD FS) installation
-folder, a change to the AD FS service configuration file, or an AD FS assembly written to the .NET global assembly cache
-(GAC) by a process other than Windows servicing. NOBELIUM (APT29) backdoored AD FS servers this way: FoggyWeb was
-side-loaded as `version.dll` from `C:\\Windows\\ADFS` with its payload in a `.pri` file, and MagicWeb replaced
-`Microsoft.IdentityServer.Diagnostics.dll` in the GAC and edited `Microsoft.IdentityServer.Servicehost.exe.config` to
-load it. Both let the attacker steal token-signing certificates or authenticate as any user, and neither leaves an AD FS
+Detects a DLL, executable or resource file written to the AD FS installation folder, a change to the AD FS service
+configuration file, or a file written to an AD FS assembly folder in the .NET global assembly cache, by a process other
+than Windows servicing. NOBELIUM backdoored AD FS servers this way with FoggyWeb and MagicWeb, which leave no AD FS
 configuration-change audit.
 """
 false_positives = [
@@ -47,7 +44,7 @@ it does not show up in AD FS audits. Changes take effect at the next service sta
   `<dependentAssembly>` / `codeBase` redirection, or new assemblies (the MagicWeb technique).
 - Look for a restart of the AD FS service (AD FS Admin event 100) after the change and for library loads of the new
   file by `Microsoft.IdentityServer.ServiceHost.exe` (Sysmon event 7, Elastic Defend library events).
-- Review recent logons to the server and other alerts of the AD FS rule family (configuration database access, DKM key
+- Review recent logons to the server and other alerts of the AD FS rule family (DKM key
   read, configuration changes).
 
 ### Response and remediation
@@ -60,14 +57,17 @@ references = [
     "https://www.microsoft.com/en-us/security/blog/2021/09/27/foggyweb-targeted-nobelium-malware-leads-to-persistent-backdoor/",
     "https://www.microsoft.com/en-us/security/blog/2022/08/24/magicweb-nobeliums-post-compromise-trick-to-authenticate-as-anyone/",
     "https://www.hunters.security/en/blog/adfs-threat-hunting",
-    "https://attack.mitre.org/techniques/T1556/007/",
 ]
 risk_score = 73
 rule_id = "06fd6495-7ef8-4fb9-94c9-4a36eb4fa83b"
 setup = """## Setup
 
 This rule uses file events from Elastic Defend, or Sysmon file creation events (event ID 11) collected with the Elastic
-Windows integration. For Sysmon, include the AD FS locations in the configuration, for example:
+Windows integration.
+
+The default sysmon-modular configuration (Balanced profile, `sysmonconfig.xml`) logs file creation under `C:\\Windows\\`,
+which covers every location this rule watches, so it works without changes. With other configurations, include the AD FS
+locations, for example (the SwiftOnSecurity configuration logs only the `.dll` files):
 
 ```xml
 <FileCreate onmatch="include">
@@ -82,15 +82,15 @@ tags = [
     "Domain: Endpoint",
     "Domain: Identity",
     "OS: Windows",
+    "Platform: Windows",
     "Use Case: Threat Detection",
     "Tactic: Persistence",
     "Tactic: Credential Access",
     "Data Source: Elastic Defend",
     "Data Source: Sysmon",
     "Resources: Investigation Guide",
+    "Threat: DLL Side-Load",
     "Rule Type: Event Correlation (EQL)",
-    "Platform: Windows",
-    "Noise: Low",
 ]
 timestamp_override = "event.ingested"
 type = "eql"

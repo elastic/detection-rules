@@ -7,13 +7,9 @@ updated_date = "2026/12/30"
 [rule]
 author = ["Elastic"]
 description = """
-Detects a change to the Active Directory Federation Services (AD FS) configuration made by an account other than the AD
-FS service account, when the change is not covered by the dedicated AD FS configuration rules. AD FS writes audit event
-307 (the configuration was changed) with the account that made the change, but for several object types (application
-groups, OAuth server and native applications, clients registered with Add-AdfsClient, redirect URI changes) it writes no
-event 510 with the details. Those changes, object deletions and the relying party properties that the dedicated rules do
-not look at are reported here so that no change by an administrator, or by an attacker with administrative access, goes
-unseen.
+Detects AD FS configuration changes by an account other than the AD FS service account that the dedicated configuration
+rules do not cover. AD FS records OAuth clients, server and native applications, application groups and redirect URI
+changes with audit event 307 but without details in event 510, so those changes and object deletions are reported here.
 """
 false_positives = [
     """
@@ -61,9 +57,10 @@ when AD FS did not record any details.
   and reset the AD FS service account password.
 """
 references = [
-    "https://learn.microsoft.com/en-us/windows-server/identity/ad-fs/troubleshooting/ad-fs-tshoot-logging",
+    "https://www.sygnia.co/threat-reports-and-advisories/golden-saml-attack/",
     "https://www.cisa.gov/news-events/cybersecurity-advisories/aa21-008a",
-    "https://attack.mitre.org/techniques/T1484/002/",
+    "https://www.microsoft.com/en-us/security/blog/2020/12/28/using-microsoft-365-defender-to-coordinate-protection-against-solorigate/",
+    "https://learn.microsoft.com/en-us/windows-server/identity/ad-fs/troubleshooting/ad-fs-tshoot-logging",
 ]
 risk_score = 21
 rule_id = "7bb4cbf3-c739-4ae5-98e6-d33dd9d2a0be"
@@ -86,15 +83,13 @@ severity = "low"
 tags = [
     "Domain: Identity",
     "OS: Windows",
+    "Platform: Windows",
     "Use Case: Threat Detection",
-    "Tactic: Persistence",
     "Tactic: Defense Evasion",
+    "Tactic: Privilege Escalation",
     "Data Source: Windows Security Event Logs",
     "Resources: Investigation Guide",
     "Rule Type: ES|QL",
-    "Platform: Windows",
-    "Noise: Low",
-    "Performance: Normal",
 ]
 timestamp_override = "event.ingested"
 type = "esql"
@@ -182,6 +177,23 @@ reference = "https://attack.mitre.org/techniques/T1484/002/"
 id = "TA0005"
 name = "Defense Evasion"
 reference = "https://attack.mitre.org/tactics/TA0005/"
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1484"
+name = "Domain or Tenant Policy Modification"
+reference = "https://attack.mitre.org/techniques/T1484/"
+[[rule.threat.technique.subtechnique]]
+id = "T1484.002"
+name = "Trust Modification"
+reference = "https://attack.mitre.org/techniques/T1484/002/"
+
+
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
 
 [rule.alert_suppression]
 group_by = ["user.name", "host.name"]

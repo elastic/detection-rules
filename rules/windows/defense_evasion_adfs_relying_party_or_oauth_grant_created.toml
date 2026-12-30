@@ -1,5 +1,5 @@
 [metadata]
-creation_date = "2026/12/18"
+creation_date = "2026/12/30"
 integration = ["system", "windows"]
 maturity = "production"
 updated_date = "2026/12/30"
@@ -7,11 +7,9 @@ updated_date = "2026/12/30"
 [rule]
 author = ["Elastic"]
 description = """
-Detects the creation of a new relying party trust, application or OAuth permission grant in the Active Directory
-Federation Services (AD FS) configuration. AD FS audit event 307 (the configuration was changed) is joined with event
-510 on the instance ID to see what was created. An attacker with administrative access to AD FS can add a relying party
-or an OAuth client, or grant an application access to an API, to persist, to obtain tokens for an application they
-control, or to issue claims about any user.
+Detects the creation of a relying party trust, application or OAuth permission grant in the AD FS configuration (audit
+event 307 joined with the matching event 510). An attacker with administrative access to AD FS can add a relying party
+or OAuth client, or grant an application API access, to obtain tokens for an application they control.
 """
 false_positives = [
     """
@@ -33,8 +31,10 @@ Active Directory Federation Services (AD FS) writes an audit event `307` to the 
 The event identifies the account that made the change. The details of the change are in the audit events `510` with the same
 instance ID, which contain the operation (creation, modification or deletion), the object type and the property values.
 
-The rule alerts on `Creation of a configuration object` for an `IssuanceScope` (a relying party trust, an OAuth server
-or native client, or a Web API) and for an `OAuthPermission` (a grant of API scopes to a client).
+The rule alerts on `Creation of a configuration object` for an `IssuanceScope` (a relying party trust or a Web API) and
+for an `OAuthPermission` (a grant of API scopes to a client). AD FS records OAuth server and native applications, clients
+and application groups without a detailed 510 event; those are reported by the rule "AD FS Configuration Changed by a
+User Account".
 
 ### Possible investigation steps
 
@@ -55,9 +55,10 @@ or native client, or a Web API) and for an `OAuthPermission` (a grant of API sco
   and reset the AD FS service account password.
 """
 references = [
-    "https://learn.microsoft.com/en-us/windows-server/identity/ad-fs/troubleshooting/ad-fs-tshoot-logging",
+    "https://www.sygnia.co/threat-reports-and-advisories/golden-saml-attack/",
     "https://www.cisa.gov/news-events/cybersecurity-advisories/aa21-008a",
-    "https://attack.mitre.org/techniques/T1484/002/",
+    "https://www.microsoft.com/en-us/security/blog/2020/12/28/using-microsoft-365-defender-to-coordinate-protection-against-solorigate/",
+    "https://learn.microsoft.com/en-us/windows-server/identity/ad-fs/troubleshooting/ad-fs-tshoot-logging",
 ]
 risk_score = 47
 rule_id = "96574f83-f751-4931-98f4-6b55bc30a067"
@@ -80,15 +81,13 @@ severity = "medium"
 tags = [
     "Domain: Identity",
     "OS: Windows",
+    "Platform: Windows",
     "Use Case: Threat Detection",
-    "Tactic: Persistence",
     "Tactic: Defense Evasion",
+    "Tactic: Privilege Escalation",
     "Data Source: Windows Security Event Logs",
     "Resources: Investigation Guide",
     "Rule Type: ES|QL",
-    "Platform: Windows",
-    "Noise: Low",
-    "Performance: Normal",
 ]
 timestamp_override = "event.ingested"
 type = "esql"
@@ -168,6 +167,23 @@ reference = "https://attack.mitre.org/techniques/T1484/002/"
 id = "TA0005"
 name = "Defense Evasion"
 reference = "https://attack.mitre.org/tactics/TA0005/"
+[[rule.threat]]
+framework = "MITRE ATT&CK"
+[[rule.threat.technique]]
+id = "T1484"
+name = "Domain or Tenant Policy Modification"
+reference = "https://attack.mitre.org/techniques/T1484/"
+[[rule.threat.technique.subtechnique]]
+id = "T1484.002"
+name = "Trust Modification"
+reference = "https://attack.mitre.org/techniques/T1484/002/"
+
+
+
+[rule.threat.tactic]
+id = "TA0004"
+name = "Privilege Escalation"
+reference = "https://attack.mitre.org/tactics/TA0004/"
 
 [rule.alert_suppression]
 group_by = ["Esql.instance_id"]
