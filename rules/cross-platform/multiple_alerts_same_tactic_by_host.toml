@@ -50,7 +50,8 @@ from .alerts-security.*  metadata _id
 | mv_expand kibana.alert.rule.threat.tactic.name
 
 // excluding noisy tactics like Discovery, Persistence and Lateral Movement
-| where kibana.alert.rule.threat.tactic.name in ("Credential Access", "Defense Evasion", "Execution", "Command and Control")
+// Stealth and Defense Impairment replace Defense Evasion in ATT&CK v20
+| where kibana.alert.rule.threat.tactic.name in ("Credential Access", "Defense Evasion", "Stealth", "Defense Impairment", "Execution", "Command and Control")
 
 // extract unique counts and values by host.id and tactic name
 | stats Esql.alerts_count = COUNT(*),
