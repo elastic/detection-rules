@@ -1753,7 +1753,7 @@ class TestAlertSuppression(BaseRuleTest):
                     integration_schemas = load_integrations_schemas()
                     for ints in integration_tag:
                         integration_schema = integration_schemas[ints]
-                        int_schema = integration_schema[list(integration_schema.keys())[-1]]
+                        int_schema = integration_schema[max(integration_schema, key=Version.parse)]
                         for data_source in int_schema:
                             schema.update(**int_schema[data_source])
                 for fld in group_by_fields:
