@@ -2,7 +2,7 @@
 creation_date = "2026/04/21"
 integration = ["aws"]
 maturity = "production"
-updated_date = "2026/09/18"
+updated_date = "2026/12/30"
 
 [rule]
 author = ["Elastic"]
@@ -115,6 +115,9 @@ FROM logs-aws.cloudtrail-*
     ), true, false
   )
 
+// Extract the session name from the STS ARN across CloudTrail integration versions.
+| GROK aws.cloudtrail.user_identity.arn """^arn:[a-z0-9-]+:sts:[^:]*:[0-9]+:(?:assumed-role/.+/|federated-user/)(?<Esql.arn_session_name>[^/]+)$"""
+
 // Single aggregation — full event count preserved for ratio logic
 // suspicious action tracking is additive on top
 | STATS
@@ -122,7 +125,7 @@ FROM logs-aws.cloudtrail-*
     Esql.count_distinct_asns = COUNT_DISTINCT(source.as.organization.name),
     Esql.src_asn_values = VALUES(source.as.organization.name),
 	Esql.user_agent_values = VALUES(user_agent.original),
-	Esql.related_users = VALUES(user.changes.name),
+    Esql.related_users = VALUES(Esql.arn_session_name),
 	Esql.source_ip_values = VALUES(source.address),
     Esql.has_trusted_cloud_asn = MAX(is_trusted_cloud),
     Esql.trusted_cloud_event_count = SUM(CASE(is_trusted_cloud == true, 1, 0)),
