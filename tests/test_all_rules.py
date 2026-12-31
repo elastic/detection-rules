@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import ClassVar
 
 import eql
+import esql
 import kql
 import pytoml
 from marshmallow import ValidationError
@@ -31,12 +32,14 @@ from detection_rules.packaging import current_stack_version
 from detection_rules.rule import (
     AlertSuppressionMapping,
     EQLRuleData,
+    ESQLRuleData,
     QueryRuleData,
     QueryValidator,
     ThresholdAlertSuppression,
     TOMLRuleContents,
 )
 from detection_rules.rule_loader import FILE_PATTERN, RULES_CONFIG
+from detection_rules.rule_validators import ESQLValidator
 from detection_rules.schemas import definitions, get_min_supported_stack_version, get_stack_schemas
 from detection_rules.utils import INTEGRATION_RULE_DIR, PatchedTemplate, get_path, load_etc_dump, make_git
 from detection_rules.version_lock import loaded_version_lock
@@ -73,18 +76,111 @@ class TestValidRules(BaseRuleTest):
             self.assertIsNotNone(re.match(file_pattern, file_name), f"Invalid file name for {rule.path}")
 
     def test_all_rule_queries_optimized(self):
-        """Ensure that every rule query is in optimized form."""
+        """Check standalone KQL and each KQL() expression embedded in ES|QL."""
+        failures: list[str] = []
         for rule in self.all_rules:
-            if rule.contents.data.get("language") == "kuery" and not any(
-                item in rule.contents.data.query for item in definitions.QUERY_FIELD_OP_EXCEPTIONS
+            data = rule.contents.data
+            if data.get("language") == "kuery" and not any(
+                item in data.query for item in definitions.QUERY_FIELD_OP_EXCEPTIONS
             ):
-                source = rule.contents.data.query
+                source = data.query
                 tree = kql.parse(source, optimize=False, normalize_kql_keywords=RULES_CONFIG.normalize_kql_keywords)
                 optimized = tree.optimize(recursive=True)
-                err_message = (
-                    f"\n{self.rule_str(rule)} Query not optimized for rule\nExpected: {optimized}\nActual: {source}"
-                )
-                self.assertEqual(tree, optimized, err_message)
+                if tree != optimized:
+                    failures.append(
+                        f"{self.rule_str(rule)} Query not optimized for rule\nExpected: {optimized}\nActual: {source}"
+                    )
+            elif isinstance(data, ESQLRuleData):
+                errors = self._esql_kql_optimization_errors(data.ast, rule.contents.get_supported_version())
+                failures.extend(f"{self.rule_str(rule)} {error}" for error in errors)
+
+        if failures:
+            self.fail("\n".join(failures))
+
+    @staticmethod
+    def _esql_kql_optimization_errors(rule_ast: esql.ast.EsqlQuery, min_stack: str) -> list[str]:
+        """Check each KQL() argument against the oldest stack supported by the rule."""
+        stack_version = Version.parse(min_stack, optional_minor_and_patch=True)
+        errors = []
+        for nested in esql.find_nested_queries(rule_ast):
+            if nested.kind != "kql":
+                continue
+
+            source = nested.text
+            tree = kql.parse(source, optimize=False, normalize_kql_keywords=True)
+            location = "KQL()"
+            if nested.line is not None and nested.column is not None:
+                location += f" at line {nested.line + 1}, column {nested.column + 1}"
+
+            # The optimizer groups repeated fields, which 8.x cannot parse (elastic/elasticsearch#133737).
+            if stack_version < Version(9, 0, 0):
+                if any(isinstance(node, (kql.ast.AndValues, kql.ast.OrValues, kql.ast.NotValue)) for node in tree):
+                    errors.append(
+                        f"{location} uses Boolean operators inside a field value. "
+                        f"On {min_stack}, repeat the field (field:a OR field:b) or move NOT before it.\nActual: {source}"
+                    )
+                continue
+
+            optimized = tree.optimize(recursive=True)
+            if tree != optimized:
+                errors.append(f"{location} is not optimized.\nExpected: {optimized}\nActual: {source}")
+        return errors
+
+    def test_esql_kql_field_grouping_by_stack(self):
+        """Only enforce field grouping for rules targeting 9.0 or later."""
+        query = """
+        FROM logs-*
+        | WHERE KQL("event.type:start OR event.type:process_started")
+            AND KQL("host.os.type:(linux OR macos)")
+        """
+        tree = ESQLValidator(query).ast
+        for version in ("8.17", "8.19", "8.19.26"):
+            with self.subTest(version=version):
+                errors = self._esql_kql_optimization_errors(tree, version)
+                self.assertEqual(len(errors), 1)
+                self.assertIn(version, errors[0])
+                self.assertIn("host.os.type:(linux OR macos)", errors[0])
+
+        for version in ("9.0", "9.4", "10.0"):
+            with self.subTest(version=version):
+                errors = self._esql_kql_optimization_errors(tree, version)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("Expected: event.type:(", errors[0])
+                self.assertIn("event.type:start OR event.type:process_started", errors[0])
+
+    def test_esql_kql_without_min_stack_version(self):
+        """Use the oldest supported stack when an ES|QL rule omits min_stack_version."""
+        path = get_path(["tests", "data", "command_control_dummy_production_rule.toml"])
+        rule = pytoml.loads(path.read_text(encoding="utf-8"))
+        rule["metadata"].pop("min_stack_version", None)
+        rule["rule"]["query"] = """
+        FROM logs-endpoint.events.process-* METADATA _id, _version, _index
+        | WHERE KQL("event.type:start OR event.type:process_started")
+            AND KQL("host.os.type:(linux OR macos)")
+        | KEEP _id, _version, _index
+        """
+        contents = TOMLRuleContents.from_dict(rule)
+        minimum = get_min_supported_stack_version()
+        version = contents.get_supported_version()
+        self.assertEqual(version, f"{minimum.major}.{minimum.minor}")
+
+        errors = self._esql_kql_optimization_errors(contents.data.ast, version)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("host.os.type" if minimum.major < 9 else "event.type", errors[0])
+
+    def test_esql_kql_compatibility_before_9_0(self):
+        """Check field value syntax before 9.0 without enforcing other optimizations."""
+        query = '''
+        FROM logs-*
+        | WHERE KQL("""process.args:("-l" AND ("JavaScript" OR "javascript"))""")
+            AND KQL("""message:"a AND b" """)
+            AND KQL("NOT (user.name:alice OR user.name:bob)")
+            AND KQL("NOT (NOT event.type:start)")
+        '''
+        tree = ESQLValidator(query).ast
+        errors = self._esql_kql_optimization_errors(tree, "8.19")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("process.args", errors[0])
 
     def test_duplicate_file_names(self):
         """Test that no file names are duplicated."""
