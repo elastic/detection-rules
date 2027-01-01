@@ -2,8 +2,7 @@
 creation_date = "2020/02/18"
 integration = ["endpoint", "windows", "system", "m365_defender", "sentinel_one_cloud_funnel", "crowdstrike"]
 maturity = "production"
-updated_date = "2026/10/26"
-
+updated_date = "2027/01/01"
 [transform]
 [[transform.osquery]]
 label = "Osquery - Retrieve DNS Cache"
@@ -153,15 +152,14 @@ query = '''
 process where host.os.type == "windows" and event.type == "start" and
 process.parent.name != null and process.parent.executable like ("?:\\*", "\\Device\\*") and
  not process.parent.name like "S-1-*" and
- not process.parent.name == "-" and
  (
    /* suspicious parent processes */
    (process.name:"autochk.exe" and not process.parent.name:"smss.exe") or
    (process.name:("fontdrvhost.exe", "dwm.exe") and not process.parent.name:("wininit.exe", "winlogon.exe", "dwm.exe")) or
    (process.name:("consent.exe", "RuntimeBroker.exe", "TiWorker.exe") and not process.parent.name:("svchost.exe", "Workplace Container Helper.exe", "ThreatLockerConsent.exe")) or
    (process.name:"SearchIndexer.exe" and not process.parent.name:"services.exe") or
-   (process.name:"SearchProtocolHost.exe" and not process.parent.name:("SearchIndexer.exe", "dllhost.exe")) or
-   (process.name:"dllhost.exe" and not process.parent.name:("services.exe", "svchost.exe", "Workplace Container Helper.exe")) or
+   (process.name:"SearchProtocolHost.exe" and not process.parent.name:("SearchIndexer.exe", "dllhost.exe", "services.exe", "explorer.exe")) or
+   (process.name:"dllhost.exe" and not process.parent.name:("services.exe", "svchost.exe")) or
    (process.name:"smss.exe" and not process.parent.name:"System") or
    (process.name:"csrss.exe" and not process.parent.name:("smss.exe", "svchost.exe")) or
    (process.name:"wininit.exe" and not process.parent.name:"smss.exe") or
@@ -184,7 +182,6 @@ process.parent.name != null and process.parent.executable like ("?:\\*", "\\Devi
    (process.parent.name:"conhost.exe" and not process.name:("mscorsvw.exe", "wermgr.exe", "WerFault.exe", "WerFaultSecure.exe", "cmd.exe", "powershell.exe", "pwsh.exe"))
   ) and
  /* exclude self-spawns */
- not process.parent.name == process.name and
  not startswith~(process.parent.name, process.name)
 '''
 
